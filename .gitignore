@@ -103,3 +103,13 @@ sms_debug_dump.txt
 /账单_*.csv
 /audit_*.md
 
+
+# 前端临时录制与截图（本机产物）
+/front_end/chat_history.json
+/front_end/_*.wav
+/front_end/logs/
+/front_end/*.png
+
+# 工具目录的本机二进制与日志
+/tools/cloudflared.exe
+/tools/tunnel.log
