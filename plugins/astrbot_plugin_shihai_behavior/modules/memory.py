@@ -128,8 +128,8 @@ TIMELINE_TIERS = (
 # 兜底单条上限（命中不了任何档时用）
 TIMELINE_LINE_MAX = TIMELINE_TIERS[0][2]
 
-_COMMIT_PROMPT = """你是记忆整理助手。下面是你（小满，住在 QQ 里的蓝色大肥鱼）和鑫鑫刚刚的一段对话记录。
-称呼只用「鑫鑫」和「小满」；不要写「主人」「宠物」「饲主」这类称呼，转写里也别用。
+_COMMIT_PROMPT = """你是记忆整理助手。下面是「助手」和「用户」刚刚的一段对话记录。
+称呼里不要出现「主人」「宠物」「饲主」这类说法，转写里也别用。
 请输出 JSON：
 {"event": "用不超过100字概括这段对话里发生的事，写清楚时间点和结果",
  "emotion_tag": "happy/sad/angry/fear/love/surprise/calm 里选一个最贴近的",
