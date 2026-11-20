@@ -46,13 +46,34 @@ except ImportError:  # pragma: no cover - 兼容被当脚本直接跑
 
 from .base import SuiteBase, to_int
 from .query_classifier import needs_timeline
+
+# ψ（大五人格）的权威文件由 shihai_psyche 写在 plugin_data/shihai/。
+# behavior 侧拿不到 ψ，只读这一个文件；O 是月级慢变量，30 秒节流一次即可。
+_PSI_PATH = (Path(__file__).resolve().parents[3]
+             / "plugin_data" / "shihai" / "psyche_state.json")
+_PSI_CACHE = {"ts": 0.0, "psi": {}}
+
+
+def _psi_snapshot() -> dict:
+    """读 ψ 快照（30 秒节流）；文件缺失/损坏就沿用上次值。"""
+    now = time.time()
+    if now - float(_PSI_CACHE["ts"] or 0.0) < 30.0 and _PSI_CACHE["psi"]:
+        return _PSI_CACHE["psi"]
+    try:
+        data = json.loads(_PSI_PATH.read_text(encoding="utf-8-sig"))
+        psi = data.get("psi") or {}
+        _PSI_CACHE["psi"] = psi if isinstance(psi, dict) else {}
+    except Exception:  # noqa: BLE001 - 读不到不影响注入
+        pass
+    _PSI_CACHE["ts"] = now
+    return _PSI_CACHE["psi"]
 from .memory_v2 import (
     EVENT_CONTENT_MAX, EVENT_TOP_N, FACT_TOP_N, TIMELINE_DAYS, MemoryV2, grams,
     is_degraded_content, is_raw_transcript, owner_label)
 from .transcript_store import TranscriptStore
 from .relational import (RelationStore, quota, valence_from_text,
                          visible_weight)
-from .selfstate import SessionStore, session_block
+from .selfstate import SessionStore, session_block, scene_recall_block
 from .modes import mode_for, hint as mode_hint_of, MODE_COMPANION, MODE_RESTRICTED
 from .commitments import CommitmentLedger, extract as extract_commit
 from .roster import Roster
@@ -368,10 +389,21 @@ class MemoryMixin(SuiteBase):
             sender = str(event.get_sender_id() or "")
             if not sender or sender == str(self.bot_qid):
                 return
-            text = self._memory_text(event)
+            text = await self._memory_text(event)
             if not text or text.startswith("/"):
                 return
             now = time.time()
+            # 取消承诺拦截：命中"取消/不用提醒/别叫我"就直接撤，不调 LLM 长流程
+            CANCEL_RX = re.compile(r"(取消|不用提醒|别提醒|别叫我|不用叫|删掉|取消提醒|别催我|不用催)")
+            if CANCEL_RX.search(text):
+                kw = CANCEL_RX.sub("", text).strip(" ，,。、！!？?~～")
+                if len(kw) >= 2:
+                    _origin_cancel = str(getattr(event, "unified_msg_origin", "") or "")
+                    tag = self._mem_owner_tag(sender, _origin_cancel)
+                    removed = self._commit.cancel_by_text(tag, kw)
+                    if removed:
+                        event.set_extra("_shihai_cancel_reply",
+                                         "好，取消了：" + "、".join(removed[:2]))
             _nm = str(getattr(event, "sender_name", "") or
                       (event.get_sender_name() if hasattr(event, "get_sender_name") else "") or "")
             self._mem_buffer.append(
@@ -383,7 +415,7 @@ class MemoryMixin(SuiteBase):
             # 群聊要区分"谁在这个群里说了什么"：同一个 group 层会把 A 的私事
             # 也给 B 看到，所以固结时还要另存一份到发言人自己的 qq 层。
             self._mem_last_sender = sender
-            # 群名片：群里用"小南瓜"这种称呼记事实，而不是记成 group:<群号>
+            # 群名片：群里用"小南瓜"这种称呼记事实，而不是记成 group:900000001
             self._mem_last_sender_name = str(
                 getattr(event, "sender_name", "") or
                 (event.get_sender_name() if hasattr(event, "get_sender_name") else "") or "")
@@ -416,7 +448,87 @@ class MemoryMixin(SuiteBase):
         except Exception as exc:  # noqa: BLE001 - 观察失败不能打断对话
             logger.warning(f"[memoryv2] 观察消息失败: {exc}")
 
-    def _memory_text(self, event: AstrMessageEvent) -> str:
+    async def _record_audio_text(self, comp: Any) -> str:
+        """Record 组件 -> 文字 + 声学情绪提示。
+
+        QQ 语音的引用形态不固定：可能是本地 path、``file:///`` 绝对路径、
+        ``base64://`` 原始字节，或者一个几分钟过期的 http url。
+        除了转文字，还提取声学特征（语速/能量/停顿），推断情绪提示注入 prompt。
+        """
+        try:
+            from .asr import analyze_acoustics, transcribe, transcribe_bytes
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[memoryv2] ASR 模块不可用: {exc}")
+            return ""
+
+        # 辅助：把声学分析结果格式化成文本
+        def _format_acoustics(result: dict) -> str:
+            text = result.get("text", "").strip()
+            hint = result.get("emotion_hint", "")
+            if not text:
+                return ""
+            if hint and hint != "语气正常":
+                return f"{text}（声学感受：{hint}）"
+            return text
+
+        # 1) 本地绝对路径
+        path = str(getattr(comp, "path", "") or "").strip()
+        if path and os.path.isfile(path):
+            # 读文件做声学分析
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read()
+                result = await asyncio.to_thread(analyze_acoustics, raw)
+                return _format_acoustics(result)
+            except Exception:
+                return await asyncio.to_thread(transcribe, path)
+
+        file_ref = str(getattr(comp, "file", "") or "").strip()
+        # 2) base64:// 原始字节
+        if file_ref.startswith("base64://"):
+            try:
+                import base64 as _b64
+                raw = _b64.b64decode(file_ref[9:])
+            except Exception:  # noqa: BLE001
+                raw = b""
+            if raw:
+                result = await asyncio.to_thread(analyze_acoustics, raw, ".silk")
+                return _format_acoustics(result)
+        # 3) file:/// 包裹的绝对路径
+        if file_ref.startswith("file:///"):
+            local = file_ref[8:]
+            if os.path.isfile(local):
+                try:
+                    with open(local, "rb") as f:
+                        raw = f.read()
+                    result = await asyncio.to_thread(analyze_acoustics, raw)
+                    return _format_acoustics(result)
+                except Exception:
+                    return await asyncio.to_thread(transcribe, local)
+        elif file_ref and os.path.isfile(file_ref):
+            try:
+                with open(file_ref, "rb") as f:
+                    raw = f.read()
+                result = await asyncio.to_thread(analyze_acoustics, raw)
+                return _format_acoustics(result)
+            except Exception:
+                return await asyncio.to_thread(transcribe, file_ref)
+
+        # 4) 兜底：临时 url
+        url = str(getattr(comp, "url", "") or "").strip()
+        if url.startswith("http"):
+            try:
+                import requests
+                resp = await asyncio.to_thread(requests.get, url, timeout=8)
+                if resp.status_code == 200 and resp.content:
+                    result = await asyncio.to_thread(analyze_acoustics, resp.content, ".silk")
+                    return _format_acoustics(result)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"[memoryv2] 语音下载失败: {type(exc).__name__} {exc}")
+        logger.info("[memoryv2] 这条语音拿不到可读的音频文件，跳过转写")
+        return ""
+
+    async def _memory_text(self, event: AstrMessageEvent) -> str:
         try:
             chain = getattr(event, "message_obj", None)
             chain = getattr(chain, "message", None) or []
@@ -424,14 +536,77 @@ class MemoryMixin(SuiteBase):
             for comp in chain:
                 if isinstance(comp, Plain):
                     text += comp.text or ""
+                elif comp.__class__.__name__ == "Record":
+                    # 语音消息：用本地 ASR 转文字
+                    try:
+                        voice_text = await self._record_audio_text(comp)
+                        if voice_text:
+                            tagged = f"[语音]{voice_text}"
+                            text += (" " + tagged) if text else tagged
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(f"[memoryv2] 语音转写失败: {exc}")
         except Exception:  # noqa: BLE001
             text = ""
         if not text:
             text = str(getattr(event, "message_str", "") or "")
-        return text.strip()
+        text = text.strip()
 
-    def _mem_recent_dialogue(self, window: float = 1800.0) -> str:
-        """最近 window 秒的对话原文，按说话人标注。"""
+        # 纠错回写（§3）：检测"不对/记错了/不是这样的"等纠错关键词，
+        # 自动把匹配的旧记忆打标 invalidated，永久降权。
+        # 解决"屡教不改"：旧错误事实不再和新事实竞争。
+        if text and len(text) >= 4:
+            self._detect_and_invalidate(text, event)
+
+        return text
+
+    # 纠错关键词：用户说这些话时，意味着"我之前记错了/你记错了"
+    _INVALIDATE_HINTS = (
+        "不对", "记错了", "不是这样的", "不是的", "搞错了",
+        "你记错了", "我说的不是", "我没说过", "我不是这个意思",
+    )
+
+    def _detect_and_invalidate(self, text: str, event: AstrMessageEvent) -> None:
+        """检测纠错关键词，自动打标旧记忆。
+
+        同时记录最近一次纠错的时间戳，供关系层（Familiarity）
+        自动降温用——用户纠错 = 对小满不满意，关系温度应该降一点。
+        """
+        if not any(h in text for h in self._INVALIDATE_HINTS):
+            return
+        try:
+            owner = "owner"
+            sender = str(event.get_sender_id() or "")
+            if sender and sender != str(self.owner_qid):
+                owner = f"qq:{sender}"
+            # 从纠错句里提取关键内容（去掉纠错词本身）
+            for h in self._INVALIDATE_HINTS:
+                text = text.replace(h, "")
+            text = text.strip()
+            if len(text) < 2:
+                return
+            # 打标事实和事件
+            fact_hits = self._memv2.facts.invalidate_by_text(text, owner=owner, reason=text[:50])
+            event_hits = self._memv2.events.invalidate_by_text(text, owner=owner, reason=text[:50])
+            if fact_hits or event_hits:
+                logger.info(
+                    f"[memoryv2] 纠错打标：事实 {len(fact_hits)} 条，事件 {len(event_hits)} 条"
+                )
+                # 记录最近一次纠错的时间戳，供关系层自动降温
+                self._last_invalidation_ts = time.time()
+                self._last_invalidation_sender = sender
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[memoryv2] 纠错检测失败: {exc}")
+
+    def _mem_recent_dialogue(self, window: float = 1800.0,
+                             owner: str = "") -> str:
+        """最近 window 秒的对话原文，按说话人标注。
+
+        owner 非空时只取该归属层的消息。原来是把 30 分钟内的消息不分层拼成
+        一段，再由调用方给整段贴一个 owner —— 输入跨层、标签只有一个，等于把
+        别人的话压进最后一层（2026-11-18 实测：517 条事实 owner 全 owner、
+        subject 全鑫鑫，含"冰裂纹的熵说他是在私聊里看到视频的"这种第三人转述）。
+        按层取，输入和标签才同粒度。
+        """
         now = time.time()
         lines: list[str] = []
         total = 0
@@ -439,6 +614,9 @@ class MemoryMixin(SuiteBase):
             if now - float(item["ts"]) > window:
                 break
             sender = str(item["sender"])
+            if owner and self._mem_owner_tag(
+                    sender, str(item.get("origin") or "")) != owner:
+                continue
             if sender == str(self.owner_qid):
                 who = OWNER_NAME
             elif sender == str(self.bot_qid):
@@ -514,10 +692,14 @@ class MemoryMixin(SuiteBase):
         if not node_id:
             return
         self._mem_last_freeze = now
-        raw = self._mem_recent_dialogue()
+        _own = getattr(self, "_mem_last_owner", "owner") or "owner"
+        raw = self._mem_recent_dialogue(owner=_own)
+        if not raw:
+            # 兜底：该归属层在本窗口内没有消息（峰值可能由别处触发），
+            # 退回不过滤。否则 raw 为空 → 固结直接 return，事件永久卡 pending。
+            raw = self._mem_recent_dialogue()
         task = asyncio.create_task(
-            self._mem_commit(node_id, raw,
-                             getattr(self, "_mem_last_owner", "owner") or "owner"))
+            self._mem_commit(node_id, raw, _own))
         self._mem_tasks.add(task)
         task.add_done_callback(self._mem_tasks.discard)
         logger.info(
@@ -650,11 +832,11 @@ class MemoryMixin(SuiteBase):
                 # add_fact 内部处理合并：命中旧事实时 imp 只升不降
                 # 自动抽取出来的事实按"这一轮是谁在说话"打归属层。
                 # 之前硬编码 subject=OWNER_NAME，等于把所有人说的话都记成鑫鑫 —— 认错人的另一半根因。
-                # 群聊的 owner 是 group:<群号>，直接用会把主语写成"group:<群号>"，
+                # 群聊的 owner 是 group:<群号>，直接用会把主语写成"group:900000001"，
                 # 所以这里优先用发言人昵称（群名片），退回去才是 QQ 号。
                 _sid = str(getattr(self, "_mem_last_sender", "") or "")
                 _name = str(getattr(self, "_mem_last_sender_name", "") or "").strip()
-                if owner == "owner":
+                if owner == "owner" and _sid == str(getattr(self, "owner_qid", "")):
                     subj = OWNER_NAME
                 elif _name and _name != "未知":
                     subj = _name[:12]
@@ -778,7 +960,7 @@ class MemoryMixin(SuiteBase):
         partitioned = group == "e_partitioned"
         use_dynamics = group in ("d_full", "e_partitioned")
         try:
-            query = self._memory_text(event)
+            query = await self._memory_text(event)
             # 每轮采一次情绪样：记进滚动历史，"此刻是否不一样"靠它判。
             # 不记的话基线永远空，语音和语片就只能退回绝对值判断。
             try:
@@ -787,7 +969,8 @@ class MemoryMixin(SuiteBase):
                 if _ev > 0:
                     _eb = self._emotion_baseline()
                     if _eb is not None:
-                        _eb.observe(_ev)
+                        # 同时打点六维历史：文字侧的相对档位要用分维 z
+                        _eb.observe(_ev, e=(_st or {}).get("e"))
             except Exception:  # noqa: BLE001 - 采样失败不能影响注入
                 pass
             # §12.5 注入预算：条数与单条字数可在插件配置 memory.* 里调（省 Token 旋钮）
@@ -796,6 +979,22 @@ class MemoryMixin(SuiteBase):
                 event_top_n = max(1, int(self._memory_cfg("event_top_n", EVENT_TOP_N)))
             except (TypeError, ValueError):
                 fact_top_n, event_top_n = FACT_TOP_N, EVENT_TOP_N
+            # §6.1：ψ_O 调制检索宽度（开放性高 → 联想拉得更远，多取几条）。
+            # 注意这里用"绝对映射"0.5+1.2·O，不用"以出厂值为锚的增量"：
+            # 增量写法在 O=0.55 时乘数恰为 1.0，而 ψ 在运行时不演化、只有手动
+            # psyche_tune 才变，于是这个维度实际上永远是 1.0——公式在、效果零。
+            # 绝对映射保证出厂值下也真的多取一成多记忆，是可观测的落地。
+            # O=0.55 → 1.16；O=0.30 → 0.86；O=0.90 → 1.58。
+            try:
+                _o = float(_psi_snapshot().get("O", 0.55))
+            except (TypeError, ValueError):
+                _o = 0.55
+            _o_mult = max(0.5, min(1.8, 0.5 + 1.2 * _o))
+            if abs(_o_mult - 1.0) > 1e-6:
+                fact_top_n = max(1, int(round(fact_top_n * _o_mult)))
+                event_top_n = max(1, int(round(event_top_n * _o_mult)))
+                logger.debug("[psi_O] 检索宽度 ×%.2f → facts %d / events %d",
+                             _o_mult, fact_top_n, event_top_n)
             # 分层检索（v5）：一个库，按 owner 分层取并集 ——
             # 全局层 = 鑫鑫 + 共同锚点（"在哪儿都是同一个人"靠它保住），
             # 会话层 = 当前这个号（私聊 qq:<号>）或这个群（group:<群号>）。
@@ -991,8 +1190,10 @@ class MemoryMixin(SuiteBase):
             block = (
                 "\n".join(parts)
                 + "\n" + who_line
-                + "\n（都是你亲身经历的事，自然带出来就好，别逐条复述或说「根据记忆」；"
-                "问到没有的事就直说记不清，不要编造。）"
+                + "\n（以下是你记得的事——有你自己的经历，也有关于鑫鑫的事实。"
+                  "带「鑫鑫」两个字的是他的事，别安到自己头上；"
+                  "你自己的经历是你和他一起做过、说过的事。自然带出来就好，"
+                  "别逐条复述或说「根据记忆」；问到没有的事就直说记不清，不要编造。）"
             )
             # 追加到当前消息末尾而非 system_prompt：system+历史保持恒定，
             # 才能命中模型前缀缓存（同 dafeiyu_core 表情包提示的做法）。
@@ -1009,14 +1210,29 @@ class MemoryMixin(SuiteBase):
 
     @staticmethod
     def _mem_rel_time(ts: int) -> str:
-        dt = time.time() - float(ts or 0)
-        if dt < 90:
-            return "刚刚"
-        if dt < 3600:
-            return f"{int(dt // 60)}分钟前"
-        if dt < 48 * 3600:
-            return f"{int(dt // 3600)}小时前"
-        return f"{int(dt // 86400)}天前"
+        """相对时间**按天分桶**（上线红线，见 docs/TOKEN_BUDGET.md §3）。
+
+        记忆是注进 system prompt 的，这段文本一变，整段前缀缓存全废。
+        旧实现按分钟/小时实时算（"23分钟前"→"24分钟前"），同一份记忆每分钟
+        都产出一段新文本——缓存命中率被白白打掉。改成天级分桶后，同一天内
+        注入文本一字不变，跨天才翻一次页。回滚只需把下面几行换回分钟/小时。
+        """
+        # 2026-11-17 修：原来按「距今多少小时」分桶（<24h 算今天），跨零点一律偏一天，
+        # 实测 1934 条记忆里 531 条（27%）被贴错标签。改为按自然日差，仍是一天内文本不变。
+        try:
+            day = datetime.fromtimestamp(float(ts or 0)).date()
+        except (TypeError, ValueError, OSError):
+            return "更早"
+        delta = (datetime.now().date() - day).days
+        if delta <= 0:
+            return "今天"
+        if delta == 1:
+            return "昨天"
+        if delta == 2:
+            return "前天"
+        if delta < 30:
+            return f"{delta}天前"
+        return day.strftime("%Y-%m-%d")
 
     # ==================== 时间线（"日子"这一维） ====================
 
@@ -1445,10 +1661,27 @@ class MemoryMixin(SuiteBase):
             pass
 
     def _session_self_block(self, sender: str, origin: str) -> str:
-        """E 组非主人会话的自我状态块（只有 z_s 与 z_r，无主人任何内容）。"""
+        """非主人会话的自我状态块：全局底色 + 本会话强度的混合视图。
+
+        只给"此刻的我"和"跟这个人多熟"，不含主人任何内容（具体 z_p、
+        G_active、fire_pending、last_decision、共享层记忆都不出现）。
+        """
         try:
             tag = self._mem_owner_tag(sender, origin)
-            return session_block(self._sess.get(origin or tag), self._mem_relation(tag))
+            return session_block(self._sess.effective(origin or tag),
+                                 self._mem_relation(tag))
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _scene_recall_block(self, origin: str, hours: float = 6.0) -> str:
+        """主人会话专用：把最近在别的会话里经历过的场面补进来。
+
+        只给主人用。主人是数据所有者；这段若注入到别人的会话，等于把
+        别人群里聊的内容转述给第三人。
+        """
+        try:
+            return scene_recall_block(
+                self._sess.recent_other(exclude_key=origin, hours=hours))
         except Exception:  # noqa: BLE001
             return ""
 
@@ -1459,7 +1692,11 @@ class MemoryMixin(SuiteBase):
             return "owner"
         parts = str(origin or "").split(":")
         if len(parts) >= 3 and parts[1] == "GroupMessage" and parts[2]:
-            return "group:" + parts[2]
+            # origin 第三段有两种写法：纯群号（napcat:GroupMessage:900000001）
+            # 和「发言人QQ_群号」（qq:GroupMessage:10000003_900000001）。
+            # 原来把整段当群号，等于每个群成员自成一个"群层"：
+            # 群里别人的话按 group:<群号> 去查永远为空，群内共享记忆直接失效。
+            return "group:" + parts[2].split("_")[-1]
         return ("qq:" + sender) if sender else "owner"
 
     def _mem_subject(self, sender: str) -> str:

@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import asyncio
+import random
+from typing import List, Optional
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
@@ -14,12 +16,102 @@ from astrbot.api.message_components import File, Image, Plain, Record
 
 DEFAULT_TEXT_PROMPT = "（把你此刻想对主人说的话说出来）"
 
+# 单个气泡的最大字数：超过就继续往下切
+BUBBLE_MAX_LEN = 20
+# 一句话说完再换气泡：单句（到句号/问号/感叹号为止）不超过这个长度就整句放一个气泡，
+# 不因为它超过 20 字就退到逗号处腰斩。2026-11-16 鑫鑫："她话说一半，就不要跳另一个泡泡"
+BUBBLE_SOFT_MAX = 60
+# 句末停点（优先在这里断）
+_SENT_END = "。！？；!?;"
+# 软停点（句末点太稀疏时退而求其次）。不含冒号：冒号是时间“18:05”的内部符号，
+# 当断点会把时间腰斩成“18:”+“05”
+_SOFT_END = "，、,，"
+# 单字语气词不单独成泡，并进前一条
+_STRAY = set("嗯啊呀哦呢吧哈嘛嘿噢诶欸")
+
+
+def _greedy(line: str, max_len: int, stop_chars: str) -> List[str]:
+    """贪心：攒到 max_len 附近，在最近一个停点处断。"""
+    out: List[str] = []
+    buf = ""
+    last_stop = -1
+    for ch in line:
+        buf += ch
+        if ch in stop_chars:
+            last_stop = len(buf)
+        if len(buf) >= max_len and last_stop > 0:
+            out.append(buf[:last_stop])
+            buf = buf[last_stop:]
+            last_stop = -1
+    if buf.strip():
+        out.append(buf)
+    return out
+
+
+def _hard(line: str, max_len: int) -> List[str]:
+    return [line[i:i + max_len] for i in range(0, len(line), max_len)]
+
+
+def _split_line(line: str, max_len: int) -> List[str]:
+    if len(line) <= max_len:
+        return [line]
+    result: List[str] = []
+    # 先按句末点切：一句话说完整才进下一个气泡。
+    # 单句只要没超过 BUBBLE_SOFT_MAX 就原样保留，不再退到逗号处腰斩；
+    # 只有单句本身长得离谱，才在软停点说、最后才等长硬切。
+    for seg in _greedy(line, max_len, _SENT_END):
+        if len(seg) <= BUBBLE_SOFT_MAX:
+            result.append(seg)
+            continue
+        for seg2 in _greedy(seg, BUBBLE_SOFT_MAX, _SOFT_END):
+            if len(seg2) <= BUBBLE_SOFT_MAX:
+                result.append(seg2)
+            else:
+                result.extend(_hard(seg2, BUBBLE_SOFT_MAX))
+    return result
+
+
+def split_bubbles(text: str, max_len: int = BUBBLE_MAX_LEN) -> List[str]:
+    """把一段文本拆成多个短气泡。
+
+    换行先成为天然边界（空行丢弃），超长行再按句读/软停点切；
+    每个气泡内部都不含换行，单字语气词并入前一条。
+    """
+    bubbles: List[str] = []
+    for raw in str(text or "").split("\n"):
+        line = raw.strip()
+        if not line:
+            continue
+        bubbles.extend(_split_line(line, max_len))
+    merged: List[str] = []
+    for b in bubbles:
+        # 独立气泡里结尾的逗号/顿号显得多余，去掉；句末点保留
+        piece = b.strip().rstrip(_SOFT_END).strip()
+        if not piece:
+            continue
+        if len(piece) == 1 and piece in _STRAY and merged:
+            merged[-1] = merged[-1] + piece
+        else:
+            merged.append(piece)
+    if not merged:
+        fallback = str(text or "").strip()
+        return [fallback] if fallback else []
+    return merged
+
 
 class ProactiveSender:
     def __init__(self, context, owner_qid: str, platform_id: str):
         self.context = context
         self.owner_qid = owner_qid
         self.platform_id = platform_id
+        self.last_send_error = ""   # 最近一次发送失败原文，供调用方判断能否重试
+        # 归档回调：主动说的话也要进 transcript，否则她下次根本不知道自己说过
+        # 这句。2026-11-19 鑫鑫抓到的就是这个问题——她突然说"想发条抖音"，
+        # 下一轮问她"你刚说什么"，她答不上来。签名 (text: str) -> Awaitable|None。
+        self.archiver = None
+        # 最近对话的取用回调：主动开口前要知道刚才在聊什么，否则说出来的话
+        # 一定是脱节的。签名 () -> list[dict]，元素含 role/content/ts。
+        self.recent_reader = None
 
     @property
     def target(self) -> str:
@@ -46,19 +138,53 @@ class ProactiveSender:
             ok = await self.context.send_message(self.target, chain)
             if ok is False:
                 raise RuntimeError("send_message 返回 False")
+            self.last_send_error = ""
             return True
         except Exception as e:  # noqa: BLE001
+            # 记下失败原文：调用方要能区分「超时但已落地」和「根本没发出去」。
+            # retcode=100（send reply timed out）属于前者——重试就等于发两遍。
+            self.last_send_error = f"{type(e).__name__}: {e}"
             logger.warning(f"[识海行为] 发送失败: {type(e).__name__} {e}")
             return False
 
-    async def send(self, text: str) -> bool:
-        if await self._send_chain(MessageChain(chain=[Plain(text=text)])):
-            return True
+    async def send(self, text: str, gap_range=(0.8, 1.5), single: bool = False) -> bool:
+        """投递文本：拆成多个短气泡逐条发，气泡间随机停顿。
+
+        single=True 时整条一次性发出，不拆泡——晨间简报这类"一条正式通知"
+        用它：分泡时若第 2 个气泡被风控拒，前一个已经落地，外层重试会把
+        整条再发一遍，对方就看到两遍开头（11-15 08:33 retcode=100 那次）。
+
+        第二个参数必须是 MessageChain：context.send_message 的签名是
+        (session, message_chain: MessageChain)，传 str 会一路到适配器再抛
+        AttributeError（'str' object has no attribute 'chain'）。所以这里不
+        保留 str 兜底——它从来不可能成功，只会把真正的失败原因盖成一条
+        无意义的 AttributeError（11-13 07:38 那次承诺没发出去就是这么盖掉的）。
+        """
+        bubbles = [text] if single else split_bubbles(text)
+        ok_all = True
+        for i, bubble in enumerate(bubbles):
+            if i > 0:
+                # 像真人逐句发，也避免一口气刷屏被风控
+                await asyncio.sleep(random.uniform(*gap_range))
+            ok = await self._send_chain(MessageChain(chain=[Plain(text=bubble)]))
+            ok_all = ok_all and ok
+            if ok:
+                await self._archive(bubble)
+        if not ok_all:
+            logger.warning(f"[识海行为] 分泡投递有未成功项，target={self.target}")
+        return ok_all
+
+    async def _archive(self, text: str) -> None:
+        """让主动发出的每一句话都落到 transcript。失败只记日志，不影响发送。"""
+        fn = self.archiver
+        if fn is None:
+            return
         try:
-            return await self.context.send_message(self.target, text) is not False
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"[识海行为] 发送失败: {type(e).__name__} {e}")
-            return False
+            ret = fn(text)
+            if asyncio.iscoroutine(ret):
+                await ret
+        except Exception as e:  # noqa: BLE001 - 归档失败不能影响出话
+            logger.warning(f"[识海行为] 主动消息归档失败: {type(e).__name__} {e}")
 
     async def send_image(self, path, caption: str = "") -> bool:
         chain = [Image.fromFileSystem(str(path))]

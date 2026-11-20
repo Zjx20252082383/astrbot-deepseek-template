@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>识海·行为与适配 控制台</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <style>
   body { font-family: "Microsoft YaHei", sans-serif; background: #f4f6fa; margin: 0; padding: 24px; color: #2d3748; }
   h1 { font-size: 20px; color: #1a365d; } .tag { background:#2b6cb0; color:#fff; border-radius:4px; padding:2px 8px; font-size:12px; vertical-align:middle; }
@@ -11,43 +12,260 @@
   table { width:100%; border-collapse:collapse; font-size:13px; } td, th { border-bottom:1px solid #edf2f7; padding:6px 8px; text-align:left; } th { color:#4a5568; }
   .ok { color:#38a169; font-weight:bold; } .bad { color:#e53e3e; font-weight:bold; }
   .note { color:#718096; font-size:12px; margin-top:8px; }
+  .chart-container { position: relative; height: 220px; margin-top: 12px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+  .param-row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-size: 13px; }
+  .param-row label { width: 120px; color: #4a5568; }
+  .param-row input[type="range"] { flex: 1; }
+  .param-val { width: 50px; text-align: right; font-variant-numeric: tabular-nums; }
+  button { background:#2b6cb0; color:#fff; border:none; border-radius:4px; padding:6px 16px; cursor:pointer; font-size:13px; }
+  button:hover { background:#2c5282; }
 </style>
 </head>
 <body>
 <h1><span class="tag">识海·行为与适配</span> 套件控制台</h1>
+
 <div class="card">
   <b>运行状态</b>
   <div id="status" class="note">加载中……（若一直加载失败，请确认 AstrBot WebUI 已登录）</div>
 </div>
+
+<div class="card">
+  <b>实时状态曲线</b>
+  <div class="note">每 2 秒自动刷新，累积最近 60 个数据点</div>
+  <div class="grid">
+    <div>
+      <div style="font-size:13px; color:#4a5568; margin-top:8px;">情绪场六维</div>
+      <div class="chart-container"><canvas id="chartEmotion"></canvas></div>
+    </div>
+    <div>
+      <div style="font-size:13px; color:#4a5568; margin-top:8px;">念头与阈值</div>
+      <div class="chart-container"><canvas id="chartUrge"></canvas></div>
+    </div>
+  </div>
+  <div>
+    <div style="font-size:13px; color:#4a5568; margin-top:12px;">熟悉度（按联系人）</div>
+    <div class="chart-container" style="height:180px;"><canvas id="chartFamiliarity"></canvas></div>
+  </div>
+</div>
+
+<div class="card">
+  <b>可调参数</b>
+  <div class="note">调整后自动保存</div>
+  <div class="param-row">
+    <label>生成最大长度</label>
+    <input type="range" id="gen_max_len" min="10" max="200" step="5">
+    <span class="param-val" id="gen_max_len_val">40</span>
+  </div>
+  <div class="param-row">
+    <label>看门狗间隔</label>
+    <input type="range" id="watcher_interval" min="10" max="120" step="5">
+    <span class="param-val" id="watcher_interval_val">20</span>
+  </div>
+  <div class="param-row">
+    <label>说话概率</label>
+    <input type="range" id="speak_prob" min="1" max="100" step="1">
+    <span class="param-val" id="speak_prob_val">10%</span>
+  </div>
+  <div style="margin-top:12px;">
+    <button id="btnSave">保存参数</button>
+    <button id="btnReset" style="background:#718096;">重置</button>
+  </div>
+</div>
+
 <div class="card">
   <b>说明</b>
-  <p class="note">本页是精简重建版：原「大肥鱼工具箱」可视化控制台页面如需完整功能，
-  可从系统回收站还原 <code>astrbot_plugin_dafeiyu_toolbox/views/suite/index.html</code> 覆盖本文件。</p>
-  <p class="note">Web API（原别名仍有效）：/astrbot_plugin_shihai_behavior/status · /config · /action · /memory 等 Eleven 个接口，
-  旧地址 /astrbot_plugin_dafeiyu_toolbox/* 由别名自动兼容。</p>
+  <p class="note">Web API：/status · /state · /config · /action · /memory 等</p>
 </div>
+
 <script>
-fetch('/astrbot_plugin_shihai_behavior/status').then(r => r.json()).then(d => {
-  const rows = [];
-  const add = (k, v) => rows.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
-  const p = d.plugin || {};
-  add('插件', `${p.name} v${p.version}`);
-  add('Handlers / LLM 工具', `${(p.handlers||{}).total} / ${(p.llm_tools||{}).total}`);
-  add('平台', (p.platforms||[]).join(', ') || '—');
-  const c = d.complain || {};
-  add('告状模块', c.enabled ? `开（今日 ${c.today||0} 次，家人 ${c.guardians||0} 人）` : '关');
-  const u = d.usage || {};
-  add('用量监控', u.enabled ? `开（阈值 ${u.alert_threshold} 元，任务${u.task_running ? '运行中' : '停止'}）` : '关');
-  const v = d.voice || {};
-  add('语音模块', `听${v.listen_enabled?'开':'关'} / 说${v.speak_enabled?'开':'关'} / 唱${v.sing_enabled?'开':'关'}（后端 ${v.backend}）`);
-  const t = d.toolbox || {};
-  add('QQ 工具箱', `今日操作 ${Object.values(t.today||{}).reduce((a,b)=>a+(b||0),0)} 次，历史 ${t.history||0} 条`);
-  const m = d.memory || {};
-  add('短记忆', `${m.total ?? Object.values(m).find(x=>typeof x==='number') ?? '—'} 条`);
-  document.getElementById('status').innerHTML = `<table>${rows.join('')}</table>`;
-}).catch(e => {
-  document.getElementById('status').innerHTML = '<span class="bad">状态获取失败：</span>' + e;
+const MAX_POINTS = 60;
+const emotionColors = {
+  e_happy: '#f6ad55',
+  e_sad: '#63b3ed',
+  e_angry: '#fc8181',
+  e_fear: '#9f7aea',
+  e_love: '#f687b3',
+  e_surprise: '#68d391',
+};
+const emotionLabels = {
+  e_happy: '开心', e_sad: '悲伤', e_angry: '愤怒',
+  e_fear: '恐惧', e_love: '喜爱', e_surprise: '惊讶',
+};
+
+// 数据缓冲
+const data = {
+  labels: [],
+  emotion: Object.fromEntries(Object.keys(emotionColors).map(k => [k, []])),
+  urge: [],
+  theta: [],
+  familiarity: {},
+};
+
+// 图表
+let chartEmotion, chartUrge, chartFamiliarity;
+
+function initCharts() {
+  const commonOpts = {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: { duration: 300 },
+    scales: {
+      x: { display: false },
+      y: { beginAtZero: true, max: 1, ticks: { font: { size: 10 } } }
+    },
+    plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 10 } } } }
+  };
+
+  chartEmotion = new Chart(document.getElementById('chartEmotion'), {
+    type: 'line',
+    data: {
+      labels: data.labels,
+      datasets: Object.entries(emotionColors).map(([k, color]) => ({
+        label: emotionLabels[k],
+        data: data.emotion[k],
+        borderColor: color,
+        backgroundColor: color + '22',
+        tension: 0.3,
+        pointRadius: 0,
+        borderWidth: 1.5,
+      }))
+    },
+    options: commonOpts,
+  });
+
+  chartUrge = new Chart(document.getElementById('chartUrge'), {
+    type: 'line',
+    data: {
+      labels: data.labels,
+      datasets: [
+        { label: '念头 u', data: data.urge, borderColor: '#ed8936', backgroundColor: '#ed893622', tension: 0.3, pointRadius: 0, borderWidth: 1.5 },
+        { label: '阈值 θ', data: data.theta, borderColor: '#e53e3e', backgroundColor: '#e53e3e22', tension: 0.3, pointRadius: 0, borderWidth: 1.5, borderDash: [5, 3] },
+      ]
+    },
+    options: { ...commonOpts, scales: { ...commonOpts.scales, y: { ...commonOpts.scales.y, max: 3 } } },
+  });
+
+  chartFamiliarity = new Chart(document.getElementById('chartFamiliarity'), {
+    type: 'line',
+    data: { labels: data.labels, datasets: [] },
+    options: commonOpts,
+  });
+}
+
+function pushPoint(d) {
+  const t = new Date(d.timestamp * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  data.labels.push(t);
+  if (data.labels.length > MAX_POINTS) data.labels.shift();
+
+  for (const k of Object.keys(emotionColors)) {
+    data.emotion[k].push(d.emotion[k] || 0);
+    if (data.emotion[k].length > MAX_POINTS) data.emotion[k].shift();
+  }
+  data.urge.push(d.urge.u || 0);
+  data.theta.push(d.urge.theta || 0);
+  if (data.urge.length > MAX_POINTS) data.urge.shift();
+  if (data.theta.length > MAX_POINTS) data.theta.shift();
+
+  // 熟悉度：按联系人动态加数据集
+  const fam = d.familiarity || {};
+  for (const [tag, item] of Object.entries(fam)) {
+    if (!data.familiarity[tag]) {
+      data.familiarity[tag] = [];
+      const color = '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0');
+      chartFamiliarity.data.datasets.push({
+        label: tag,
+        data: data.familiarity[tag],
+        borderColor: color,
+        backgroundColor: color + '22',
+        tension: 0.3,
+        pointRadius: 0,
+        borderWidth: 1.5,
+      });
+    }
+    data.familiarity[tag].push(item.value || 0);
+    if (data.familiarity[tag].length > MAX_POINTS) data.familiarity[tag].shift();
+  }
+
+  chartEmotion.update('none');
+  chartUrge.update('none');
+  chartFamiliarity.update('none');
+}
+
+async function pollState() {
+  try {
+    const r = await fetch('/astrbot_plugin_shihai_behavior/state');
+    const d = await r.json();
+    pushPoint(d);
+  } catch (e) { /* 静默失败 */ }
+}
+
+async function loadStatus() {
+  try {
+    const r = await fetch('/astrbot_plugin_shihai_behavior/status');
+    const d = await r.json();
+    const rows = [];
+    const add = (k, v) => rows.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
+    const p = d.plugin || {};
+    add('插件', `${p.name} v${p.version}`);
+    add('Handlers / LLM 工具', `${(p.handlers||{}).total} / ${(p.llm_tools||{}).total}`);
+    add('平台', (p.platforms||[]).join(', ') || '—');
+    const c = d.complain || {};
+    add('告状模块', c.enabled ? `开（今日 ${c.today||0} 次）` : '关');
+    const v = d.voice || {};
+    add('语音模块', `听${v.listen_enabled?'开':'关'} / 说${v.speak_enabled?'开':'关'} / 唱${v.sing_enabled?'开':'关'}`);
+    document.getElementById('status').innerHTML = `<table>${rows.join('')}</table>`;
+  } catch (e) {
+    document.getElementById('status').innerHTML = '<span class="bad">状态获取失败：</span>' + e;
+  }
+}
+
+async function loadConfig() {
+  try {
+    const r = await fetch('/astrbot_plugin_shihai_behavior/config');
+    const d = await r.json();
+    const cfg = d.config || d;
+    setSlider('gen_max_len', cfg.gen_max_len || 40);
+    setSlider('watcher_interval', cfg.watcher_interval || 20);
+    setSlider('speak_prob', cfg.speak_prob_percent || 10);
+  } catch (e) { console.warn('加载配置失败', e); }
+}
+
+function setSlider(id, val) {
+  document.getElementById(id).value = val;
+  document.getElementById(id + '_val').textContent = id === 'speak_prob' ? val + '%' : val;
+}
+
+document.querySelectorAll('input[type="range"]').forEach(el => {
+  el.addEventListener('input', () => {
+    const id = el.id;
+    document.getElementById(id + '_val').textContent = id === 'speak_prob' ? el.value + '%' : el.value;
+  });
 });
+
+document.getElementById('btnSave').addEventListener('click', async () => {
+  const cfg = {
+    gen_max_len: parseInt(document.getElementById('gen_max_len').value),
+    watcher_interval: parseInt(document.getElementById('watcher_interval').value),
+    speak_prob_percent: parseInt(document.getElementById('speak_prob').value),
+  };
+  try {
+    await fetch('/astrbot_plugin_shihai_behavior/config/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfg),
+    });
+    alert('保存成功');
+  } catch (e) { alert('保存失败：' + e); }
+});
+
+// 初始化
+initCharts();
+loadStatus();
+loadConfig();
+pollState();
+setInterval(pollState, 2000);
 </script>
 </body>
 </html>

@@ -4,6 +4,15 @@ $wd = $PSScriptRoot
 $base = Split-Path -Parent $wd
 $log = Join-Path $base "data\watchdog.log"
 
+# 机器人小号（QQ 登录号）不写死：环境变量 SHIHAI_BOT_QID 优先，其次 watchdog\bot_qid.txt。
+# 该文件在本机维护、已被 .gitignore 排除；都没有时不带 --from-multiple-login 只是少登录一个号。
+$BotQid = $env:SHIHAI_BOT_QID
+if (-not $BotQid) {
+    $qidFile = Join-Path $wd 'bot_qid.txt'
+    if (Test-Path -LiteralPath $qidFile) { $BotQid = (Get-Content -LiteralPath $qidFile -Raw).Trim() }
+}
+$QqLoginArg = if ($BotQid) { "--from-multiple-login $BotQid" } else { "" }
+
 function Log($msg) {
     try {
         if ((Test-Path $log) -and ((Get-Item $log).Length -gt 5MB)) {
@@ -32,6 +41,23 @@ function CooldownOk($name, $seconds) {
     return $true
 }
 
+# QQ 当前版本的 background.js 路径（QQ 升级后目录名会变，不能写死版本号）
+# 注意：application.asar 是打包文件，background.js 在它内部，Test-Path 查不到，
+# 所以只能校验 asar 本体存在；versions 下也可能残留升级中途的目录，需逐个跳过。
+function Get-QQBgPath {
+    $vdir = 'C:\Program Files\Tencent\QQNT\versions'
+    if (-not (Test-Path -LiteralPath $vdir)) { return $null }
+    $vers = Get-ChildItem -LiteralPath $vdir -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending
+    foreach ($v in $vers) {
+        $asar = Join-Path $v.FullName 'resources\app\application.asar'
+        if ((Test-Path -LiteralPath $asar) -and (Get-Item -LiteralPath $asar).Length -gt 5MB) {
+            return ($v.FullName + '\resources\app\application.asar\background.js')
+        }
+    }
+    return $null
+}
+
 # 1) RVC service on 18888
 if (-not (Test-Port 18888)) {
     if (CooldownOk 'rvc' 180) {
@@ -54,6 +80,78 @@ $botMode = "online"
 $modeFile = "$wd\mode.txt"
 if (Test-Path $modeFile) { $botMode = (Get-Content $modeFile -Raw).Trim() }
 if ($botMode -eq "offline") { return }
+
+# 4) QQ 掉线检测（2026-11-18 事故：凌晨 1:45 起 0 条 TCP，进程看着还活着，
+#    但收不到也发不出，静默 7.5 小时；watchdog 只看端口，全程无感）
+#    判据：进程在 + 到腾讯服务器 0 条 Established 连接，持续 300 秒才动手
+#    offline 模式在上一段已经 return，这里只管 online
+$qqExe = 'C:\Program Files\Tencent\QQNT\QQ.exe'
+$qqMain = Get-CimInstance Win32_Process -Filter "Name='QQ.exe'" -ErrorAction SilentlyContinue |
+          Where-Object { $_.CommandLine -notmatch '--type=' } | Select-Object -First 1
+$zeroFile = Join-Path $wd 'qq_zero_since.txt'
+
+if (-not $qqMain) {
+    # 进程整个没了（崩溃/被关）——online 模式下直接拉起
+    if (CooldownOk 'qqrelaunch' 900) {
+        # 优先复用上次成功启动用过的 background.js，其次按版本目录推
+        $bg = $null
+        $bpFile = Join-Path $wd 'qq_bgpath.txt'
+        if (Test-Path $bpFile) {
+            $cand = (Get-Content $bpFile -Raw).Trim()
+            if ($cand) {
+                $asar = $cand.Replace('\background.js', '')
+                if (Test-Path -LiteralPath $asar) { $bg = $cand }
+            }
+        }
+        if (-not $bg) { $bg = Get-QQBgPath }
+        Log "QQ process missing -> launch"
+        if ($bg) {
+            Start-Process -FilePath $qqExe -ArgumentList ('"{0}" {1}' -f $bg, $QqLoginArg)
+        } else {
+            Start-Process -FilePath $qqExe -ArgumentList $QqLoginArg
+        }
+        Remove-Item $zeroFile -ErrorAction SilentlyContinue
+    }
+} else {
+    $qqPid = $qqMain.ProcessId
+    $qqConn = @(Get-NetTCPConnection -OwningProcess $qqPid -State Established -ErrorAction SilentlyContinue).Count
+    if ($qqConn -gt 0) {
+        # 有连接就正常，清掉计时
+        Remove-Item $zeroFile -ErrorAction SilentlyContinue
+    } else {
+        # 零连接计时；PID 变了说明 QQ 已重启过，重新计
+        $since = $null
+        if (Test-Path $zeroFile) {
+            $raw = (Get-Content $zeroFile -Raw).Trim()
+            if ($raw -match '^(\d{9,})#(\d+)$' -and $Matches[2] -eq "$qqPid") { $since = [long]$Matches[1] }
+        }
+        if (-not $since) {
+            Set-Content -Path $zeroFile -Value ("{0}#{1}" -f [long][DateTimeOffset]::Now.ToUnixTimeSeconds(), $qqPid) -Encoding ASCII
+            Log "QQ pid=$qqPid 0 connections - grace timer started"
+        } else {
+            $age = [long][DateTimeOffset]::Now.ToUnixTimeSeconds() - $since
+            if ($age -ge 300 -and (CooldownOk 'qqrelogin' 900)) {
+                # 从原命令行取 background.js 与账号，QQ 升级也不会失效；取不到再按版本目录推
+                $bgPath = $null
+                $uin = $BotQid
+                if ($qqMain.CommandLine -match '"(?<p>[^"]*background\.js)"') { $bgPath = $Matches['p'] }
+                if ($qqMain.CommandLine -match 'from-multiple-login\s+(\d{5,})') { $uin = $Matches[1] }
+                # 记住这次实际用过的路径，下次进程不在时优先复用它
+                if ($bgPath) { Set-Content -Path "$wd\qq_bgpath.txt" -Value $bgPath -Encoding ASCII }
+                if (-not $bgPath) { $bgPath = Get-QQBgPath }
+                Log "QQ offline ${age}s (pid=$qqPid, 0 conn) -> kill + relaunch uin=$uin"
+                taskkill /PID $qqPid /T /F 2>&1 | Out-Null
+                Start-Sleep -Seconds 3
+                if ($bgPath) {
+                    Start-Process -FilePath $qqExe -ArgumentList ('"{0}" --from-multiple-login {1}' -f $bgPath, $uin)
+                } else {
+                    Start-Process -FilePath $qqExe -ArgumentList ('--from-multiple-login {0}' -f $uin)
+                }
+                Remove-Item $zeroFile -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
 
 $snowOk = Test-Port 5099
 if (-not $snowOk) {

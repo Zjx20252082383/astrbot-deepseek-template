@@ -52,8 +52,24 @@ STOPWORDS = set(
     " for with not have do does did so but at as or if".split()
 )
 
-_PROMISE_RX = re.compile(r"(答应|承诺|明天|下次|改天|回头|周末|约定|记得|到时候|说了要)")
-_FAKE_PROMISE_RX = re.compile(r"记得吗|还记得|你是谁|说过吗")  # 疑问句不是承诺，别当开口由头
+# "记得"移出主词表后，真承诺的"记得帮我交电费""记得提醒我开会"会漏成假阴性，
+# 所以补两条窄正向：只有"记得"后面紧跟一个待办动词时才算承诺，其余（记得吗、
+# 记得什么、你记得那件事）仍旧不算。窄 lookahead 是关键，放宽一个字就会把
+# "我记得你说过"重新误判成承诺。
+_PROMISE_RX = re.compile(
+    r"(答应|承诺|约定|说了要|说好|明早|明晚|明天|后天|下次|改天|回头|周末|到时候"
+    r"|周[一二三四五六日](?=晚上|早上|下午|中午|点|提醒)"
+    r"|记得(?=帮|提醒|带|交|问|看|回|发|给)"
+    r"|(?:别忘了|不要忘记)(?=帮|提醒|带|交))")
+# 疑问句不是承诺。"记得"本身就是疑问常用词（"你记得什么事""你还记得吗"），
+# 留在承诺正则里会把对方的一句提问当成"我答应过的事"——实测 11-07 的
+# "你记得什么事？又断片了？"九天后再被当成"昨天你问我的那件事"，说出来就是
+# 一句无据的话。所以把"记得"移出承诺词，并把疑问形态全部挡掉。
+_FAKE_PROMISE_RX = re.compile(
+    r"记得吗|还记得|你是谁|说过吗|记得什么|什么事|什么来着|你问我|问我记不记得"
+    # 反诘与责备不是承诺："不是…说好了吗？怎么还这样""约定，你忘了？"
+    # 这类是质问句，拿来当"她答应过的事"开口会很突兀。
+    r"|怎么还|不是说好|不是答应|你忘了|忘了吗|不是说")
 _PRUNE_RX = re.compile(r"[\s\d\W_]+$")
 # 指代未来的精确时间词：含义随日期飘移，锚点过期后绝不能再当"未来的事"问（考试事故的根源）
 _DEICTIC_TOMORROW_RX = re.compile(r"明天|明早|明晚|明日")
@@ -62,6 +78,52 @@ _DIARY_RX = re.compile(r"^\s*20\d{2}\s*[-年/]")  # 日记体开头（语录里�
 # 指代时间词不能当独立记忆节点：含义随日期飘移，单独激活只会污染 G_active
 DEICTIC_KEYWORDS = {"明天", "明早", "明晚", "明日", "今天", "今早", "今晚",
                     "昨晚", "昨天", "现在", "刚才", "待会", "等会儿", "等下"}
+
+# 精确钟点承诺的过期宽限（分钟）：到点后再给 1 小时容错，过了才判过期
+CLOCK_EXPIRY_GRACE_MIN = 60
+_CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+           "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_int(s: str) -> Optional[int]:
+    s = str(s or "")
+    if "十" in s:
+        a, _, b = s.partition("十")
+        return ((_CN_NUM.get(a, 1) if a else 1) * 10
+                + (_CN_NUM.get(b, 0) if b else 0))
+    return _CN_NUM.get(s) if len(s) == 1 else None
+
+
+def _clock_hm(content: str) -> Optional[Tuple[int, int]]:
+    """提取时间短语里的 (小时, 分钟)；没有具体钟点返回 None。
+
+    覆盖冒号（半角/全角）、阿拉伯数字与中文数字三种写法，与承诺账簿的
+    时间提取口径一致；本模块自包含，不跨插件 import。
+    """
+    t = str(content or "")
+    m = re.search(r"(\d{1,2})\s*[:：]\s*(\d{1,2})", t)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = re.search(r"(\d{1,2})\s*[点时](?:\s*半|(\d{1,2})\s*分?)?", t)
+    if m:
+        h = int(m.group(1))
+        if m.group(0).rstrip().endswith("半"):
+            return h, 30
+        if m.group(2):
+            return h, int(m.group(2))
+        return h, 0
+    m = re.search(r"([零一二三四五六七八九十两]+)\s*[点时](?:\s*半|([零一二三四五六七八九十]+)\s*分?)?", t)
+    if m:
+        h = _cn_int(m.group(1))
+        if h is not None:
+            if m.group(0).rstrip().endswith("半"):
+                return h, 30
+            if m.group(2):
+                mn = _cn_int(m.group(2))
+                if mn is not None:
+                    return h, mn
+            return h, 0
+    return None
 
 _DIM_CN = {
     "happy": "开心", "sad": "难过", "angry": "生气",
@@ -554,23 +616,48 @@ class MemoryGraph:
                             "created": round(nd["created"], 1),
                             "score": 0.5 + nd["a"]})
         out.sort(key=lambda c: c["score"], reverse=True)
-        return out[:6]
+        # 事件锚点限流：承诺至多 2 条、回访至多 1 条。原来一次能塞满 5 条承诺，
+        # 于是候选池被"她答应过的事"垄断——七个主动行为里只有承诺跟进有由头，
+        # 表现出来就是"其余六个开着却从不出现"。给每个来源留席，剩下的名额交回
+        # 给「凭意愿」。
+        pro = [c for c in out if c["kind"] == "promise"][:2]
+        rev = [c for c in out if c["kind"] == "revisit"][:1]
+        # 常驻「凭意愿」锚点。原来 will 只在候选为空时由 engine 注入，可是只要
+        # 有一个 promise 候选（分 = 0.5 + a，恒 ≥ 0.5）候选就不空 —— 于是六个
+        # 以 will / recent 为由头的主动行为永远进不了候选池。改成让它常驻、
+        # 以更低分参赛：有真事由时事件分更高自然优先，没有时才是"想找你说句话"。
+        will = {"kind": "will", "node": "", "content": "",
+                "created": round(now, 1), "score": 0.5}
+        return pro + rev + [will]
 
     @staticmethod
     def _promise_expired(content: str, created: float, now: float) -> bool:
         """指代未来的精确时间词过期判定：
-        - '明天/明早'类：只在其次日中午前有效（次日中午一过，'明天'已是过去）
-        - '今天/今晚'类：只在当日午夜前有效
+        - 带具体钟点（'明天早上7:30'）：次日那个钟点 + 60 分钟宽限后即过期，
+          不再统一宽限到次日中午——否则 7:30 的承诺到 11:34 还会被当"未来的事"。
+        - 只说'明天'无钟点：次日中午前有效（开放式，给半天容错）。
+        - '今天/今晚'类：当日具体钟点+宽限，无钟点则当日午夜。
         '下次/改天/回头/周末'等开放式承诺不过期（语义本身不含精确日期）。"""
         try:
             dt = datetime.datetime.fromtimestamp(created)
         except (OSError, OverflowError, ValueError):
             return False
         if _DEICTIC_TOMORROW_RX.search(content):
-            expiry = dt.replace(hour=12, minute=0, second=0) + datetime.timedelta(days=1)
+            base = dt + datetime.timedelta(days=1)
+            hm = _clock_hm(content)
+            if hm is None:
+                expiry = base.replace(hour=12, minute=0, second=0)
+            else:
+                expiry = (base.replace(hour=hm[0], minute=hm[1], second=0)
+                          + datetime.timedelta(minutes=CLOCK_EXPIRY_GRACE_MIN))
             return now > expiry.timestamp()
         if _DEICTIC_TODAY_RX.search(content):
-            expiry = dt.replace(hour=23, minute=59, second=59)
+            hm = _clock_hm(content)
+            if hm is None:
+                expiry = dt.replace(hour=23, minute=59, second=59)
+            else:
+                expiry = (dt.replace(hour=hm[0], minute=hm[1], second=0)
+                          + datetime.timedelta(minutes=CLOCK_EXPIRY_GRACE_MIN))
             return now > expiry.timestamp()
         return False
 

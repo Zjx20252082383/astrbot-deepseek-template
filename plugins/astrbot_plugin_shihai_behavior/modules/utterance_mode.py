@@ -30,6 +30,21 @@ from __future__ import annotations
 
 FREE_THRESHOLD = 1.5      # |z| 超过这个档位就不再"编辑"自己
 URGENCY_THRESHOLD = 0.7   # 有时限的事，优先讲清楚
+LENGTH_CAP = 60           # 仅作参考量（2026-11-15 起不再当硬上限，见 LENGTH_RULE）
+
+# 不管 free 还是 edit，都叠这一条。过去两套规则只管"分不分条"，
+# 没有一条管总量，所以她把话说全的默认倾向一路顶到 100+ 字、三四段。
+# 2026-11-14 实测：一天 35 条里大半是同一段对话被拆成短句连发。
+# 2026-11-15 修正：原版写「不超过 60 字、想到第三句就砍掉」，与 FREE_RULE 的
+# 「把该说的整段说出来、不要拆成三条」直接打架 —— 同一轮里既要讲完整又要砍到两句，
+# 她只能讲一半、剩下半条下一条补，反而更碎（用户原话「词不达意」）。
+# 改成按「事」计数，不再卡字数。
+LENGTH_RULE = (
+    "\n【别把话掰碎】一件事说成一句完整的话，说完再起下一句；"
+    "最多讲三件事，多出来的等他问、或者下一条再说。"
+    "别为了显得短就把一句完整的话拆成两条发，也别一口气把五件事列出来。"
+    "整段写成连贯的两三段，不要一句一行地往下排。"
+)
 
 FREE_RULE = (
     "【本轮不用分条】对方此刻不需要你熨帖的节奏，需要你把话说完。\n"
@@ -64,7 +79,10 @@ def mode_for(e_z: float = 0.0, urgency: float = 0.0,
 
 
 def rule_for(mode: str) -> str:
-    return FREE_RULE if str(mode) == "free" else EDIT_RULE
+    base = FREE_RULE if str(mode) == "free" else EDIT_RULE
+    if str(mode) == "free":
+        return base     # free 的语义就是「把话讲完整」，再叠字数上限会自相矛盾
+    return base + LENGTH_RULE
 
 
 def looks_comforting(text: str) -> bool:

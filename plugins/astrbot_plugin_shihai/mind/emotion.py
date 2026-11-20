@@ -71,9 +71,9 @@ class EmotionField:
     # ---------- §8 人格调制 ----------
 
     def tau_eff(self, dim: str) -> float:
-        """有效弛豫时间。论文 §8：τ_fear = τ₀·(1+N)，神经质越高恐惧消退越慢。"""
+        """有效弛豫时间。论文 §8：负面情绪 τ = τ₀·(1+N)，神经质越高 fear/sad/angry 消退越慢。"""
         t = self.tau.get(dim, 6.0)
-        if dim == "fear":
+        if dim in ("fear", "sad", "angry"):  # 论文 §8：负面三类都受 N 调制
             t *= 1.0 + clamp(float(self.psi.get("N", 0.35)), 0.0, 1.0)
         return max(0.1, t)
 

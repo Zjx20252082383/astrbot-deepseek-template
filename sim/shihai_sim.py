@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import platform
 import time
 from pathlib import Path
@@ -176,18 +177,19 @@ def mood_state(e: dict) -> float:
     return clamp(1.0 + 0.5 * pos - 0.6 * neg, 0.2, 1.5)
 
 
-def urge_rhs(e: dict, a_max: float, hour: float, guards: bool = True) -> float:
+def urge_rhs(e: dict, a_max: float, hour: float, guards: bool = True,
+             psi_e: float = PSI_E) -> float:
     fit = timing_fit(int(hour) % 24, guards)
     if fit <= 0.0:
         return 0.0
-    base = BASE_RATE * (0.5 + 0.5 * PSI_E)
+    base = BASE_RATE * (0.5 + 0.5 * clamp(float(psi_e), 0.0, 1.0))
     return base * interest(e, a_max) * fit * mood_state(e)
 
 
 def urge_rk4(u: float, e: dict, a_max: float, t_h: float, dt: float,
-             guards: bool = True) -> float:
+             guards: bool = True, psi_e: float = PSI_E) -> float:
     def f(u_, h_):
-        return urge_rhs(e, a_max, h_, guards)
+        return urge_rhs(e, a_max, h_, guards, psi_e=psi_e)
     k1 = f(u, t_h)
     k2 = f(u + 0.5 * dt * k1, t_h + 0.5 * dt)
     k3 = f(u + 0.5 * dt * k2, t_h + 0.5 * dt)
@@ -256,12 +258,14 @@ class MindSim:
     """
 
     def __init__(self, seed: int = SEED, guards: bool = True, dt: float = DT_LONG,
-                 T: float = 200.0, psi_n: float = PSI_N, msg_rate: float = 0.5):
+                 T: float = 200.0, psi_n: float = PSI_N, msg_rate: float = 0.5,
+                 psi_e: float = PSI_E):
         self.rng = np.random.default_rng(seed)
         self.guards = guards
         self.dt = dt
         self.T = T
         self.psi_n = psi_n
+        self.psi_e = psi_e
         self.msg_rate = msg_rate          # 清醒时段消息到达率（条/h）
         self.e = {d: 0.10 for d in DIMS}
         self.a = {"ev1": 0.3, "ev2": 0.2, "ev3": 0.1}   # 3 个事件节点
@@ -382,7 +386,8 @@ class MindSim:
         if sup:
             self.u = max(0.0, self.u - 0.1 * self.dt)
         else:
-            self.u = urge_rk4(self.u, self.e, a_max, self.t, self.dt, self.guards)
+            self.u = urge_rk4(self.u, self.e, a_max, self.t, self.dt, self.guards,
+                              psi_e=self.psi_e)
         self._feedback_update()
         self.gate_max = max(self.gate_max, self.gate)
         # ---- 决策点 ----
@@ -800,6 +805,208 @@ def c08_neuroticism() -> dict:
             "half_life_N0.8_vs_N0": round(measured[8] / measured[0], 3)}
 
 
+def c16_extroversion(seed: int = SEED) -> dict:
+    """E 维主动开口：同一输入流、同一随机种子，只改 ψ_E，看越阈次数是否同向。
+
+    这不是单点算式验证，而是端到端行为验证：ψ_E 只改念头累积速率，但累积速率
+    要经过阈值、冷落门、Ego 分段许可才能变成"开口"。若 ψ_E 抬高的增速在整条链上
+    仍单调地变成更多开口，说明人格确实进入了行为，而不是只进了某个中间变量。
+
+    单 seed 下开口次数会抖动（200h 内只有十来次，一次扰动就能挪动计数），
+    所以这里对 5 个 seed 取均值再判趋势，同时把逐 seed 明细一并报出，
+    不拿聚合值掩盖单次散布。
+    """
+    Es = [0.1, 0.3, 0.5, 0.7, 0.9]
+    seeds = [seed, seed + 1, seed + 2, seed + 3, seed + 4]
+    per_seed: dict[float, list[int]] = {}
+    first_t: dict[float, list[float]] = {}
+    for E in Es:
+        per_seed[E], first_t[E] = [], []
+        for sd in seeds:
+            sim = MindSim(seed=sd, guards=True, dt=DT_LONG, T=200.0, psi_e=E)
+            sim.run()
+            per_seed[E].append(len(sim.fires))
+            first_t[E].append(round(float(sim.fires[0]["t"]), 2) if sim.fires else -1.0)
+
+    mean_fires = [round(float(np.mean(per_seed[E])), 2) for E in Es]
+    mean_first = [round(float(np.mean(first_t[E])), 2) for E in Es]
+    lo = [min(per_seed[E]) for E in Es]
+    hi = [max(per_seed[E]) for E in Es]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.0, 3.2))
+    x = np.arange(len(Es))
+    ax1.bar(x, mean_fires, color=C_MAIN, alpha=0.85, width=0.55,
+            yerr=[np.array(mean_fires) - np.array(lo), np.array(hi) - np.array(mean_fires)],
+            capsize=3, error_kw={"lw": 0.8, "ecolor": "0.45"})
+    ax1.set_xticks(x)
+    ax1.set_xticklabels([str(E) for E in Es])
+    ax1.set_xlabel("ψ_E（外向性）")
+    ax1.set_ylabel("200h 内越阈开口次数（5 seed 均值）")
+    ax1.set_title("同一输入流下，ψ_E 越高开口越多")
+    for i, v in enumerate(mean_fires):
+        ax1.text(i, v + 0.6, f"{v:g}", ha="center", fontsize=8)
+    ax2.plot(x, mean_first, "o-", color=C_ORANGE, lw=1.5, ms=5, label="首次开口时刻（均值）")
+    ax2.set_xticks(x)
+    ax2.set_xticklabels([str(E) for E in Es])
+    ax2.set_xlabel("ψ_E（外向性）")
+    ax2.set_ylabel("首次开口（小时）")
+    ax2.set_title("ψ_E 越高，第一次主动开口越早")
+    ax2.invert_yaxis()
+    ax2.legend(fontsize=8)
+    fig.suptitle("检查16 E 维主动开口（单变量对照，5 seed）", y=1.04, fontsize=11)
+    _savefig(fig, "fig_16_extroversion.png")
+
+    mono = all(b >= a - 1e-9 for a, b in zip(mean_fires, mean_fires[1:]))
+    mono_first = all(b <= a + 1e-9 for a, b in zip(mean_first, mean_first[1:]))
+    ratio = mean_fires[-1] / max(mean_fires[0], 1e-9)
+    return {"pass": bool(mono and mono_first and ratio > 1.2),
+            "psi_e_swept": Es, "fires_mean": mean_fires,
+            "fires_per_seed": {str(E): per_seed[E] for E in Es},
+            "fires_min": lo, "fires_max": hi,
+            "first_fire_mean_h": mean_first,
+            "mean_monotone": bool(mono), "first_fire_monotone": bool(mono_first),
+            "fires_E0.9_over_E0.1": round(float(ratio), 3),
+            "criterion": "5 seed 均值随 ψ_E 单调不减、首次开口单调提前，且 0.9/0.1 比值 > 1.2"}
+
+
+def c17_relationship(seed: int = SEED) -> dict:
+    """关系强度 R：广度×深度、A 调制速度、30 天半衰期衰减、按人分开。
+
+    这里直接加载 plugins/astrbot_plugin_shihai/mind/relationship.py 来跑，
+    不在 sim 里复刻第二份实现——这份检查的全部价值就在于它测的是会部署的那份
+    代码，而不是一段平行的影子代码。relationship.py 只依赖标准库，可单文件加载。
+    """
+    import importlib.util
+    import sys
+
+    p = (Path(__file__).resolve().parent.parent / "plugins"
+         / "astrbot_plugin_shihai" / "mind" / "relationship.py")
+    spec = importlib.util.spec_from_file_location("shihai_relationship", p)
+    relm = importlib.util.module_from_spec(spec)
+    # dataclass 处理注解时要去 sys.modules 里查模块，必须先登记再 exec
+    sys.modules["shihai_relationship"] = relm
+    spec.loader.exec_module(relm)
+
+    topics = ["天气", "电影", "作业", "食堂", "考试", "球赛", "游戏", "音乐"]
+
+    # (1) 深度：同话题、同次数，只有自述比例不同
+    surf = relm.RelationEdge("surf")
+    deep = relm.RelationEdge("deep")
+    curve_s, curve_d = [], []
+    for i in range(30):
+        surf.contact(topics[: min(8, i + 1)], 0, 0.0, 1.0)
+        deep.contact(topics[: min(8, i + 1)], 1 if i % 3 == 0 else 0, 0.0, 1.0)
+        curve_s.append(round(surf.r, 4))
+        curve_d.append(round(deep.r, 4))
+    depth_ratio = deep.r / max(surf.r, 1e-9)
+
+    # (2) A 调制：达 R=0.5 所需接触次数
+    As = [0.1, 0.3, 0.5, 0.7, 0.9]
+    need = []
+    for a in As:
+        e = relm.RelationEdge(f"a{a}")
+        n = 0
+        while e.r < 0.50 and n < 200:
+            e.contact(topics, 1, 0.0, relm.k_of_agreeableness(a))
+            n += 1
+        need.append(n)
+
+    # (3) 饱和：单调不减且不越界
+    e = relm.RelationEdge("sat")
+    mono_sat, over = True, False
+    prev = 0.0
+    for _ in range(60):
+        e.contact(topics, 1, 0.0, 1.0)
+        if e.r < prev - 1e-12:
+            mono_sat = False
+        if e.r > 1.0 + 1e-12:
+            over = True
+        prev = e.r
+
+    # (4) 衰减：240h 应精确等于 ×0.5^(240/720)
+    rm = relm.RelationshipMap(os.path.join(str(OUT), "_tmp_rel.json"))
+    rm.observe("owner", "我最近很焦虑睡不着", ["失眠"], 1000.0, 0.70)
+    rm.decay_all(1000.0)
+    r_before = rm.strength("owner")
+    rm.decay_all(1000.0 + 240 * 3600)
+    r_after = rm.strength("owner")
+    expect = r_before * 0.5 ** (240.0 / relm.HALF_LIFE_H)
+    decay_err = abs(r_after - expect)
+
+    # (5) 按人分开：主人 20 条带自述 vs 陌生人 3 条纯寒暄
+    for i in range(20):
+        txt = "我最近胃疼睡不着我妈也不管" if i % 3 == 0 else "今天去图书馆跑步了"
+        rm.observe("owner", txt, [topics[i % 8]], 2000.0 + i * 3600, 0.70)
+    for i in range(3):
+        rm.observe("stranger", "你好今天天气不错", ["天气"], 2000.0 + i * 3600, 0.70)
+    r_own = rm.strength("owner")
+    r_str = rm.strength("stranger")
+    person_ratio = r_own / max(r_str, 1e-9)
+    try:
+        os.unlink(rm.path)
+    except OSError:
+        pass
+
+    # ---- 图：左 面熟 vs 交心；右 A 扫描下达阈接触次数 ----
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.0, 3.2))
+    x1 = np.arange(1, 31)
+    ax1.plot(x1, curve_s, color=C_MAIN, lw=1.4, label="只聊表面话题")
+    ax1.plot(x1, curve_d, color=C_ORANGE, lw=1.4, label="其中每 3 次含一条自述")
+    ax1.axhline(relm.SURFACE_FLOOR, color="0.6", ls="--", lw=0.9)
+    ax1.text(1.5, relm.SURFACE_FLOOR + 0.03, "表面关系上限 0.4", fontsize=7, color="0.4")
+    ax1.set_xlabel("有效接触次数")
+    ax1.set_ylabel("关系强度 R")
+    ax1.set_ylim(0, 1.0)
+    ax1.set_title("广度相同，深度决定 R 能不能过 0.4")
+    ax1.legend(fontsize=8, loc="lower right")
+
+    x2 = np.arange(len(As))
+    ax2.bar(x2, need, color=C_MAIN, alpha=0.85, width=0.55)
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels([str(a) for a in As])
+    ax2.set_xlabel("ψ_A（宜人性）")
+    ax2.set_ylabel("达到 R=0.5 所需接触次数")
+    ax2.set_title("宜人性越高，关系建立越快")
+    for i, v in enumerate(need):
+        ax2.text(i, v + 0.15, f"{v}", ha="center", fontsize=8)
+    fig.suptitle("检查17 关系强度 R（社会渗透广度/深度 + A 调制）", y=1.04, fontsize=11)
+    _savefig(fig, "fig_17_relationship.png")
+
+    need_mono = all(b <= a for a, b in zip(need, need[1:]))
+    passed = bool(
+        depth_ratio > 1.5          # 深度确实把 R 拉起来
+        and need_mono              # A 越高越快
+        and need[0] > need[-1]     # 且确有差别，不是全相等
+        and mono_sat and not over  # 饱和单调不越界
+        and decay_err < 1e-6       # 衰减精确
+        and person_ratio > 3.0     # 分人有效
+    )
+    return {
+        "pass": passed,
+        "depth_ratio_deep_over_surface": round(float(depth_ratio), 3),
+        "surface_r": round(float(surf.r), 4),
+        "deep_r": round(float(deep.r), 4),
+        "surface_target": round(float(surf.r_target()), 4),
+        "deep_target": round(float(deep.r_target()), 4),
+        "psi_a_swept": As,
+        "contacts_to_R0.5": need,
+        "contacts_monotone": bool(need_mono),
+        "saturation_monotone": bool(mono_sat),
+        "saturation_over_1": bool(over),
+        "decay_240h_err": float(f"{decay_err:.2e}"),
+        "decay_expect": round(float(expect), 6),
+        "decay_actual": round(float(r_after), 6),
+        "half_life_h": relm.HALF_LIFE_H,
+        "owner_r": round(float(r_own), 4),
+        "stranger_r": round(float(r_str), 4),
+        "owner_over_stranger": round(float(person_ratio), 3),
+        "criterion": ("深度把 R 拉过表面上限（比值>1.5）、A 越高达阈越快且确有差别、"
+                      "饱和单调不越 1、240h 衰减误差<1e-6、主人/陌生人 R 相差>3 倍"),
+        "note": ("直接加载 mind/relationship.py 运行，测的是部署代码本身；"
+                 "A 的影响是速度而非终值——长期都收敛到同一 r_target"),
+    }
+
+
 def c09_threshold_saturation() -> dict:
     """阈值饱和：连续冷落到上限 3.5 后经高位放行仍开口，正反馈回落，无死锁。"""
     sim = MindSim(seed=SEED, guards=True, dt=0.02, T=120.0, msg_rate=0.0)
@@ -1208,11 +1415,13 @@ def run_all(seed: int) -> dict:
     results["C13_Hebbian两道门"] = c13_hebbian_gates(seed)
     results["C14_复习防作弊"] = c14_recall_gate(seed)
     results["C15_体检日归档"] = c15_sweep_tiers(seed)
+    results["C16_E维主动开口"] = c16_extroversion(seed)
+    results["C17_关系强度R"] = c17_relationship(seed)
     comp = static_compile()
 
     unit = ["C01_情绪场弛豫", "C03_Hebbian", "C04_念头累积", "C07_差异化衰减",
             "C08_N维恐惧消退", "C10_极端边界", "C13_Hebbian两道门",
-            "C14_复习防作弊"]
+            "C14_复习防作弊", "C16_E维主动开口", "C17_关系强度R"]
     scen = ["C02_情绪-记忆耦合", "C05_200h长时稳定", "C06_参数扰动",
             "C09_阈值饱和", "C11_自我调节", "C15_体检日归档"]
     unit_pass = sum(1 for k in unit if results[k]["pass"])

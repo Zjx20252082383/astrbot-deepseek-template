@@ -447,6 +447,7 @@ class ToolboxSuiteBase(
             return
         apis = [
             ("status", self.page_status, ["GET"], "合集运行状态"),
+            ("state", self.page_state, ["GET"], "实时状态曲线数据"),
             ("config", self.page_get_config, ["GET"], "读取合集配置"),
             ("config/save", self.page_save_config, ["POST"], "保存合集配置"),
             ("action", self.page_action, ["POST"], "触发模块功能"),
@@ -586,6 +587,66 @@ class ToolboxSuiteBase(
             },
             "memory": self._memory_stats(),
             "runtime": self._runtime_info(),
+        }
+        return json_response(data)
+
+    async def page_state(self):
+        """实时状态曲线数据：情绪场六维、熟悉度、念头、阈值。
+
+        前端每 2 秒轮询一次，累积成曲线。
+        """
+        import json as _json
+        # 读核心插件的 mind_state.json
+        state_file = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "astrbot_plugin_shihai", "mind_state.json"
+        )
+        state = {}
+        try:
+            with open(state_file, "r", encoding="utf-8") as f:
+                state = _json.load(f)
+        except Exception:
+            state = {}
+
+        # 熟悉度（从行为插件的 familiarity.json 读）
+        familiarity = {}
+        try:
+            fam_path = os.path.join(self._data_dir, "familiarity.json")
+            with open(fam_path, "r", encoding="utf-8") as f:
+                fam_data = _json.load(f)
+            for tag, item in (fam_data.get("items") or {}).items():
+                if tag.startswith("_"):
+                    continue
+                familiarity[tag] = {
+                    "value": float(item.get("v", 0) or 0),
+                    "ts": int(item.get("ts", 0) or 0),
+                }
+        except Exception:
+            pass
+
+        data = {
+            "timestamp": time.time(),
+            "emotion": {
+                "e_happy": float(state.get("e_happy", 0) or 0),
+                "e_sad": float(state.get("e_sad", 0) or 0),
+                "e_angry": float(state.get("e_angry", 0) or 0),
+                "e_fear": float(state.get("e_fear", 0) or 0),
+                "e_love": float(state.get("e_love", 0) or 0),
+                "e_surprise": float(state.get("e_surprise", 0) or 0),
+            },
+            "urge": {
+                "u": float(state.get("urge", 0) or 0),
+                "theta": float(state.get("theta", 0) or 0),
+                "e_dom": str(state.get("e_dom", "") or ""),
+                "e_dom_value": float(state.get("e_dom_value", 0) or 0),
+            },
+            "familiarity": familiarity,
+            "goals": {
+                "g_relationship": float(state.get("g_relationship", 0) or 0),
+                "g_memory": float(state.get("g_memory", 0) or 0),
+                "g_self": float(state.get("g_self", 0) or 0),
+                "g_avoidance": float(state.get("g_avoidance", 0) or 0),
+            },
         }
         return json_response(data)
 
@@ -804,8 +865,8 @@ class ToolboxSuiteBase(
         finally:
             try:
                 os.unlink(path)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(f"[suite] 临时音频删除失败（会占磁盘）: {path} {type(exc).__name__} {exc}")
 
     async def page_voice_stt(self):
         files = await request.files()
@@ -829,8 +890,8 @@ class ToolboxSuiteBase(
         finally:
             try:
                 os.unlink(path)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(f"[suite] 临时音频删除失败（会占磁盘）: {path} {type(exc).__name__} {exc}")
         if not text:
             return error_response("语音识别失败：请检查 MiMo API Key 与音频格式（wav/mp3）", status_code=502)
         return json_response({"text": text, "chars": len(text)})

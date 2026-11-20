@@ -44,6 +44,7 @@ class AdaptEngine:
         streak_recover: float = 0.10,
         suppress_hours: float = 6.0,
         q_gain: float = 0.10,
+        q_decay: float = 0.85,
         eff_gain: float = 0.05,
         eff_drop: float = 0.10,
     ):
@@ -58,9 +59,23 @@ class AdaptEngine:
         self.streak_recover = clamp(float(streak_recover), 0.0, 1.0)
         self.suppress_hours = clamp(float(suppress_hours), 0.5, 48.0)
         self.q_gain = clamp(float(q_gain), 0.0, 0.5)
+        # Q 回漂系数：策略打分是 U = Q + β·Σg·φ，Q 直接相加。若不回漂，
+        # 某个出口一旦被反复回应就永久贴在上界（实测 promise_followup 停在 2.0），
+        # 对 0 分的行为是稳赢，七个主动行为最后只剩它一个在开口。
+        # 让 Q 每次更新时全体向 0 回漂一点，使 Q 反映近期表现而不是历史总和。
+        self.q_decay = clamp(float(q_decay), 0.5, 1.0)
         self.eff_gain = clamp(float(eff_gain), 0.0, 0.3)
         self.eff_drop = clamp(float(eff_drop), 0.0, 0.5)
 
+    def _gate_step(self, state: MindState) -> float:
+        """A（宜人性）调制"被冷落"的抬升量。论文 §8：gate_step *= (1 - 0.4·A)。
+
+        宜人性高的人被冷落时，更少往"那就算了，别理他了"的方向走：
+        出厂 A=0.70 → 系数 0.72，0.2 的抬升量降到 0.144。回落量（streak_recover）
+        不调制——被善待时该退多快，和宜人性无关。
+        """
+        a = clamp(float(state.psi.get("A", 0.70)), 0.0, 1.0)
+        return self.streak_gate_step * (1.0 - 0.4 * a)
     # ---------- 用户消息 → 信号检测（§11 表） ----------
 
     def on_user_message(
@@ -119,7 +134,7 @@ class AdaptEngine:
         if strong_neg:
             state.suppress_until = now + self.suppress_hours * 3600
             state.streak_gate = clamp(
-                state.streak_gate + self.streak_gate_step * scale, 0.0,
+                state.streak_gate + self._gate_step(state) * scale, 0.0,
                 self.threshold_max - state.theta["fire_threshold"])
             state.urge = clamp(state.urge * 0.3, 0.0, 10.0)
             state.theta["eff"] = clamp(state.theta["eff"] - self.eff_drop, 0.0, 1.0)
@@ -127,7 +142,7 @@ class AdaptEngine:
             self.q_update(state, state.last_proactive_action, False, scale)
             events.append({"type": "strong_negative",
                            "effect": f"suppress {self.suppress_hours}h, gate+"
-                                     f"{self.streak_gate_step}, eff-{self.eff_drop}"})
+                                     f"{round(self._gate_step(state), 3)}, eff-{self.eff_drop}"})
             return events
 
         # 3) 正反馈："好/棒/谢谢" → Q↑、自我效能 +0.05、冷落门槛回落（§11 第2行）
@@ -171,7 +186,7 @@ class AdaptEngine:
             new_thr = min(self.threshold_max,
                           state.theta["fire_threshold"] + self.silence_step)
             state.theta["fire_threshold"] = new_thr
-            state.streak_gate = clamp(state.streak_gate + self.streak_gate_step,
+            state.streak_gate = clamp(state.streak_gate + self._gate_step(state),
                                       0.0, 6.0)
             state.streak_count += 1  # §5.10.1 分段表的连续未回复计数
             self.q_update(state, state.last_proactive_action, False, 1.0)
@@ -185,9 +200,17 @@ class AdaptEngine:
                  scale: float = 1.0) -> None:
         if not action:
             return
+        # 全体回漂，再给本次动作加减：Q 是"近期价值"而非"历史累计"。
+        for k in list(state.q_table.keys()):
+            state.q_table[k] = round(
+                clamp(float(state.q_table[k]) * self.q_decay, -0.2, 0.2), 4)
         cur = state.q_table.get(action, 0.0)
         delta = self.q_gain * scale * (1.0 if positive else -1.0)
-        state.q_table[action] = clamp(cur + delta, -1.0, 2.0)
+        # Q 上界压到 0.35：策略打分是 U = Q + β·Σg·φ，而 β·Σg·φ 的量级约 0.6~0.7。
+        # Q 能到 2.0 时，一个出口的历史好评足以永久压死所有 0 分行为——实测
+        # promise_followup 就这样垄断了全部主动开口。压到 0.35 后 Q 只做"倾向"，
+        # 胜负交回给当下的目标与语境，长期没出场的冷门行为靠 bonus 也能翻身。
+        state.q_table[action] = clamp(cur + delta, -0.2, 0.2)
 
     # ---------- 观测 ----------
 

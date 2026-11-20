@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>记忆星云 · MEMORY NEBULA</title>
+<style>
+  :root{
+    --bg0:#04060f; --bg1:#0a1020; --ink:#dfe9ff; --dim:#7f90b5;
+    --cyan:#7fd7ff; --amber:#ffd479; --mint:#a8ffcf; --rose:#ff9aa8;
+    --line:rgba(126,180,255,.16); --panel:rgba(9,15,30,.86);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0;background:var(--bg0);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    overflow:hidden}
+  #stage{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+  canvas.dragging{cursor:grabbing}
+
+  /* 顶栏 */
+  #top{position:fixed;left:0;right:0;top:0;padding:14px 18px;display:flex;
+    align-items:center;gap:14px;pointer-events:none;z-index:10}
+  #title{font-size:15px;letter-spacing:.22em;font-weight:600;opacity:.92}
+  #title small{display:block;font-size:10px;letter-spacing:.32em;color:var(--dim);font-weight:400;margin-top:3px}
+  #stat{margin-left:auto;font-size:11px;color:var(--dim);letter-spacing:.06em;text-align:right;line-height:1.7}
+  #stat b{color:var(--cyan);font-weight:600}
+
+  /* 控制条 */
+  #hud{position:fixed;left:0;right:0;bottom:0;padding:12px 18px 18px;z-index:10;
+    display:flex;flex-wrap:wrap;gap:10px;align-items:center;pointer-events:none}
+  #hud > *{pointer-events:auto}
+  .chip{padding:7px 13px;border-radius:999px;border:1px solid var(--line);
+    background:rgba(12,20,38,.72);color:var(--ink);font-size:12px;cursor:pointer;
+    backdrop-filter:blur(10px);transition:.18s;user-select:none}
+  .chip:hover{border-color:rgba(127,215,255,.5);color:#fff}
+  .chip.off{opacity:.42}
+  #q{padding:8px 14px;border-radius:999px;border:1px solid var(--line);
+    background:rgba(12,20,38,.72);color:var(--ink);font-size:12px;outline:none;width:190px}
+  #q:focus{border-color:rgba(127,215,255,.55)}
+  #q::placeholder{color:#5d6b8c}
+
+  /* 详情面板 */
+  #detail{position:fixed;right:16px;top:70px;width:330px;max-height:calc(100vh - 150px);
+    overflow:auto;padding:16px 18px;border-radius:14px;border:1px solid var(--line);
+    background:var(--panel);backdrop-filter:blur(18px);z-index:12;
+    transform:translateX(calc(100% + 40px));transition:transform .26s cubic-bezier(.22,.9,.28,1),visibility 0s .28s;
+    visibility:hidden}
+  /* 关闭态用 visibility 兜底：只靠位移，浮层圆角/阴影仍会露出边缘（内嵌在 iframe 里尤其明显） */
+  #detail.on{transform:none;visibility:visible;
+    transition:transform .26s cubic-bezier(.22,.9,.28,1),visibility 0s 0s}
+  #detail h3{font-size:12px;letter-spacing:.18em;color:var(--dim);font-weight:500;margin:0 0 10px}
+  #dtext{font-size:14px;line-height:1.75;margin:0 0 14px;word-break:break-word}
+  .kv{display:flex;justify-content:space-between;gap:10px;font-size:12px;
+    padding:6px 0;border-top:1px solid rgba(126,180,255,.09)}
+  .kv span:first-child{color:var(--dim)}
+  .kv b{font-weight:500}
+  #nbr{margin-top:14px}
+  #nbr h4{font-size:11px;letter-spacing:.16em;color:var(--dim);font-weight:500;margin:0 0 8px}
+  .nb{font-size:12px;line-height:1.5;padding:7px 9px;margin-bottom:6px;border-radius:8px;
+    background:rgba(126,180,255,.07);cursor:pointer;transition:.15s}
+  .nb:hover{background:rgba(126,180,255,.16)}
+  .nb i{font-style:normal;color:var(--cyan);opacity:.75;margin-right:6px;font-size:11px}
+  #close{position:absolute;right:12px;top:10px;cursor:pointer;color:var(--dim);font-size:16px;line-height:1}
+  #close:hover{color:#fff}
+
+  /* 图例 */
+  #legend{position:fixed;left:18px;top:70px;font-size:11px;color:var(--dim);
+    line-height:2;z-index:9;pointer-events:none}
+  #legend i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;
+    vertical-align:1px}
+
+  #toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+    padding:14px 22px;border-radius:10px;background:rgba(9,15,30,.9);
+    border:1px solid var(--line);font-size:13px;color:var(--ink);z-index:20;display:none;max-width:80vw;text-align:center;line-height:1.7}
+
+  /* 内嵌模式（观测台舷窗）：无顶栏，控件贴底，详情贴右上 */
+  body.nb-embed #hud{padding:10px 12px 12px;gap:8px}
+  body.nb-embed .chip{padding:6px 11px;font-size:11px}
+  body.nb-embed #q{width:150px;padding:6px 12px;font-size:11px}
+  body.nb-embed #detail{top:12px;right:12px;width:300px;max-height:calc(100% - 80px)}
+  body.nb-embed #toast{top:44%}
+
+  @media (max-width:560px){
+    /* 窄屏控件不换行：换行会吃掉 40px 画面，还会把最后一个按钮顶到边界 */
+    #hud{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;
+         padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));
+         scrollbar-width:none;-ms-overflow-style:none}
+    #hud::-webkit-scrollbar{display:none}
+    #hud > *{flex:0 0 auto}
+    #q{width:132px}
+    .chip{padding:6px 11px;font-size:11px}
+  }
+
+  @media (max-width:720px){
+    #detail{left:10px;right:10px;width:auto;top:auto;bottom:0;max-height:56vh;
+      border-radius:16px 16px 0 0;transform:translateY(110%)}
+    #detail.on{transform:none}
+    #legend{display:none}
+    #stat{font-size:10px}
+    #q{width:130px}
+  }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+
+<div id="top">
+  <div id="title">记忆星云<small>MEMORY NEBULA · 识海图谱</small></div>
+  <div id="stat">—</div>
+</div>
+
+<div id="legend">
+  <div><i style="background:var(--cyan)"></i>事实 fact</div>
+  <div><i style="background:var(--amber)"></i>事件 event</div>
+  <div><i style="background:var(--rose)"></i>情绪 emotion</div>
+  <div><i style="background:#ecf8ff"></i>小满自己说的（白环）</div>
+  <div><i style="background:#687694"></i>无归属</div>
+  <div style="margin-top:8px;opacity:.75">越亮越大 = 越重要<br>
+  离中心越近 = 越重（0.8 以上锁在核心环）<br>
+  绕一圈 = 时间轴，0° 是最近的一天</div>
+</div>
+
+<div id="hud">
+  <input id="q" placeholder="搜索记忆内容…" autocomplete="off">
+  <div class="chip off" id="btnEdge">连线 关</div>
+  <div class="chip" id="btnSpin">自转 开</div>
+  <div class="chip off" id="btnGrid">分层 关</div>
+  <div class="chip" id="btnReset">复位</div>
+  <div class="chip" id="btnBack">← 观测台</div>
+</div>
+
+<div id="detail">
+  <div id="close">✕</div>
+  <h3>记忆节点</h3>
+  <p id="dtext">—</p>
+  <div id="dkv"></div>
+  <div id="nbr"></div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function(){
+"use strict";
+
+var cv = document.getElementById('cv');
+var ctx = cv.getContext('2d');
+var W = 0, H = 0, DPR = 1;
+
+/* 内嵌模式：被观测台以 iframe 承载时，去掉独立页的顶栏/图例/返回键，
+   只留舷窗本身，避免"页面里套页面"的观感。 */
+var EMBED = /[?&]embed=1/.test(location.search);
+if(EMBED){
+  document.getElementById('top').style.display = 'none';
+  document.getElementById('legend').style.display = 'none';
+  var _back = document.getElementById('btnBack');
+  if(_back) _back.style.display = 'none';
+  document.body.classList.add('nb-embed');
+}
+
+var S = {
+  nodes: [], edges: [], stats: {}, owner: '',
+  yaw: 0.55, pitch: -0.72, zoom: 1,
+  /* 相机平移（屏幕像素）。原来缩放中心写死 W/2,H/2，放大后只能看到中心那一坨，
+     外围的星全被推出画布；有了 px/py 才能"放大后挪过去看边缘"。 */
+  px: 0, py: 0, panning: false,
+  /* 分层网格视图：把半径压成核心/中层/边缘三档，用来回答"记忆分不分层次"。 */
+  grid: false,
+  /* 上次的极坐标（id → {r,ang}）。reload 或切分层时从这里起步，
+     交给 relax() 平滑逼近新目标，位置才不会瞬间跳。 */
+  pos: {},
+  sel: -1, hover: -1,
+  showEdges: false, spin: true,
+  query: '',
+  dragging: false, moved: 0, lx: 0, ly: 0,
+  fitZoom: 1,
+  /* 相机聚焦：project() 里把整个盘按这个偏移平移到画面中心。
+     搜索命中后用它把那一颗转到正前方，否则命中在外圈背面时"只加亮"等于没找到。 */
+  focus: {x:0, y:0, z:0}, focusT: null,
+  /* 外壳切走这个视图时会通知暂停；同源 iframe 共享主线程，
+     不暂停的话外壳那边改人格提示词的输入会被这里的 30fps 拖着走。 */
+  paused: false, k: 1,
+  /* 加 ?perf=1 时累计每帧 render 的真实毫秒数（见 loop），
+     用来分清"卡在绘制"和"卡在别处"。平时是 null，零开销。 */
+  perf: /[?&]perf=1/.test(location.search) ? {n:0, sum:0, max:0, avg:0} : null
+};
+
+window.addEventListener('message', function(e){
+  var d = e && e.data;
+  if(!d || typeof d !== 'object') return;
+  if(d.type === 'nb-pause') S.paused = true;
+  else if(d.type === 'nb-resume') S.paused = false;
+});
+
+/* 性能统计是同一个对象引用出去，方便从外部（无头核验）直接读：
+   window.__nbperf.avg / .max / .n */
+if(S.perf) window.__nbperf = S.perf;
+
+/* ---------------- 数据 ---------------- */
+function toast(msg){
+  var t = document.getElementById('toast');
+  t.textContent = msg; t.style.display = 'block';
+  setTimeout(function(){ t.style.display = 'none'; }, 3800);
+}
+
+function load(){
+  fetch('/api/graph?nodes=2800&edges=3600', {cache:'no-store', credentials:'same-origin'})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if(!j || j.status !== 'ok'){
+        toast('取不到图谱数据：' + ((j && j.message) || '未授权') +
+              '\n如果页面打不开，试试在地址后加 ?token=你的口令');
+        return;
+      }
+      S.nodes = j.nodes || [];
+      S.edges = j.edges || [];
+      S.stats = j.stats || {};
+      S.owner = String(j.owner || '').trim();
+      layout();
+      fit();
+      paintStat();
+      requestAnimationFrame(loop);
+    })
+    .catch(function(e){ toast('请求失败：' + e); });
+}
+
+/* ---------------- 布局：遗忘半径 × 时间角度 ----------------
+   不跑力导向：1.1 万边在浏览器里力导向会卡死首帧。
+   两条独立的轴，各表达一件事：
+     · 半径 = 重要性（方案 A）。imp 越高越靠核心；imp<0.80 的点按
+       (1-imp)^1.15 向外铺开，imp≥0.80 的锁死在 0.11~0.24 的核心环上不动，
+       回答"最核心的记忆在哪"时可以直接指中间。
+     · 角度 = 时间（方案 C）。整圈按"天"切扇区，最新的一天从 0° 起，
+       越旧越往后排；同一天（往往就是同一场对话）的几百条挤在同一个扇形里，
+       不会散成一圈乱麻。没有时间戳的压到最老侧。
+   位置仍然确定（同一份数据当天打开长得一样），便于"左边那颗"口头指认；
+   数据或视图变化时交给 relax() 阻尼插值，表现为缓慢飘移而不是瞬跳。 */
+function yOf(r, id){
+  // 薄盘：中心略厚（核球），外圈几乎贴平面。
+  // 厚度上限从 0.10+0.30 压到 0.05：投影里 y 每 0.1 就对应约 68px 上下位移，
+  // 原来的 ±0.40 等于每个点自带 ±270px 的随机纵向抖动，
+  // 圆盘被"抹"成一条竖直的雾带（角度铺满全圈也看不出来）。
+  var thick = 0.05 * (1 - Math.min(1, r));
+  return (hash01(id + 'y') - 0.5) * thick * 2 * (0.5 + 0.5 * hash01(id + 'yy'));
+}
+function layout(){
+  var N = S.nodes.length;
+  var maxD = 1;
+  for(var i=0;i<N;i++){ if(S.nodes[i].d > maxD) maxD = S.nodes[i].d; }
+
+  /* 第一步：重要性原始值 → 5%~92% 分位拉伸。
+     顺序很关键：半径和亮度必须用同一把尺子，否则"最亮的那颗"和
+     "最靠近中心的那颗"会变成两批不同的星。真实库里大量条目长期不被激活、
+     a 接近 0，按绝对值画整团都是黑的，所以拉的是相对位置。 */
+  for(var i=0;i<N;i++){
+    var n = S.nodes[i];
+    n.impRaw = n.a * 0.62 + (n.d / maxD) * 0.38;   // 激活度为主，联结密度为辅
+    if(!isFinite(n.impRaw)) n.impRaw = 0;
+  }
+  var raw = S.nodes.map(function(n){ return n.impRaw; });
+  raw.sort(function(a,b){ return a - b; });
+  var lo = raw[Math.floor(raw.length * 0.05)] || 0;
+  var hi = raw[Math.floor(raw.length * 0.92)] || 1;
+  var span = Math.max(1e-6, hi - lo);
+  for(var z=0;z<N;z++){
+    // 平滑饱和而不是硬截断：t=1 时到 0.75，t=2 才 0.94，
+    // 这样"最重要"的那批之间仍有明暗差，不会挤成一条死线
+    var t = Math.max(0, (S.nodes[z].impRaw - lo) / span);
+    S.nodes[z].imp = 1 - Math.exp(-1.4 * t);
+  }
+
+  /* 第二步：把 imp 换成"排名"。imp 的分布极度偏斜——2351 个节点里
+     中位数只有 0.10，绝大多数 a≈0、连边≈0，只有少数拿到高分。
+     若直接拿 imp 绝对值当半径，97% 的点会挤在同一个最外圈，
+     盘就变成一个空心大环（实测只有 20% 的点落在画面内）。
+     换成百分位排名后，半径在全盘均匀铺开，密度梯度才自然。 */
+  var order = [];
+  for(var o=0;o<N;o++) order.push(o);
+  order.sort(function(x,y){ return S.nodes[x].imp - S.nodes[y].imp; });
+  for(var oi=0;oi<N;oi++) S.nodes[order[oi]].rank = (N > 1) ? (oi / (N - 1)) : 0.5;
+
+  /* 第三步：时间 → 角度。按天分桶，每天一个扇区。
+     扇区宽度**不平均分**：真实数据里各天点数差几十倍（有的一天 331 条，
+     有的一天只有 4 条）。平均分的话那几个"点少的日子"会各留出一整段空白，
+     盘面直接缺掉半圈、看着像个缺口。所以每天先给保底宽度，
+     剩下的按点数比例分配 —— 点多的天扇区宽，点少的天仍然存在但很窄。 */
+  var DAY = 86400, TAU = 2 * Math.PI;
+  var dayCount = {}, daySet = {}, cntNoTs = 0;
+  for(var k2=0;k2<N;k2++){
+    var tk = S.nodes[k2].ts || 0;
+    if(tk > 0){
+      var dk = Math.floor(tk / DAY);
+      daySet[dk] = 1;
+      dayCount[dk] = (dayCount[dk] || 0) + 1;
+    } else {
+      cntNoTs++;
+    }
+  }
+  var dayList = Object.keys(daySet).map(Number).sort(function(a,b){ return a - b; });
+  var D = dayList.length || 1;
+  var FLOOR = 0.45;                                  // 每天至少占平均宽度的 45%
+  var baseW = TAU * FLOOR / D;
+  var restW = TAU - baseW * D;
+  var withTs = N - cntNoTs;
+  var angStart = {}, angWidth = {};
+  var cum = 0;
+  /* 从**最新**的一天开始排到 0°，越旧越往后走，正好绕一圈回到原点 */
+  for(var rev = dayList.length - 1; rev >= 0; rev--){
+    var dkey = dayList[rev];
+    var wAng = baseW + restW * (dayCount[dkey] / Math.max(1, withTs));
+    angStart[dkey] = cum;
+    angWidth[dkey] = wAng;
+    cum += wAng;
+  }
+  /* 没有时间戳的压到时间轴末端 */
+  angStart['n'] = cum;
+  angWidth['n'] = baseW + restW * (cntNoTs / Math.max(1, withTs));
+
+  /* 第四步：半径 = 重要性排名，角度 = 时间，目标写进 rT / angT */
+  for(var j=0;j<N;j++){
+    var nd = S.nodes[j];
+    var q = nd.rank;                                  // 0 = 最不重要，1 = 最重要
+
+    var rT;
+    if(S.grid){
+      /* 分层网格视图：三档环带，一眼看出记忆分了几层 */
+      if(q >= 0.90) rT = 0.24;
+      else if(q >= 0.55) rT = 0.54;
+      else rT = 0.90;
+      rT += (hash01(nd.id + 'gr') - 0.5) * 0.035;
+    } else if(q >= 0.985){
+      /* 前 1.5% 核心恒星：半径锁死、不随衰减漂移 —— "最核心的在哪"可以直接指。
+         半径压到 0.02~0.11：原来 0.10~0.20 会让这几十颗在约 130px 处摊成一个
+         稀疏的环，正中间反而是个黑洞。压到核心里，它们才真的堆成一团亮核。 */
+      rT = 0.02 + 0.09 * hash01(nd.id + 'core');
+    } else {
+      /* 0.95 次方 + 上限 0.88：让半径在 0.10~0.88 之间按重要性平缓铺开。
+         中位落在 0.50（约 400px），核心密、外围疏的梯度清楚，
+         整盘直径接近 800px，不再缩成中间一小团。 */
+      rT = 0.10 + 0.78 * Math.pow(1 - q, 0.95);       // 排名越高越靠内
+      /* 抖动防止同一档的点全落在同一个圆环上（同心圆盘子太假），幅度收小，
+         否则整盘边缘会糊成一片晕 */
+      rT += (hash01(nd.id + 'r') - 0.5) * 0.06 * (0.35 + rT);
+      if(rT < 0.07) rT = 0.07;
+    }
+
+    nd.rT = rT;                                       // 必须落到节点上：fit() 和 relax() 都靠它
+
+    var tk2 = nd.ts || 0;
+    var dBin = (tk2 > 0) ? Math.floor(tk2 / DAY) : 'n';
+    var aSt = (angStart[dBin] !== undefined) ? angStart[dBin] : 0;
+    var aWd = (angWidth[dBin] !== undefined) ? angWidth[dBin] : TAU / 4;
+    /* 螺旋扭转：同一天的点不该躺在同一条半径直线上。一条直线上几百个点
+       会画成一根突兀的"辐条"，转一点之后同一天就变成一段弧，
+       整盘看上才是旋臂。跨度 ~1.4 弧度（80°），小于半圈，不会把时间轴绕乱。 */
+    var twist = 1.0 * Math.log(0.20 + rT);
+    /* hash 在扇区内均匀铺满（不是围绕中点抖），扇区多宽就用多宽 */
+    if(q >= 0.985 && !S.grid){
+      /* 核心恒星不走时间轴，拢在 0° 附近（±25°）—— 核球要实心，
+         跟着时间轴散成一圈就又变成空心的了 */
+      nd.angT = (hash01(nd.id + 'cap') - 0.5) * 0.9;
+    } else {
+      nd.angT = aSt + aWd * hash01(nd.id + 'phi') + twist;
+    }
+
+    /* 第四步：从上次的极坐标起步，交给 relax() 阻尼逼近。
+       第一次出现就直接到位，否则打开页面会看到所有星从中心炸开。 */
+    var keep = S.pos[nd.id];
+    nd.r   = keep ? keep.r   : rT;
+    nd.ang = keep ? keep.ang : nd.angT;
+    nd.x = Math.cos(nd.ang) * nd.r;
+    nd.z = Math.sin(nd.ang) * nd.r;
+    nd.y = yOf(nd.r, nd.id);
+  }
+
+  // 尘埃层：不承载语义，只是让盘面有"云"的连续感
+  S.dust = [];
+  for(var d2=0; d2<900; d2++){
+    var du = Math.pow(hash01('dust' + d2), 0.85);
+    var darm = (hash01('darm' + d2) > 0.5) ? 0 : Math.PI;
+    var dj = (hash01('dphi' + d2) - 0.5) * 1.6;
+    var dtw = 2.15 * Math.log(0.14 + du) * Math.min(1, du * 3.2);
+    var dph = darm + dtw + dj;
+    S.dust.push({
+      x: Math.cos(dph) * du,
+      z: Math.sin(dph) * du,
+      y: (hash01('dy' + d2) - 0.5) * (0.10 + 0.30 * (1 - du)) * 2,
+      r: 0.30 + hash01('dr' + d2) * 0.55
+    });
+  }
+
+  // 邻接表（两侧都记，用于点击后看"它跟谁连着"）
+  S.adj = S.nodes.map(function(){ return []; });
+  for(var k=0;k<S.edges.length;k++){
+    var u2 = S.edges[k][0], v2 = S.edges[k][1], w = S.edges[k][2];
+    if(S.adj[u2]) S.adj[u2].push([v2, w]);
+    if(S.adj[v2]) S.adj[v2].push([u2, w]);
+  }
+  for(var q=0;q<S.adj.length;q++){
+    S.adj[q].sort(function(a,b){ return b[1] - a[1]; });
+  }
+}
+
+function hash01(s){
+  var h = 2166136261;
+  for(var i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+function resize(){
+  /* DPR 上限 2 会让 1440×740 的画布实际有 2880×1480 = 426 万像素，
+     每帧全量填充一遍、每秒 60 遍，就是 2.5 亿像素/秒；录屏软件再抓一遍必卡。
+     这里全是软边光点和小圆，没有需要 1:1 像素精度的锐利线条，
+     收到 1.25 视觉几乎看不出差别，填充量却降到原来的 1/2.6。 */
+  DPR = Math.min(1.25, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.floor(W * DPR); cv.height = Math.floor(H * DPR);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  bg = null;                       // 尺寸变了，背景缓存作废
+  /* 画布尺寸变了，像素级平移偏移就没有意义了，回中重来 */
+  S.px = 0; S.py = 0;
+  fit();
+}
+
+/* 自动缩放：记下星云最大半径，投影时用它把整团归一化到视口，
+   这样无论数据是 200 条还是 5000 条，打开时的观感都一致。 */
+function fit(){
+  if(!S.nodes.length){ S.baseR = 1; return; }
+  /* rT 的取值天然落在 0（核心）~0.88（最外围）之间，直接拿这个上界归一化。
+     原来取 78 分位当基准：等于宣布"78% 的点在画内半径之外"，
+     六成节点被推出画面，屏幕里只剩中间一坨 —— 越调越像黑洞。
+     固定上界后，画内半径 = min(W,H)*0.85，所有点都在框内，盘才是盘。 */
+  S.baseR = 0.88;
+}
+
+/* ---------------- 阻尼插值 ----------------
+   目标位置在 rT/angT，这里每帧只往目标挪一小步。
+   作用是把"数据刷新 / 切换分层视图"变成缓慢飘移，而不是瞬间跳位；
+   已经收敛的节点直接 continue，稳态下这段几乎不耗时间。 */
+function relax(){
+  if(!S.nodes.length) return;
+  var K = S.grid ? 0.10 : 0.055;
+  var pos = S.pos;
+  for(var i=0;i<S.nodes.length;i++){
+    var n = S.nodes[i];
+    var da = n.angT - n.ang;
+    /* 角度取最短路径：不绕回来的话 359°→1° 会让整颗星横穿一圈 */
+    while(da > 3.141592653589793) da -= 6.283185307179586;
+    while(da < -3.141592653589793) da += 6.283185307179586;
+    var dr = n.rT - n.r;
+    if(Math.abs(da) < 2e-4 && Math.abs(dr) < 2e-4) continue;
+    n.ang += da * K;
+    n.r   += dr * K;
+    n.x = Math.cos(n.ang) * n.r;
+    n.z = Math.sin(n.ang) * n.r;
+    n.y = yOf(n.r, n.id);
+    var p = pos[n.id];
+    if(!p){ p = pos[n.id] = {r:0, ang:0}; }
+    p.r = n.r; p.ang = n.ang;
+  }
+}
+
+/* ---------------- 投影 ---------------- */
+/* focal 从 2.9 提到 6.0：2.9 时 persp 在近端和远端能差到 2 倍多，
+   近侧的点被放大推远，整盘质心就偏到一边去（右侧溢出、左侧大片空）。
+   6.0 把差值收到 1.4 倍，深度感还在，但盘能稳稳落在画面中间。 */
+var P = { cx:0, cy:0, focal:6.0, scale:1 };
+
+function project(){
+  // 聚焦偏移平滑逼近：每帧插值，避免搜索后画面瞬移
+  var tgt = S.focusT;
+  var f = S.focus;
+  if(tgt){
+    f.x += (tgt.x - f.x) * 0.14;
+    f.y += (tgt.y - f.y) * 0.14;
+    f.z += (tgt.z - f.z) * 0.14;
+  } else if(f.x || f.y || f.z){
+    f.x *= 0.86; f.y *= 0.86; f.z *= 0.86;
+    if(Math.abs(f.x) + Math.abs(f.y) + Math.abs(f.z) < 0.002){ f.x = f.y = f.z = 0; }
+  }
+
+  var cyw = Math.cos(S.yaw), syw = Math.sin(S.yaw);
+  var cpt = Math.cos(S.pitch), spt = Math.sin(S.pitch);
+  var zoom = S.zoom;
+  var baseR = S.baseR || 1;
+  /* 半径系数 0.85：baseR 固定成 0.88（rT 的真实上界）后，
+     最外圈落在 min(W,H)*0.85 ≈ 765px，屏幕半宽 640 —— 边缘少数晕点
+     自然出画，主体正好撑满，盘不再缩成一枚小圆。 */
+  var R = Math.min(W, H) * 0.88 * zoom / baseR;
+
+  /* 缩放中心改成可平移：S.px/S.py 是像素偏移。
+     原来写死 W/2,H/2，放大等于把整盘从中心往外推，外圈的星全飞出画布，
+     所以只能看到中间那一坨，也没法把视野挪到旁边去。 */
+  P.cx = W / 2 + S.px; P.cy = H / 2 + S.py;
+  for(var i=0;i<S.nodes.length;i++){
+    var n = S.nodes[i];
+    var px = n.x - f.x, py = n.y - f.y, pz = n.z - f.z;
+    var x = px * cyw + pz * syw;
+    var z = -px * syw + pz * cyw;
+    var y = py * cpt - z * spt;
+    z = py * spt + z * cpt;
+
+    var persp = P.focal / (P.focal + z + 1.25);
+    n.sx = P.cx + x * persp * R;
+    n.sy = P.cy + y * persp * R;
+    n.persp = persp;
+    n.zr = z;
+  }
+
+  if(S.dust){
+    for(var j=0;j<S.dust.length;j++){
+      var du = S.dust[j];
+      var dpx = du.x - f.x, dpy = du.y - f.y, dpz = du.z - f.z;
+      var dx2 = dpx * cyw + dpz * syw;
+      var dz2 = -dpx * syw + dpz * cyw;
+      var dy2 = dpy * cpt - dz2 * spt;
+      dz2 = dpy * spt + dz2 * cpt;
+      var dp = P.focal / (P.focal + dz2 + 1.25);
+      du.sx = P.cx + dx2 * dp * R;
+      du.sy = P.cy + dy2 * dp * R;
+      du.persp = dp;
+      du.zr = dz2;
+    }
+  }
+}
+
+/* 节点在屏幕上的半径：重要性和透视共同决定。渲染与点选必须用同一个，
+   否则"看着点中了、判定却没中"。 */
+function nodeRadius(n){
+  var core = Math.pow(n.imp || 0, 1.9);
+  return (0.75 + 3.0 * core) * (n.persp || 1) *
+         Math.min(2.2, Math.max(0.6, S.zoom * 0.85));
+}
+
+/* ---------------- 渲染 ---------------- */
+var stars = null;
+var bg = null;                 // 深空底 + 星云雾的离屏缓存：这两层是静态的，每帧只有相机在动
+var GLOW = {};                 // 光晕精灵：按颜色预渲染一张，替代每帧 createRadialGradient
+
+function makeStars(){
+  stars = [];
+  for(var i=0;i<260;i++){
+    stars.push({x:Math.random(), y:Math.random(), r:Math.random()*1.1+.25,
+                p:Math.random()*6.28, s:Math.random()*0.5+0.15});
+  }
+}
+
+/* 静态背景只画一次。DPR=2 时画布 2880×1800，原来每帧 5 次全屏渐变填充
+   ≈ 2600 万像素，单这一项就吃掉 40ms+；缓存成一整张后每帧只剩一次 drawImage。 */
+function buildBackground(){
+  bg = document.createElement('canvas');
+  bg.width = Math.floor(W * DPR); bg.height = Math.floor(H * DPR);
+  var g2 = bg.getContext('2d');
+  g2.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  var g = g2.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W,H)*0.75);
+  g.addColorStop(0, 'rgba(18,28,54,.55)');
+  g.addColorStop(0.55, 'rgba(7,11,24,.5)');
+  g.addColorStop(1, 'rgba(2,3,8,.92)');
+  g2.fillStyle = g; g2.fillRect(0, 0, W, H);
+
+  var fog = [
+    [0.30, 0.46, 0.55, '90,150,255'],
+    [0.68, 0.56, 0.45, '60,210,190'],
+    [0.52, 0.80, 0.40, '150,110,220'],
+    [0.82, 0.30, 0.35, '255,170,120']
+  ];
+  for(var f=0;f<fog.length;f++){
+    var fx = fog[f][0]*W, fy = fog[f][1]*H, fr = fog[f][2]*Math.max(W,H);
+    var fg = g2.createRadialGradient(fx, fy, 0, fx, fy, fr);
+    fg.addColorStop(0, 'rgba(' + fog[f][3] + ',.055)');
+    fg.addColorStop(1, 'rgba(' + fog[f][3] + ',0)');
+    g2.fillStyle = fg; g2.fillRect(0, 0, W, H);
+  }
+}
+
+/* 光晕按颜色预渲染成 64×64 精灵；每帧用 globalAlpha 控制亮度后 drawImage 缩放。
+   原实现里 core>0.3 的节点（真实数据下数百个）每帧各建一个径向渐变，是第二个大头。 */
+function glowSprite(rgb){
+  if(GLOW[rgb]) return GLOW[rgb];
+  var R = 32, s = document.createElement('canvas');
+  s.width = R*2; s.height = R*2;
+  var gs = s.getContext('2d');
+  var grd = gs.createRadialGradient(R, R, 0, R, R, R);
+  grd.addColorStop(0, 'rgba(' + rgb + ',1)');
+  grd.addColorStop(1, 'rgba(' + rgb + ',0)');
+  gs.fillStyle = grd;
+  gs.beginPath(); gs.arc(R, R, R, 0, 6.2832); gs.fill();
+  GLOW[rgb] = s;
+  return s;
+}
+
+function typeColor(t){
+  if(t === 'event') return '255,212,121';
+  if(t === 'anchor') return '168,255,207';
+  if(t === 'emotion') return '255,154,168';
+  return '127,215,255';           // fact / 默认
+}
+
+/* 归属色。实测图谱里 sender 是角色标签，不是 QQ 号：
+     'owner' → 鑫鑫说的（1749 条，占 86%）
+     'bot'   → 小满自己说的（43 条，只占 2%，必须让它跳出来）
+     ''      → 无归属（237 条）
+   鑫鑫的记忆按类型分色（蓝=事实/橙=事件/粉=情绪），小满自己的用近白亮，
+   无归属压成灰退到背景。这样"这一大片是鑫鑫的、白的那几颗才是她自己记的"
+   一眼就成立——不然 43 颗埋在 1749 颗里永远找不到。 */
+var SELF_RGB  = '236,248,255';   // 小满自己：近白，比 fact 蓝更亮更中性
+var ANON_RGB  = '104,118,148';   // 无归属：压灰
+var NOBG = /[?&]nobg=1/.test(location.search);
+
+function nodeRgb(n){
+  if(n.s === 'bot') return SELF_RGB;
+  if(!n.s) return ANON_RGB;
+  return typeColor(n.t);          // owner 及任何其他已知归属按类型上色
+}
+
+function render(ts){
+  if(!bg) buildBackground();
+  // 必须先清屏：背景缓存是半透明的（深空边缘 alpha .92，故意让底色透一点），
+  // 直接 drawImage 会逐帧叠加上一帧，几十帧后暗部发灰、整体越来越亮。
+  ctx.clearRect(0, 0, W, H);
+  /* ?nobg=1 仅用于性能实验：跳过每帧的全屏背景拷贝，
+     用来判断帧率瓶颈到底是"背景 drawImage"还是"节点绘制"。 */
+  if(!NOBG) ctx.drawImage(bg, 0, 0, W, H);
+
+  // 背景星尘（实时闪烁：260 个小点，开销很低，保留动感）
+  if(!stars) makeStars();
+  for(var s=0;s<stars.length;s++){
+    var st = stars[s];
+    var tw = 0.35 + 0.45 * (0.5 + 0.5*Math.sin(ts*0.0012*st.s + st.p));
+    ctx.fillStyle = 'rgba(190,215,255,' + tw.toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(st.x*W, st.y*H, st.r, 0, 6.2832); ctx.fill();
+  }
+
+  relax();
+  project();
+
+  // 边：只画最强的 900 条，再按深度从远到近绘制。
+  // 后端返回的边已按 w 降序裁剪，所以取前 K 条就是最强联结。
+  // 3600 条细线在 DPR2 下是 60ms+，而且视觉上本来就是蜘蛛网；900 条足够看结构。
+  if(S.showEdges && S.edges.length){
+    var K = Math.min(S.edges.length, 900);
+    var oi = [];
+    for(var ii=0; ii<K; ii++) oi.push(ii);
+    oi.sort(function(a,b){
+      var ea = S.edges[a], eb = S.edges[b];
+      return (S.nodes[eb[0]].zr + S.nodes[eb[1]].zr) - (S.nodes[ea[0]].zr + S.nodes[ea[1]].zr);
+    });
+    ctx.lineWidth = 0.7;
+    for(var k=0;k<oi.length;k++){
+      var e = S.edges[oi[k]];
+      var A = S.nodes[e[0]], B = S.nodes[e[1]];
+      if(!A || !B || e[2] < 0.55) continue;
+      var wN = Math.min(1, e[2] / 2.5);
+      var dz = Math.max(0.42, (A.persp + B.persp) / 2);
+      var a = (0.035 + 0.14 * wN) * dz;
+      if(S.sel >= 0 && (e[0] === S.sel || e[1] === S.sel)) a = 0.5;
+      ctx.strokeStyle = 'rgba(126,180,255,' + a.toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.moveTo(A.sx, A.sy); ctx.lineTo(B.sx, B.sy); ctx.stroke();
+    }
+    // 选中节点的邻边即使不在前 900 也补画，保证"点开一条能看见它跟谁连着"
+    if(S.sel >= 0 && S.adj && S.adj[S.sel]){
+      ctx.strokeStyle = 'rgba(126,180,255,.5)';
+      for(var an=0; an<S.adj[S.sel].length; an++){
+        var other = S.adj[S.sel][an][0];
+        var bn = S.nodes[other], sn = S.nodes[S.sel];
+        if(!bn || !sn) continue;
+        ctx.beginPath(); ctx.moveTo(sn.sx, sn.sy); ctx.lineTo(bn.sx, bn.sy); ctx.stroke();
+      }
+    }
+  }
+
+  // 节点：远的先画
+  var order = S.nodes.map(function(n,i){ return i; });
+  order.sort(function(a,b){ return S.nodes[b].zr - S.nodes[a].zr; });
+
+  // 尘埃层：所有尘埃同一个淡色，合并成一次填充。
+  // 逐点 fillStyle + fill 是 900 次光栅化，合并后只剩 1 次。
+  if(S.dust && S.dust.length){
+    ctx.fillStyle = 'rgba(150,190,255,0.115)';
+    ctx.beginPath();
+    for(var dn=0;dn<S.dust.length;dn++){
+      var du2 = S.dust[dn];
+      var dzz = Math.max(0.3, du2.persp);
+      var drr = Math.max(0.3, du2.r * dzz * Math.min(2, S.zoom * 0.8));
+      ctx.moveTo(du2.sx + drr, du2.sy);
+      ctx.arc(du2.sx, du2.sy, drr, 0, 6.2832);
+    }
+    ctx.fill();
+  }
+
+  var ql = S.query ? S.query.toLowerCase() : '';
+  /* 分桶绘制：原来每个节点一次 fillStyle 字符串拼接 + 一次 fill()，
+     2029 个点就是 2029 次独立光栅化，这是帧率掉到 15 的主因。
+     现在按"颜色 + 4 档透明度"分桶，每桶只设一次 fillStyle、只 fill 一次；
+     arc 仍逐点，但只是往同一个 path 里累加子路径，光栅化被合并成几次。
+     选中 / 悬停 / 搜索命中 / 她自己的节点需要描边，单独画，不参与合并。 */
+  var buckets = {}, glows = [], accents = [];
+  for(var o=0;o<order.length;o++){
+    var i2 = order[o], n = S.nodes[i2];
+    var rgb = nodeRgb(n);
+    var isSel = (i2 === S.sel), isHov = (i2 === S.hover);
+    var hit = ql && n.c && n.c.toLowerCase().indexOf(ql) >= 0;
+
+    // 明暗 = 重要程度。下限从 0.18 抬到 0.26：真实库里九成节点的 a≈0，
+    // 按原值画出来是一层几乎看不见的灰点，整盘只剩几十颗亮星浮在空里
+    var core = Math.pow(n.imp, 1.9);
+    /* 尘埃档：imp 低于 0.34 的点占了库里的六成以上（a≈0、连边≈0 的短句），
+       按"小暗点"画和背景噪点分不开，盘面看着只有中间一小陀亮星。
+       改成"大一号、更淡"的弥散点：单个几乎看不见，几百个叠起来就是一层
+       银河薄雾，盘的外围才有厚度，而不是一圈散落的孤点。 */
+    var far = Math.min(1, (n.rT || n.r || 0) / 0.88);  // 0 = 核心，1 = 最外圈
+    var dust = (n.imp < 0.34) && !hit;
+    /* 尘埃还要**向外渐隐**：只统一调低亮度的话，外圈几千个点仍是均匀一屏
+       "胡椒面"，盘就没有边界了。越靠外越暗越细，最终溶进背景，
+       留下的才是"中心实、边缘渐隐"的圆形轮廓。 */
+    var lum = dust ? (0.19 - 0.13 * far) * Math.max(0.45, n.persp)
+                   : (0.30 + 0.70 * core) * Math.max(0.34, n.persp);
+    if(hit) lum = Math.min(1, lum + 0.35);
+
+    var r = nodeRadius(n);
+    if(dust) r = Math.max(r, (1.0 + 1.7 * (1 - far)) * Math.max(0.5, n.persp));
+    /* 她自己的记忆全库只有 43 条（2%），按正常尺寸画会被 2000 个点彻底埋掉。
+       放大 1.35 倍 + 强制给光晕，才能让"她自己记的"在一屏里被看见。 */
+    if(n.s === 'bot') r *= 1.35;
+    if(isSel || isHov) r *= 1.45;
+
+    /* 光晕只留给真正亮的少数点：阈值从 0.30 抬到 0.55，
+       每帧 drawImage 从 800 次降到 200 出头，亮的那几颗反而更突出。 */
+    if(core > 0.55 || isSel || isHov || n.s === 'bot') glows.push([n.sx, n.sy, r, lum, rgb]);
+
+    if(isSel || isHov || hit || n.s === 'bot'){
+      accents.push([n, r, rgb, lum, isSel, isHov, hit]);
+      continue;
+    }
+    /* alpha 直接跟着 lum 走（原来是 0.20+0.80*lum、下限还钉在 0.25，
+       等于把"外圈渐隐"整个废掉 —— 屏幕上仍是一片等亮的胡椒面）。
+       下限只留 0.05，让最外圈的尘埃真的溶进背景。 */
+    var aq = Math.round(lum * 5) / 5;
+    if(aq < 0.05) aq = 0.05;
+    if(aq > 1) aq = 1;
+    var bk = rgb + '|' + aq;
+    (buckets[bk] || (buckets[bk] = [])).push(n.sx, n.sy, Math.max(0.80, r));
+  }
+
+  // 光晕（预渲染精灵，只做一次缩放 drawImage）
+  for(var g=0;g<glows.length;g++){
+    var gr = glows[g];
+    var sp = glowSprite(gr[4]);
+    var gsz = gr[2] * 8.8;
+    ctx.globalAlpha = 0.26 * gr[3];
+    ctx.drawImage(sp, gr[0] - gsz/2, gr[1] - gsz/2, gsz, gsz);
+  }
+  ctx.globalAlpha = 1;
+
+  // 圆点：每桶一次 fill
+  for(var bk2 in buckets){
+    var pr = bk2.split('|');
+    ctx.fillStyle = 'rgba(' + pr[0] + ',' + pr[1] + ')';
+    var arr2 = buckets[bk2];
+    ctx.beginPath();
+    for(var q=0;q<arr2.length;q+=3){
+      var px2 = arr2[q], py2 = arr2[q+1], prz = arr2[q+2];
+      ctx.moveTo(px2 + prz, py2);
+      ctx.arc(px2, py2, prz, 0, 6.2832);
+    }
+    ctx.fill();
+  }
+
+  // 需要描边的重点节点
+  for(var ai=0;ai<accents.length;ai++){
+    var ac = accents[ai], an2 = ac[0], ar = ac[1], argb = ac[2], alum = ac[3];
+    var isSel2 = ac[4], isHov2 = ac[5], hit2 = ac[6];
+    if(isHov2 && !isSel2) ar *= 1.0;
+    ctx.fillStyle = 'rgba(' + argb + ',' + (0.20 + 0.80 * alum).toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(an2.sx, an2.sy, Math.max(0.60, ar), 0, 6.2832); ctx.fill();
+
+    /* 小满自己说的加一圈浅白环，鑫鑫和无归属都不画。
+       全库 2000 条里她只占 2%，不给环就被彻底淹没。 */
+    if(an2.s === 'bot'){
+      ctx.strokeStyle = 'rgba(236,248,255,' + (0.52 * alum).toFixed(3) + ')';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath(); ctx.arc(an2.sx, an2.sy, Math.max(1, ar) + 1.4, 0, 6.2832); ctx.stroke();
+    }
+    if(isSel2){
+      ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(an2.sx, an2.sy, ar + 3.4, 0, 6.2832); ctx.stroke();
+    }
+    if(hit2 && !isSel2){
+      ctx.strokeStyle = 'rgba(168,255,207,.85)'; ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.arc(an2.sx, an2.sy, ar + 2.4, 0, 6.2832); ctx.stroke();
+    }
+  }
+
+  // 选中/悬停标签
+  var lab = S.sel >= 0 ? S.nodes[S.sel] : (S.hover >= 0 ? S.nodes[S.hover] : null);
+  if(lab && lab.c){
+    var txt = lab.c.length > 30 ? lab.c.slice(0, 30) + '…' : lab.c;
+    ctx.font = '12px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    var tw2 = ctx.measureText(txt).width;
+    var bx = Math.min(W - tw2 - 24, Math.max(12, lab.sx + 14));
+    var by = Math.max(28, lab.sy - 10);
+    ctx.fillStyle = 'rgba(6,10,22,.88)';
+    ctx.fillRect(bx - 8, by - 15, tw2 + 16, 22);
+    ctx.fillStyle = 'rgba(223,233,255,.95)';
+    ctx.fillText(txt, bx, by);
+  }
+
+  if(S.spin && !S.dragging) S.yaw += 0.0022 * (S.k || 1);
+}
+
+/* 主循环：30fps 上限 + 不可见即停。
+   自转本身只有 0.0022 弧度/帧，60fps 换不来任何肉眼可见的收益，
+   却要让 2029 个节点、900 粒尘埃每帧重走一遍 arc/fill 和字符串拼接。
+   更关键的是：同源 iframe 和外壳页共享一个主线程，
+   这里 60fps 不停，外壳那边改人格提示词的键盘输入就会被拖着卡。
+   所以除了限帧，切走视图和标签页隐藏时直接不画。 */
+var _lastT = 0, _pause = false;
+function loop(ts){
+  var t = ts || 0;
+  var dt = t - _lastT;
+  if(_pause || S.paused || document.hidden){
+    _lastT = t;                       // 恢复后第一帧不要突然跳转
+    requestAnimationFrame(loop);
+    return;
+  }
+  if(dt < 30){ requestAnimationFrame(loop); return; }
+  // 自转量按真实帧间隔补偿，30fps 下转速和 60fps 一致
+  S.k = Math.min(3, Math.max(0.5, dt / 16.667));
+  _lastT = t;
+  /* 内建耗时统计：每帧 render 的真实毫秒数，用来判断"卡"到底是绘制重
+     还是别的东西在等。加 ?perf=1 才累计，正常浏览不产生任何开销。 */
+  var t0 = S.perf ? performance.now() : 0;
+  render(t);
+  if(S.perf){
+    var d1 = performance.now() - t0;
+    S.perf.n++; S.perf.sum += d1;
+    if(d1 > S.perf.max) S.perf.max = d1;
+    S.perf.avg = S.perf.sum / S.perf.n;
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ---------------- 交互 ---------------- */
+function pick(mx, my){
+  var best = -1, bestD = 1e9;
+  for(var i=0;i<S.nodes.length;i++){
+    var n = S.nodes[i];
+    // 判定半径必须和渲染同口径，否则 bot 点看着放大、点着手感却是小的
+    var nc = nodeRadius(n);
+    if(n.s === 'bot') nc *= 1.35;
+    var rr = Math.max(5, nc + 4);
+    var dx = mx - n.sx, dy = my - n.sy;
+    var d2 = dx*dx + dy*dy;
+    if(d2 < rr*rr && d2 < bestD){ bestD = d2; best = i; }
+  }
+  return best;
+}
+
+/* 多指触控：单指旋转，双指捏合缩放，三指以上只认前两根。
+   手机没有滚轮，不放大的话外圈的星根本点不中。 */
+var ptrs = [], pinch = null;
+
+function pinchDist(){
+  if(ptrs.length < 2) return 0;
+  var a = ptrs[0], b = ptrs[1];
+  var dx = a.x - b.x, dy = a.y - b.y;
+  return Math.sqrt(dx*dx + dy*dy);
+}
+function ptrIndex(id){
+  for(var i=0;i<ptrs.length;i++){ if(ptrs[i].id === id) return i; }
+  return -1;
+}
+function dropPtr(id){
+  var i = ptrIndex(id);
+  if(i >= 0) ptrs.splice(i, 1);
+  if(ptrs.length < 2){ pinch = null; }
+}
+
+function pinchMid(){
+  var a = ptrs[0], b = ptrs[1];
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+cv.addEventListener('pointerdown', function(e){
+  /* 右键 / 中键 / Shift+左键 = 平移。桌面端不用捏合也能把视野挪开，
+     否则放大之后边缘那批星永远看不到。 */
+  if(e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey)){
+    S.panning = true; S.dragging = false; S.moved = 999;
+    S.lx = e.clientX; S.ly = e.clientY;
+    cv.classList.add('dragging');
+    try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+    return;
+  }
+  ptrs.push({ id: e.pointerId, x: e.clientX, y: e.clientY });
+  try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+  if(ptrs.length >= 2){
+    /* 第二根手指落下 → 立刻退出旋转，转入捏合。d0/z0 是这轮捏合的基准，
+       mx/my 用来把这轮捏合中的整体位移当成平移 */
+    S.dragging = false; cv.classList.remove('dragging');
+    var d = pinchDist();
+    var mid = pinchMid();
+    pinch = (d > 0) ? { d0: d, z0: S.zoom, mx: mid.x, my: mid.y } : null;
+    return;
+  }
+  S.dragging = true; S.moved = 0;
+  S.lx = e.clientX; S.ly = e.clientY;
+  cv.classList.add('dragging');
+});
+
+cv.addEventListener('pointermove', function(e){
+  if(S.panning){
+    S.px += e.clientX - S.lx;
+    S.py += e.clientY - S.ly;
+    S.lx = e.clientX; S.ly = e.clientY;
+    S.moved = 999;
+    return;
+  }
+  var pi = ptrIndex(e.pointerId);
+  if(pi >= 0){ ptrs[pi].x = e.clientX; ptrs[pi].y = e.clientY; }
+  if(pinch && ptrs.length >= 2){
+    var mid = pinchMid();
+    var d = pinchDist();
+    /* 两指中点整体移动 → 相机跟着平移 */
+    S.px += mid.x - pinch.mx;
+    S.py += mid.y - pinch.my;
+    pinch.mx = mid.x; pinch.my = mid.y;
+    if(d > 0 && pinch.d0 > 0){
+      var zNew = Math.max(0.28, Math.min(9, pinch.z0 * d / pinch.d0));
+      /* 锚点缩放：让捏合中点底下的世界坐标保持不动，
+         于是"捏住哪就放大哪"，而不是永远朝画面中心放大 */
+      var k = zNew / S.zoom;
+      S.px = (mid.x - (mid.x - (W / 2 + S.px)) * k) - W / 2;
+      S.py = (mid.y - (mid.y - (H / 2 + S.py)) * k) - H / 2;
+      S.zoom = zNew;
+    }
+    S.moved = 999;              /* 捏合不是点击，抬手别误选中 */
+    return;
+  }
+  if(S.dragging){
+    var dx = e.clientX - S.lx, dy = e.clientY - S.ly;
+    S.moved += Math.abs(dx) + Math.abs(dy);
+    S.yaw += dx * 0.0062;
+    S.pitch = Math.max(-1.45, Math.min(1.45, S.pitch + dy * 0.0055));
+    S.lx = e.clientX; S.ly = e.clientY;
+  } else {
+    S.hover = pick(e.clientX, e.clientY);
+  }
+});
+
+function endPtr(e){
+  if(S.panning){
+    S.panning = false;
+    cv.classList.remove('dragging');
+    return;
+  }
+  dropPtr(e.pointerId);
+  cv.classList.remove('dragging');
+  if(ptrs.length === 1){
+    /* 双指抬起一根后，剩下那根接着当旋转用，别让手势卡住 */
+    S.dragging = true; S.moved = 999;
+    S.lx = ptrs[0].x; S.ly = ptrs[0].y;
+    return;
+  }
+  if(ptrs.length === 0){
+    if(S.moved < 6){
+      var i = pick(e.clientX, e.clientY);
+      if(i >= 0){ select(i); }
+    }
+    S.dragging = false;
+  }
+}
+
+cv.addEventListener('pointerup', endPtr);
+cv.addEventListener('pointercancel', endPtr);
+/* 右键用来平移，就别再弹系统菜单 */
+cv.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+cv.addEventListener('pointerleave', function(e){
+  if(e.pointerType === 'touch') return;   /* 触摸拖到边缘不算离开 */
+  ptrs.length = 0; pinch = null;
+  S.dragging = false; S.hover = -1; cv.classList.remove('dragging');
+});
+
+cv.addEventListener('wheel', function(e){
+  e.preventDefault();
+  var f = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+  S.zoom = Math.max(0.28, Math.min(9, S.zoom * f));
+}, {passive:false});
+
+cv.addEventListener('dblclick', function(){ reset(); });
+
+/* ---------------- 详情 ---------------- */
+function fmtTime(ts){
+  if(!ts) return '—';
+  var d = new Date(ts * 1000);
+  function p(x){ return x < 10 ? '0' + x : '' + x; }
+  return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) +
+         ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function select(i){
+  S.sel = i;
+  var n = S.nodes[i];
+  if(!n){ hideDetail(); return; }
+  document.getElementById('dtext').textContent = n.c || '（无内容）';
+
+  var rows = [
+    ['类型', n.t || '—'],
+    ['归属', n.s || '—'],
+    ['激活度 a', (n.a || 0).toFixed(3)],
+    ['连边数', n.d || 0],
+    ['建立于', fmtTime(n.ts)],
+    ['节点 id', n.id]
+  ];
+  document.getElementById('dkv').innerHTML = rows.map(function(r){
+    return '<div class="kv"><span>' + r[0] + '</span><b>' + esc(String(r[1])) + '</b></div>';
+  }).join('');
+
+  var nb = (S.adj && S.adj[i]) ? S.adj[i].slice(0, 12) : [];
+  var nbr = document.getElementById('nbr');
+  if(nb.length){
+    nbr.innerHTML = '<h4>强联结 · ' + nb.length + '</h4>' + nb.map(function(pair){
+      var m = S.nodes[pair[0]] || {};
+      var txt = (m.c || '').length > 26 ? m.c.slice(0, 26) + '…' : (m.c || '（空）');
+      return '<div class="nb" data-i="' + pair[0] + '"><i>' + pair[1].toFixed(2) +
+             '</i>' + esc(txt) + '</div>';
+    }).join('');
+    Array.prototype.forEach.call(nbr.querySelectorAll('.nb'), function(el){
+      el.addEventListener('click', function(){ select(+el.dataset.i); });
+    });
+  } else {
+    nbr.innerHTML = '<h4>强联结</h4><div style="font-size:12px;color:var(--dim)">这条还孤立着。</div>';
+  }
+  document.getElementById('detail').classList.add('on');
+}
+
+function esc(s){
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function hideDetail(){ document.getElementById('detail').classList.remove('on'); S.sel = -1; }
+function reset(){
+  S.yaw = 0.55; S.pitch = -0.55; S.zoom = 1;
+  S.px = 0; S.py = 0;               // 平移也要一起回中，否则"复位"只回了旋转
+  S.focusT = null;
+  hideDetail();
+}
+
+/* 把某一颗推到画面正中：搜索命中后调用，否则命中落在外圈/背面时
+   只是"加亮"等于没找到——用户翻遍整个盘也不知道亮在哪。 */
+function focusOn(i){
+  var n = S.nodes[i];
+  if(!n) return;
+  S.focusT = {x:n.x, y:n.y, z:n.z};
+  // 聚焦时停自转，不然转两下目标又跑偏了
+  if(S.spin){
+    S.spin = false;
+    var b = document.getElementById('btnSpin');
+    if(b){ b.textContent = '自转 关'; b.classList.add('off'); }
+  }
+}
+
+/* ---------------- 顶栏统计 ---------------- */
+function paintStat(){
+  var st = S.stats || {};
+  var el = document.getElementById('stat');
+  if(el){
+    el.innerHTML = '显示 <b>' + (st.shown_nodes || S.nodes.length) + '</b> / ' +
+                   (st.total_nodes || '—') + ' 条记忆<br>联结 <b>' +
+                   (st.shown_edges || S.edges.length) + '</b> / ' +
+                   (st.total_edges || '—') + ' 条边';
+  }
+  /* 嵌在观测台舷窗里时，本页顶栏是隐藏的，统计数字就跟着一起消失了。
+     把数字 postMessage 给父窗口，让外壳那个 badge 真正显示"现在记得多少"。 */
+  if(EMBED && window.parent && window.parent !== window){
+    try{
+      window.parent.postMessage({
+        type: 'nb-stat',
+        nodes: S.nodes.length,
+        edges: S.edges.length,
+        totalNodes: st.total_nodes || 0,
+        totalEdges: st.total_edges || 0
+      }, '*');
+    }catch(err){}
+  }
+}
+
+/* ---------------- 控件 ---------------- */
+document.getElementById('btnEdge').addEventListener('click', function(){
+  S.showEdges = !S.showEdges;
+  this.textContent = '连线 ' + (S.showEdges ? '开' : '关');
+  this.classList.toggle('off', !S.showEdges);
+});
+document.getElementById('btnSpin').addEventListener('click', function(){
+  S.spin = !S.spin;
+  this.textContent = '自转 ' + (S.spin ? '开' : '关');
+  this.classList.toggle('off', !S.spin);
+});
+/* 分层视图：把半径压成核心 / 中层 / 边缘三档，看"记忆分不分层次"用。
+   只重算目标（layout 会从 S.pos 读当前位置），relax() 把它演成收拢动画。 */
+document.getElementById('btnGrid').addEventListener('click', function(){
+  S.grid = !S.grid;
+  this.textContent = '分层 ' + (S.grid ? '开' : '关');
+  this.classList.toggle('off', !S.grid);
+  layout();
+  fit();
+});
+document.getElementById('btnReset').addEventListener('click', reset);
+document.getElementById('btnBack').addEventListener('click', function(){
+  location.href = '/';
+});
+document.getElementById('close').addEventListener('click', hideDetail);
+
+var qi = document.getElementById('q');
+qi.addEventListener('input', function(){ S.query = this.value.trim(); });
+/* 回车 = 带我去看。多个命中时挑重要性最高的那颗，不是简单取第一个——
+   同一句话往往连着好几条记忆，第一条未必是最值得看的那条。 */
+qi.addEventListener('keydown', function(e){
+  if(e.key !== 'Enter' && e.key !== 'return') return;
+  e.preventDefault();
+  var q = S.query.toLowerCase();
+  if(!q) return;
+  var best = -1, bestImp = -1;
+  for(var i=0;i<S.nodes.length;i++){
+    var n = S.nodes[i];
+    if(n.c && n.c.toLowerCase().indexOf(q) >= 0 && (n.imp || 0) > bestImp){
+      bestImp = n.imp || 0; best = i;
+    }
+  }
+  if(best < 0){ toast('没找到「' + S.query + '」'); return; }
+  select(best);
+  focusOn(best);
+});
+
+window.addEventListener('resize', function(){ resize(); });
+window.addEventListener('keydown', function(e){
+  if(e.key === 'Escape'){ hideDetail(); }
+  if(e.key === '0'){ reset(); }
+});
+
+/* ---------------- 启动 ---------------- */
+resize();
+load();
+window.__NB = S;                  /* 调试探针：诊断布局时直接读内部状态 */
+})();
+</script>
+</body>
+</html>
