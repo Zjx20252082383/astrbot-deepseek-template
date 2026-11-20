@@ -4,8 +4,21 @@
 
 模板里已删除原作者的全部隐私数据（API Key、人格提示词、聊天记录、日记、日志、QQ 号、WebUI 密码），你只需要在 4 个地方填入自己的信息即可跑通。
 
-> **本分发包的实际结构**（与下文“原模板目录”不同处以此为准）：
-> `plugins\` 九个插件直接放在顶层；`paper\` 是论文源（md/html/css/media/PDF）；`sim\` 是数值仿真脚本与 `out\`（15 张图 + metrics.json）；`scripts\` 是启动脚本与 `watchdog\`；`snowluma\` 只保留 `config\`（runtime.json / ui.json）与协议文档，**不含 `node.exe`**，SnowLuma 本体需按官方方式自行安装；AstrBot 的 `data\`（配置库、插件运行数据、日志）**不在包内**，首次启动自动生成。
+> **本分发包的实际结构**：`plugins\` 是唯一源码目录（`data\plugins\` 只是 AstrBot 的部署产物，由 `tools\plugins_sync.ps1` 单向同步）；`front_end\` 是本地服务与三张网页（观测台 / 记忆星云 / 聊天）+ Flutter 客户端；`paper\` 是论文源（md/html/media/PDF）；`sim\` 是数值仿真脚本与 `out\`；`scripts\` 是启动脚本，`watchdog\` 是守护脚本；`docs\` 是工程文档（见 `docs\README.md` 索引）；`core\` 是研究知识库；`snowluma\` 只保留配置与协议文档，**不含 `node.exe`**；AstrBot 的 `data\`（配置库、插件运行数据、日志）**不在包内**，首次启动自动生成。
+
+### 隐私边界（公开仓库的硬约束）
+
+本仓库是公开仓库，以下内容**永不入库**（`.gitignore` 与代码层双重保障）：
+
+| 内容 | 存放位置（仅本机） | 代码如何取 |
+|---|---|---|
+| API Key / token / cookie | `data\config\*_config.json`、`front_end\serve_config.json` | 配置读取，仓库内只有空模板 |
+| 人格提示词（QQ 侧 / 手机侧 / TTS 音色） | `data\config\shihai_persona.local.json`、`front_end\persona.local.txt` | `persona_loader.py` / `_load_persona()`，缺失时用中性模板 |
+| 主人号 / 机器人号 / 熟人名单 | 同上配置文件（`owner_qid` / `bot_qid` / `known_people`） | `configure_identity()`，源码零号码 |
+| 日记 / 聊天记录 / 日志 / 记忆库 | `data\plugin_data\`、`data\logs\` | 运行态生成，整目录忽略 |
+| 个人账单 / 课表 / 抓包 | `archive\personal\`（本机归档） | 不参与构建 |
+
+配置缺失时的行为是**功能降级而不是报错**：没有 `owner_qid` 就按"所有人都是非主人"处理，没有 `known_people` 就只按昵称称呼——宁可少认识一个人，也不让别人的号被当成主人。
 
 ---
 
