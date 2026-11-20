@@ -26,8 +26,20 @@ def _read_token():
         return ""
 
 
+def _read_port():
+    """端口跟 serve_config.json 走，缺省 6191（正式端口）。
+    8899 只是 11-19 临时改过一次，已回退；这里读配置而不是写死，
+    是为了以后改端口只改一处，不至于脚本和服务的端口再次分叉。"""
+    try:
+        with open(os.path.join(HERE, "serve_config.json"), encoding="utf-8") as fh:
+            return int(json.load(fh).get("port", 6191))
+    except (OSError, ValueError, TypeError):
+        return 6191
+
+
 TOKEN = _read_token()
-STATE_URL = "http://127.0.0.1:6191/api/state" + (("?token=" + TOKEN) if TOKEN else "")
+PORT = _read_port()
+STATE_URL = "http://127.0.0.1:%d/api/state" % PORT + (("?token=" + TOKEN) if TOKEN else "")
 KEEP_SECONDS = 24 * 3600
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -39,13 +51,22 @@ def _num(v, default=0.0):
         return default
 
 
+DIMS = ("happy", "sad", "angry", "love", "fear", "surprise")
+
+
 def extract(state):
     e = state.get("e", {}) or {}
     enorm = math.sqrt(sum(_num(v) ** 2 for v in e.values()))
     theta = state.get("theta", {}) or {}
     psi = state.get("psi", {}) or {}
     graph = state.get("graph", {}) or {}
-    return {
+    # 六维原值必须落盘：观测台那六张卡读的是 e.happy / e.sad …，
+    # 以前只写了一个汇总的 edom，六张卡永远没有数据源，曲线是空的。
+    six = {}
+    for k in DIMS:
+        if k in e:
+            six[k] = round(_num(e.get(k)), 4)
+    row = {
         "t": int(time.time()),
         "urge": round(_num(state.get("urge")), 4),
         "theta": round(_num(theta.get("eff")), 4),
@@ -58,6 +79,9 @@ def extract(state):
         "suppress": int(_num(state.get("suppress_until"))),
         "streak": int(_num(state.get("streak_count"))),
     }
+    if six:
+        row["e"] = six
+    return row
 
 
 def trim_if_needed():

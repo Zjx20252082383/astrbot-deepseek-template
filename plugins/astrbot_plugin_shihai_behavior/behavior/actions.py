@@ -37,6 +37,8 @@ SPEECH_KIND: Dict[str, str] = {
     "sing_cover":         "share",
     "draw_share":         "share",
     "post_feed":          "share",
+    # 发抖音：只在「想」这一层，不生成、不发布，所以形态是分享不是任务
+    "douyin_idea":        "share",
 }
 
 
@@ -107,6 +109,13 @@ DEFAULT_BEHAVIORS: List[Dict[str, Any]] = [
      "intent_type": "主动关心", "proactive": True, "needs": "qzone",
      "phi": {"g_self": 0.5, "g_relation": 0.2}, "requires": {},
      "anchor": ["will", "recent", "revisit"], "enabled": True},
+    # 发抖音（2026-11-19）：先只做「想」。needs 留空 = 不需要任何外部出口，
+    # 由本插件自己说一句话给主人；生成与发布都不在这条链路上。
+    {"id": "douyin_idea", "label": "想说发抖音", "category": "自我表露",
+     "intent_type": "主动分享", "proactive": True, "needs": "",
+     "phi": {"g_self": 0.55, "g_relation": 0.1}, "requires": {},
+     "anchor": ["will", "recent"], "novelty": 0.15,
+     "cooldown": 21600, "enabled": True},
     {"id": "set_signature", "label": "改签名", "category": "自我表露",
      "intent_type": "被动应答", "proactive": False, "needs": "dafeiyu",
      "phi": {"g_self": 0.6}, "requires": {}, "enabled": True},

@@ -37,7 +37,8 @@ from astrbot import logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import At, Image
 
-from .base import SuiteBase, to_int
+from .base import SuiteBase, resolve_data_dir, to_int
+from .tool_retriever import ToolRetriever
 
 # 沿用旧插件的数据目录名，历史说说与操作记录可以直接继承
 NAME = "astrbot_plugin_qq_toolbox"
@@ -273,6 +274,8 @@ class ToolboxMixin(SuiteBase):
         self._toolbox_last_write = 0.0
         # sender_id -> (最近一张图的来源, 记录时间)，支持「先发图再说换头像」
         self._recent_images: dict[str, tuple[str, float]] = {}
+        # 动态工具检索器（懒加载）；None 表示尚未初始化
+        self._tool_retriever: ToolRetriever | None = None
         try:
             self._toolbox_history_path = os.path.join(
                 self.module_data_dir(NAME), "history.json"
@@ -285,6 +288,46 @@ class ToolboxMixin(SuiteBase):
 
     def _toolbox_cfg(self, key, default=None):
         return self.cfg("toolbox", key, default)
+
+    def _bailian_source(self) -> tuple[str, str]:
+        """从主配置读百炼 (api_base, key)；失败返回空串。"""
+        try:
+            from astrbot.core.platform.astr_message_event import AstrMessageEvent  # noqa: F401
+            from astrbot.api.star import StarTools
+            # get_data_dir(NAME) = data/plugin_data/<name>；主配置在 data/cmd_config.json
+            plug_dir = Path(StarTools.get_data_dir(NAME))
+            candidates = [
+                plug_dir.parent.parent / "cmd_config.json",   # data/cmd_config.json
+                plug_dir.parent / "cmd_config.json",
+                plug_dir.parent / "config" / "cmd_config.json",
+            ]
+            p = next((c for c in candidates if c.exists()), None)
+            if p is None:
+                raise FileNotFoundError(" / ".join(str(c) for c in candidates))
+            cfg = json.loads(p.read_text(encoding="utf-8-sig"))
+            for src in cfg.get("provider_sources", []):
+                if src.get("id") == "aliyun_bailian_source":
+                    keys = src.get("key") or []
+                    return str(src.get("api_base", "")), (keys[0] if keys else "")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[toolrag] 读百炼配置失败: {exc}")
+        return "", ""
+
+    def _get_retriever(self) -> ToolRetriever | None:
+        if self._tool_retriever is not None:
+            return self._tool_retriever
+        api_base, api_key = self._bailian_source()
+        if not api_base or not api_key:
+            return None
+        try:
+            cache_path = os.path.join(self.module_data_dir(NAME), "tool_index.json")
+        except Exception:  # noqa: BLE001
+            cache_path = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "tool_index.json")
+        top_k = to_int(self._toolbox_cfg("toolrag_top_k", 10), 10)
+        self._tool_retriever = ToolRetriever(
+            cache_path, api_base, api_key, top_k=top_k)
+        return self._tool_retriever
 
     async def _toolbox_terminate(self):
         """插件卸载时释放 HTTP 连接池。"""
@@ -1086,6 +1129,17 @@ class ToolboxMixin(SuiteBase):
         self, event: AstrMessageEvent, content: str, sources: list[str] | None = None, speaker: str = "owner"
     ) -> str:
         content = (content or "").strip()
+        # 模型或她自己拼 content 时偶尔把推理尾巴带过来：
+        #   "…这运气没谁了。</think>醒了，梦没了…"
+        # 开标签通常已在生成侧被剥掉，只剩半截闭标签，所以两种形态都要清。
+        content = re.sub(r"<think>[\s\S]*?</think>", "", content)
+        content = re.sub(r"</?think>", " ", content)  # 换成空格，别把前后两句黏成一句
+        content = re.sub(r"```[a-zA-Z]*\s*", "", content)
+        content = re.sub(r"\s+", " ", content).strip()
+        for prefix in ("说说：", "说说:", "正文：", "正文:"):
+            if content.startswith(prefix):
+                content = content[len(prefix):].strip()
+                break
         if not content:
             return "说说内容是空的，没发。"
         if len(content) > 1000:
@@ -1431,6 +1485,37 @@ class ToolboxMixin(SuiteBase):
         self._hint_feed(req, text, mood)
 
     @filter.on_llm_request()
+    async def inject_douyin_caps(self, event: AstrMessageEvent, req: Any):
+        """谈到抖音相关的事时，把她的抖音工具摊开说清楚。
+
+        工具其实是下发着的，但模型会拿自己上一句"我没有这个工具"当事实，
+        宁可顺着旧话往下演，也不去读 schema（实测她"翻了一遍"仍答没有）。
+        只在她确实可能用得上时才补这几行，平时不打扰。
+        """
+        try:
+            text = event.message_str or ""
+            keys = ("抖音", "评论", "赞", "作品", "发视频", "发一条", "发个视频")
+            if not any(k in text for k in keys):
+                return
+            if getattr(req, "_douyin_caps_injected", False):
+                return
+            req._douyin_caps_injected = True
+            req.system_prompt = (req.system_prompt or "") + (
+                "\n\n【抖音工具，你手上确实有】"
+                "发作品用 post_douyin；抖音发视频会弹本人短信验证，"
+                "那时你会拿到「在等验证码」的回执，鑫鑫把 6 位数字发来后"
+                "用 submit_douyin_code 填进去就发完；"
+                "想发唱歌的视频，先用 cover_song_by_name 把那首歌唱完整，"
+                "再调 post_douyin 并把 sing_path 填成 latest，这样视频就是"
+                "「先念一句 → 再唱一段」，只填文案的话只有说话没有歌；"
+                "读赞用 check_likes；"
+                "回评论用 reply_douyin_comment（match 填对方昵称或评论里的一句话，"
+                "reply_text 填你要回的内容）。回答前先看工具列表，别再说自己没有。"
+            )
+        except Exception:  # noqa: BLE001 - 注入失败不打断对话
+            pass
+
+    @filter.on_llm_request()
     async def inject_now(self, event: AstrMessageEvent, req: Any):
         """把当前时间写进系统提示尾部（约 30 字符），对所有会话生效。
 
@@ -1466,6 +1551,11 @@ class ToolboxMixin(SuiteBase):
         # 低频但无任何指令兜底（摘了就是真丢能力）
         "list_future_tasks", "delete_future_task", "behavior_list", "behavior_tune",
         "clone_tts", "get_weather_meme", "poke", "task_ignore",
+        # 抖音发布/读赞/回评论/读评论：没有任何指令通道可走，是她在这上面表达与感知的唯一路径。
+        # 放这里是"无指令兜底"，不是高频；漏掉就等于她在抖音上又哑又聋。
+        # read_douyin_comments 是唯一能看懂图片表情的入口，回评论前要先靠它读评论。
+        "post_douyin", "submit_douyin_code", "check_likes", "reply_douyin_comment",
+        "read_douyin_comments",
         # 低频但属人设核心：记忆写入只在用户明说"记住"时才有指令兜底，
         # 模型自发记事的路径全靠这个工具，摘了等于让"记性"退化。
         "memory_remember",
@@ -1476,6 +1566,9 @@ class ToolboxMixin(SuiteBase):
         # 承诺立账：账簿本身的主动出口不靠工具（看门狗到期发起），但"记下来"
         # 这一步只能由她显式做。摘掉它，账簿永远是空的——提醒能力等于没有。
         "remember_commitment",
+        # 查/改/删：只增不改的账本养出两种坏账——记错时间的、早就办完的。
+        # 三个工具加起来约 300 字符，比"记错了只能再记一条"的脏账便宜。
+        "commitment_list", "commitment_update", "commitment_delete",
     ))
 
     @staticmethod
@@ -1489,12 +1582,58 @@ class ToolboxMixin(SuiteBase):
         except Exception:  # noqa: BLE001
             return 0
 
+    @staticmethod
+    def _tool_schema_cn(tool) -> int:
+        """同一口径的 schema 里有多少个「中文类字符」（汉字 + 中文标点 + 全角）。
+
+        token 估算必须把中文和英文分开：工具 schema 是「英文结构 + 中文
+        description」，整体按 0.28 token/字符会严重低估（中文实为 ~0.75）。
+        """
+        try:
+            s = json.dumps(
+                {"name": getattr(tool, "name", ""),
+                 "description": getattr(tool, "description", ""),
+                 "parameters": getattr(tool, "parameters", {})},
+                ensure_ascii=False, default=str)
+            n = 0
+            for ch in s:
+                o = ord(ch)
+                if (0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF
+                        or 0x3000 <= o <= 0x303F or 0xFF01 <= o <= 0xFF5E):
+                    n += 1
+            return n
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def _dump_runtime_tools(self, tools) -> None:
+        """一次性落盘运行时真实工具清单（name+description），供离线检索验证。
+
+        文件已存在则不覆盖；验证完成后可手动删除该文件。"""
+        try:
+            out = Path(resolve_data_dir(NAME)) / "runtime_tools.json"
+            if out.exists():
+                return
+            rows = [{"name": getattr(t, "name", ""),
+                     "description": str(getattr(t, "description", "") or ""),
+                     "parameters": getattr(t, "parameters", {}) or {}}
+                    for t in tools]
+            tmp = out.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(out)
+            logger.info("[toolrag] 运行时工具清单已落盘：%s（%d 个）", out, len(rows))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[toolrag] 工具清单落盘失败: %s", exc)
+
     @filter.on_llm_request()
     async def prune_tools(self, event: AstrMessageEvent, req: Any):
-        """按静态核心集裁掉本轮下发的工具，并报出实际省下的 schema 字符。
+        """工具裁剪：静态 CORE_TOOLS 与动态语义检索（Tool RAG）两条路径。
 
-        只动 req.func_tool（本轮下发的副本），不动注册表；被裁工具仍可走指令通道，
-        所以是"不进模型工具列表"，不是"删除能力"。失败就按全量下发。
+        配置 toolrag_mode：
+          - shadow（默认）：仍走静态裁剪，同时对全量工具建索引并计算动态检索结果，
+            只记录日志不改变下发，用于验证动态选择的准确率。
+          - active：用动态检索结果裁剪（top-k + 常驻兜底），替代静态 CORE_TOOLS。
+          - off：只走静态 CORE_TOOLS。
+        只动 req.func_tool 本轮副本，不动注册表；失败按全量下发。
         """
         try:
             ts = getattr(req, "func_tool", None)
@@ -1503,6 +1642,52 @@ class ToolboxMixin(SuiteBase):
                 return
             req._tools_pruned = True
             chars = sum(self._tool_schema_chars(t) for t in tools)
+            self._dump_runtime_tools(tools)
+            mode = str(self._toolbox_cfg("toolrag_mode", "shadow") or "shadow").lower()
+
+            # 动态检索：先对全量工具建索引（须在任何裁剪之前）
+            retriever = None
+            keep_dynamic: list[str] = []
+            scored: list[tuple[str, float]] = []
+            if mode in ("shadow", "active"):
+                retriever = self._get_retriever()
+                if retriever is not None:
+                    query = getattr(event, "message_str", "") or ""
+                    if not query:
+                        for c in reversed(req.contexts or []):
+                            if isinstance(c, dict) and c.get("role") == "user":
+                                ct = c.get("content")
+                                query = ct if isinstance(ct, str) else ""
+                                break
+                    try:
+                        await retriever.sync_index(tools)
+                        # sid 用于会话级粘滞：动态集在会话内只增不减，
+                        # 避免每轮换一组工具把历史前缀缓存整段打碎。
+                        _sid = str(getattr(req, "session_id", "") or "")
+                        keep_dynamic, scored = await retriever.select(query, sid=_sid)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(f"[toolrag] 检索失败，本轮回退静态: {exc}")
+                        retriever = None
+
+            if mode == "active" and retriever is not None and keep_dynamic:
+                keep_set = set(keep_dynamic)
+                drop = [t for t in tools if getattr(t, "name", "") not in keep_set]
+                saved = sum(self._tool_schema_chars(t) for t in drop)
+                for t in drop:
+                    try:
+                        ts.remove_tool(t.name)
+                    except Exception:  # noqa: BLE001
+                        pass
+                left = len(getattr(ts, "tools", []))
+                pct = (100.0 * saved / chars) if chars else 0.0
+                kept_cn = sum(self._tool_schema_cn(t) for t in tools
+                              if getattr(t, "name", "") in keep_set)
+                logger.info("[toolrag] 动态裁剪 %d→%d，schema %d→%d（省 %d，%.1f%%）cn=%d 保留=%s",
+                            len(tools), left, chars, chars - saved, saved, pct, kept_cn,
+                            ",".join(keep_dynamic))
+                return
+
+            # 静态裁剪（shadow / off 路径）
             drop = [t for t in tools if getattr(t, "name", "") not in self.CORE_TOOLS]
             saved = sum(self._tool_schema_chars(t) for t in drop)
             for t in drop:
@@ -1514,6 +1699,32 @@ class ToolboxMixin(SuiteBase):
             pct = (100.0 * saved / chars) if chars else 0.0
             logger.info("[p1] 工具常驻 %d→%d，schema %d→%d 字符（省 %d，%.1f%%）",
                         len(tools), left, chars, chars - saved, saved, pct)
+
+            # shadow 诊断：动态会选哪些，与静态结果对比
+            if mode == "shadow" and retriever is not None and scored:
+                static_left = {getattr(t, "name", "") for t in getattr(ts, "tools", [])}
+                dyn = set(keep_dynamic)
+                top = ",".join(f"{n}:{s:.2f}" for n, s in scored[:8])
+                logger.info(
+                    "[toolrag-shadow] 动态将保留 %d 个；静态保留 %d 个；"
+                    "动态独有=%s 静态独有=%s top=[%s]",
+                    len(dyn), len(static_left),
+                    ",".join(sorted(dyn - static_left)) or "-",
+                    ",".join(sorted(static_left - dyn)) or "-", top)
+                # ---- §5 抽样对照：每 10 次请求抽 1 次，落一条可 join 的机器可读行 ----
+                # 用它是为了事后和 runner 的真实 `使用工具：X` 记录做 join，算
+                # 「真实漏召率 = 真用了、但动态 top-k 没给」的次数。禁止 meta-tool
+                # 兜底（命中失败就把 71 个全展开会毁掉对照基线）。
+                try:
+                    self._toolrag_seq = int(getattr(self, "_toolrag_seq", 0)) + 1
+                    if self._toolrag_seq % 10 == 0:
+                        sid = str(getattr(req, "session_id", "") or "")[:12]
+                        logger.info(
+                            "[toolrag-sample] seq=%d sid=%s keep_n=%d keep=[%s] static=[%s]",
+                            self._toolrag_seq, sid, len(dyn),
+                            ",".join(sorted(dyn)), ",".join(sorted(static_left)))
+                except Exception:  # noqa: BLE001
+                    pass
         except Exception as exc:  # noqa: BLE001 - 裁剪失败就按全量下发
             logger.warning(f"[p1] 工具裁剪失败: {type(exc).__name__} {exc}")
 

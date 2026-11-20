@@ -39,7 +39,8 @@ class ConnectionPage extends StatefulWidget {
 }
 
 class _ConnectionPageState extends State<ConnectionPage> {
-  final _address = TextEditingController(text: 'http://127.0.0.1:6191');
+  // 默认留空：首次打开让用户填自己的电脑地址，不把开发机内网 IP 打进安装包
+  final _address = TextEditingController(text: '');
   final _form = GlobalKey<FormState>();
   bool _busy = true;
   String? _notice;
@@ -128,7 +129,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         enableSuggestions: false,
                         decoration: const InputDecoration(
                           labelText: '服务地址',
-                          hintText: 'http://192.168.1.10:6191',
+                          hintText: 'http://<电脑IP>:6191/chat',
                         ),
                         validator: (value) {
                           try {
@@ -146,7 +147,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
                       FilledButton.icon(
                         onPressed: _busy ? null : _open,
                         icon: const Icon(Icons.open_in_new),
-                        label: Text(_busy ? '准备中…' : '打开控制台'),
+                        label: Text(_busy ? '准备中…' : '进入识海'),
                       ),
                       if (_notice != null)
                         Padding(
@@ -155,7 +156,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         ),
                       const SizedBox(height: 20),
                       const Text(
-                        '本机：127.0.0.1:6191\n手机：同一 Wi-Fi 下电脑的局域网 IP 和端口\n远程：已配置的 HTTPS 公网地址',
+                        '填电脑的局域网地址：http://<电脑IP>:6191/chat\n电脑走 Wi-Fi，IP 会随网络变，换网就改这里\n观测台在同一地址下把 /chat 去掉',
                       ),
                       const SizedBox(height: 12),
                       const Text(
@@ -189,11 +190,42 @@ class _ConsolePageState extends State<ConsolePage> {
   String? _error;
   Timer? _timer;
   int _generation = 0;
+  // 0 = 聊天，1 = 观测台
+  int _tab = 0;
+
+  /// 去掉地址尾部的 /chat、/nebula 之类，拿到纯净的服务根
+  String get _base {
+    var a = widget.address.trim();
+    a = a.replaceAll(RegExp(r'/+$'), '');
+    for (final seg in ['/chat', '/nebula', '/index.html']) {
+      if (a.toLowerCase().endsWith(seg)) {
+        a = a.substring(0, a.length - seg.length);
+        break;
+      }
+    }
+    return a.replaceAll(RegExp(r'/+$'), '');
+  }
+
+  String get _tabUrl => _tab == 0 ? '$_base/chat' : '$_base/';
 
   @override
   void initState() {
     super.initState();
     _prepare();
+  }
+
+  void _switchTab(int index) {
+    if (index == _tab) return;
+    setState(() {
+      _tab = index;
+      _error = null;
+      _progress = 0;
+    });
+    _watchLoad();
+    final c = _controller;
+    if (c != null) {
+      c.loadUrl(urlRequest: URLRequest(url: WebUri(_tabUrl)));
+    }
   }
 
   Future<void> _prepare() async {
@@ -269,7 +301,7 @@ class _ConsolePageState extends State<ConsolePage> {
           tooltip: '返回',
           icon: const Icon(Icons.arrow_back),
         ),
-        title: const Text('识海控制台'),
+        title: const Text('识海'),
         actions: [
           IconButton(
             onPressed: _retry,
@@ -291,7 +323,7 @@ class _ConsolePageState extends State<ConsolePage> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  widget.address,
+                  _tabUrl,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -337,12 +369,23 @@ class _ConsolePageState extends State<ConsolePage> {
                       key: ValueKey(_generation),
                       webViewEnvironment: _environment,
                       initialUrlRequest: URLRequest(
-                        url: WebUri(widget.address),
+                        url: WebUri(_tabUrl),
                       ),
                       initialSettings: InAppWebViewSettings(
                         javaScriptEnabled: true,
                         useShouldOverrideUrlLoading: true,
+                        // 聊天页要自己播语音，不能被"必须先点一下"挡住
+                        mediaPlaybackRequiresUserGesture: false,
+                        // 麦克风录音在 WebView 里要用 getUserMedia
+                        allowsInlineMediaPlayback: true,
                       ),
+                      onPermissionRequest: (controller, request) async {
+                        // WebView 拿到录音请求时直接放行（系统层权限另有弹窗）
+                        return PermissionResponse(
+                          resources: request.resources,
+                          action: PermissionResponseAction.GRANT,
+                        );
+                      },
                       onWebViewCreated: (controller) =>
                           _controller = controller,
                       shouldOverrideUrlLoading: (controller, action) async {
@@ -391,6 +434,22 @@ class _ConsolePageState extends State<ConsolePage> {
             ),
           ],
         ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: _switchTab,
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.chat_bubble_outline),
+            selectedIcon: Icon(Icons.chat_bubble),
+            label: '聊天',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.insights_outlined),
+            selectedIcon: Icon(Icons.insights),
+            label: '观测台',
+          ),
+        ],
       ),
     ),
   );

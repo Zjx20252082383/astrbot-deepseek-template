@@ -12,6 +12,16 @@
     RHYTHM_ON/OFF   1.45 / 0.48 作息命中/不命中时段的增速
 
 自洽性检查报告 §9 补充：自适应阈值带硬饱和上限 3.5，防止极端负反馈下永久沉默。
+
+量纲归属（重要，消融归因前必须看）：
+    u 不是选型分 U（U = Q + β·Σg·φ + bonus + 扰动，见 behavior/policy.py）。
+    u ∈ [0, URGE_CEILING]，只回答"这一轮要不要开口"；U 回答"开口做什么"。
+    两者唯一的连接是一个二值门：u 越过有效阈值（fire_threshold + streak_gate，
+    实证 2.1 附近）之后，engine 才产出 fire_pending 候选，行为层这才开始用 U
+    给候选打分。因此"u 从 2.0 退到 1.4"的含义是"本轮不越阈、不产出候选"，
+    不是"在候选里排到第二名"——两个量纲不可互相比较，也不存在 1.3~1.5 区间
+    的候选分数与之竞争。冷战分支（负性主导时 u - 0.15·dt_hours）作用的正是
+    这个门，所以它表现为"这几轮她不主动出声"，而不是"她选了别的出口"。
 """
 
 from __future__ import annotations
@@ -84,6 +94,15 @@ class UrgeEngine:
         """推进 du/dt 一个 tick。suppressed=True（"别老找我"生效期）时 u 只降不涨。"""
         if suppressed:
             return clamp(u - 0.1 * dt_hours, 0.0, self.urge_ceiling)
+        # 冷战：负性情绪压过正向时她没心情说话。与 suppressed 的区别在于由头——
+        # 那个是"对方让我别老找他"，这个是"我自己不高兴"，所以不进反退而不是冻结。
+        # 阈值 0.02 是情绪场的实测量级（happy 平静基线 0.010，love 0.030），
+        # 不是 0-1 的直觉值。等情绪退潮后 u 会自然重新爬升。
+        pos = float(e.get("love", 0.0)) + float(e.get("happy", 0.0))
+        neg = (float(e.get("sad", 0.0)) + float(e.get("angry", 0.0))
+               + float(e.get("fear", 0.0)))
+        if neg >= 0.02 and neg > pos:
+            return clamp(u - 0.15 * dt_hours, 0.0, self.urge_ceiling)
         fit = self.timing_fit(hour)
         if fit <= 0.0:
             return u  # 安静时段冻结（不清零，醒来接着攒）

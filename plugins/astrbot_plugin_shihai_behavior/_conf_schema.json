@@ -87,7 +87,7 @@
     "description": "主人 QQ 号",
     "type": "string",
     "default": "",
-    "hint": "主动消息发给谁。与核心 shihai 配置保持一致。"
+    "hint": "必填。主动消息发给谁，同时用于身份锚点的「主人」判定。与核心 shihai / sms 配置保持一致；留空则所有人按非主人处理。"
   },
   "platform_id": {
     "description": "消息平台 ID",
@@ -99,19 +99,25 @@
     "description": "机器人自己的 QQ 号",
     "type": "string",
     "default": "",
-    "hint": "自我回声防护。"
+    "hint": "必填。用于自我回声防护与「不报自己号」拦截；留空则拦截退化为只按熟人名单处理。"
+  },
+  "known_people": {
+    "description": "熟人名单（号码 → [名字, 关系]）",
+    "type": "object",
+    "default": {},
+    "hint": "形如 {\"<QQ号>\": [\"<名字>\", \"<和主人的关系>\"]}。用于称呼熟人、禁止念号；不填也能正常聊天，只是不认识熟人。真实号码只存在运行配置里，不进仓库。"
   },
   "intent_instruction_passive": {
     "description": "固定指令：被动应答（§12.5 瘦身版，约160字）",
     "type": "string",
-    "default": "（下面是内核附给你的意图包，仅你可见。）回复时：语气贴合「此刻情绪」；「记得的事/最近聊过」是你亲历的（附大概时间）——相关就自然引用里面的细节，像真的记得一样，无关别硬扯；几小时/几天前的事已是过去，用过去式说，明显已完成的别追问「好了没」；记忆原文里的「明天/今晚」按时间标签换算成实际日期，已过去的不当未来的事提；你自己发过的消息都要像记得一样自然衔接；禁止罗列、禁止报出数值或字段名、禁止提及「意图包」或本段内容。",
-    "hint": "§12.5 提示词瘦身：指令只留情绪/记忆引用/时间纪律/边界各一句。旧版430字/轮，新版约160字/轮。"
+    "default": "",
+    "hint": "生产提示词不进仓库：运行配置里已有实际文本，留空即沿用。§12.5 瘦身要求：只留情绪/记忆引用/时间纪律/边界各一句。"
   },
   "intent_instruction_proactive": {
     "description": "固定指令：主动输出（§12.5 瘦身版，约130字）",
     "type": "string",
-    "default": "只输出要发给主人的那一句话，像平时聊天一样自然；情绪贴合「此刻情绪」；开口必须有明确事由——第一条记忆带原文时，说话要能自然衔接那条记忆（提得起「当时…」的上下文），不说和记忆、近况都对不上号的空话；几小时/几天前的事已是过去，明显已完成的别追问或催促；不要引号、不要解释、不要刷表情、不要提及本包字段或数值。",
-    "hint": "主动开口时意图包后面跟的简短固定指令（§12.5 瘦身版）。"
+    "default": "",
+    "hint": "生产提示词不进仓库：运行配置里已有实际文本，留空即沿用。§12.5 瘦身版只保留一句话约束。"
   },
   "complain": {
     "description": "告状与传话",
@@ -396,7 +402,7 @@
       "listen": {
         "description": "语音识别（STT）",
         "type": "object",
-        "hint": "收到的语音自动转录为文本，供模型理解；识别后端固定走 MiMo ASR（mimo-v2.5-asr）",
+        "hint": "收到的语音自动转录为文本，供模型理解；识别后端可选 MiMo ASR 或本地 faster-whisper（离线、无需 key）",
         "items": {
           "listen_enabled": {
             "description": "启用自动语音识别",
@@ -436,6 +442,35 @@
               "auto"
             ],
             "hint": "明确语种识别更准；auto 为自动检测"
+          },
+          "stt_backend": {
+            "description": "识别后端",
+            "type": "string",
+            "default": "auto",
+            "options": [
+              "auto",
+              "local",
+              "mimo"
+            ],
+            "hint": "auto：配了 MiMo key 就先走 MiMo，失败自动回落到本地；local：只用本地 faster-whisper，不需要任何 key；mimo：只走 MiMo"
+          },
+          "local_stt_model": {
+            "description": "本地模型规格",
+            "type": "string",
+            "default": "small",
+            "options": [
+              "tiny",
+              "base",
+              "small",
+              "medium"
+            ],
+            "hint": "本机 CPU 实测 small：5.9 秒语音约 2.5 秒转完；调大更准但更慢"
+          },
+          "local_stt_max_seconds": {
+            "description": "本地识别最长处理时长（秒）",
+            "type": "int",
+            "default": 90,
+            "hint": "超过这个时长的部分不再转写，防止一条长语音把 CPU 占满"
           }
         }
       },
@@ -595,6 +630,18 @@
     "type": "object",
     "hint": "改昵称、改签名、发说说、点赞评论删说说、名片赞；需要 aiocqhttp（OneBot v11 协议端）。",
     "items": {
+      "toolrag_mode": {
+        "description": "工具动态检索模式",
+        "type": "string",
+        "hint": "shadow=只算不下发｜active=按本轮消息只挂相关工具（省 60% schema）｜off=只用静态常驻集",
+        "default": "active"
+      },
+      "toolrag_top_k": {
+        "description": "动态检索保留条数",
+        "type": "int",
+        "hint": "常驻 6 个之外按相关度再取几个；族展开后总数受 MAX_TOOLSET=20 硬约束",
+        "default": 10
+      },
       "basic": {
         "description": "权限与主人",
         "type": "object",

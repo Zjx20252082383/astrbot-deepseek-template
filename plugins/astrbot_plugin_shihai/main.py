@@ -16,6 +16,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -29,6 +32,9 @@ from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 from .mind import MindEngine
 from .mind.classify import estimate_emotion
 from .mind.engine import PARAM_META
+
+# ψ 五维。改这几个要同步落 psyche_state.json，否则会被心理插件每 tick 覆盖。
+_PSI_KEYS = ("O", "C", "E", "A", "N")
 
 PLUGIN_NAME = "astrbot_plugin_shihai"
 
@@ -44,7 +50,7 @@ def _as_bool(v: Any, default: bool) -> bool:
 
 @register(
     PLUGIN_NAME,
-    "zjx",
+    "识海项目组",
     "识海核心 Core-Mind：情绪场ODE+神经图谱+念头+自适应（z=[e,a,θ,ψ,u,g]，行为出口在 shihai_behavior）",
     "1.1.0",
 )
@@ -69,8 +75,8 @@ class ShihaiPlugin(Star):
         # 否则群友的话会被写进 G_active，再被注入回主人的对话里。
         self.owner_only_perception = _as_bool(
             config.get("owner_only_perception"), True)
-        self.owner_qid = str(config.get("owner_qid", ""))
-        self.bot_qid = str(config.get("bot_qid", ""))
+        self.owner_qid = str(config.get("owner_qid", "")).strip()
+        self.bot_qid = str(config.get("bot_qid", "")).strip()
 
         self._tick_task: Optional[asyncio.Task] = None
 
@@ -109,6 +115,11 @@ class ShihaiPlugin(Star):
             if self.owner_only_perception and sender != self.owner_qid:
                 return  # 别人的会话只走自己的上下文/记忆，不写主人的图谱
             text = str(req.prompt or "").strip()
+            # 身份锚点等本轮规则会被包在 <system_reminder> 里拼到 user 消息最前面。
+            # 那不是主人说的话——不剥掉就会把「这条消息来自鑫鑫，是你的主人」这种
+            # 规则文本当成他的原话抽成记忆节点，污染整个图谱。
+            text = re.sub(r"<system_reminder>[\s\S]*?</system_reminder>", "", text)
+            text = re.sub(r"</?system_reminder>", "", text).strip()
             if text:
                 allow_feedback = (not self.owner_only_feedback
                                   or sender == self.owner_qid)
@@ -213,6 +224,30 @@ class ShihaiPlugin(Star):
         except Exception as e:  # noqa: BLE001
             return {"status": "error", "message": str(e)}, 502
 
+    def _write_psyche_psi(self, key: str, value: float) -> None:
+        """把 ψ 的一项写进 psyche_state.json（读-改-写，保留其他字段）。
+
+        心理插件（shihai_psyche）拥有这个文件的写权，core 每 tick 从中回读并覆盖
+        state.psi。观测台滑块如果只写 config，下一个 tick 就被旧值盖掉；所以调 ψ
+        时必须同时改这个文件，否则"热生效"只持续 60 秒。
+        """
+        try:
+            with open(self.psyche_path, "r", encoding="utf-8-sig") as fh:
+                data = json.load(fh)
+        except Exception:  # noqa: BLE001 - 文件缺失/损坏时按空壳重建
+            data = {}
+        if not isinstance(data.get("psi"), dict):
+            data["psi"] = {}
+        data["psi"][key] = round(float(value), 4)
+        try:
+            tmp = self.psyche_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=1)
+            os.replace(tmp, self.psyche_path)
+            logger.info(f"[识海] ψ 落盘 {key} → {data['psi'][key]}")
+        except Exception as e:  # noqa: BLE001 - 落盘失败不该影响调参返回
+            logger.warning(f"[识海] ψ 落盘失败: {type(e).__name__} {e}")
+
     async def _web_cmd(self):
         """观测台控制通道：直接作用在与心跳同一个 engine 实例上，改完立即落盘。"""
         try:
@@ -246,6 +281,11 @@ class ShihaiPlugin(Star):
                     self.config.save_config()
                 except Exception:  # noqa: BLE001
                     pass
+                # ψ 的权威是 psyche_state.json：心理插件每 tick 用它覆盖 state.psi。
+                # 只写 config 的话，滑块改完撑不过一个 tick 就被盖回去（面板看着生效、
+                # 实际等于没改）。所以这里同步落盘，三处（内存/config/psi 文件）保持一致。
+                if key in _PSI_KEYS:
+                    self._write_psyche_psi(key, applied)
                 return {"status": "ok", "message": f"{key} → {applied}", "state": self.engine.snapshot()}
 
             if op == "emotion":
@@ -365,13 +405,23 @@ class ShihaiPlugin(Star):
         return "\n".join(lines)
 
     @filter.llm_tool("shihai_recall")
-    async def shihai_recall(self, event: AstrMessageEvent, query: str):
-        """在识海图谱里做扩散激活召回：给一个词，返回它联想到的记忆节点（像人脑由一个念头想起一串事）。想找话题、确认记没记过某件事、或想"最近都在聊什么"时用。
+    async def shihai_recall(self, event: AstrMessageEvent, query: str = ""):
+        """在识海图谱里做扩散激活召回：给一个词，返回它联想到的记忆节点（像人脑由一个念头想起一串事）。想找话题、确认记没记过某件事、或想"最近都在聊什么"时用。注意：查课表用 query_schedule，不要用这个。
 
         Args:
             query (str): 起点关键词，比如"肯德基"、"考试"
         """
-        recalled = self.engine.graph.activate_and_spread(query)
+        q = str(query or "").strip()
+        if not q:
+            # 2026-11-18：模型漏传参数时 handler 直接抛 TypeError，整条 tool loop
+            # 失败，她只能回「工具返回了一个错」。退回主人这句话当起点兜底。
+            try:
+                q = str(getattr(event, "message_str", "") or "").strip()
+            except Exception:  # noqa: BLE001
+                q = ""
+        if not q:
+            return "要想起哪个词？给我一个关键词，比如「考试」「值班」。"
+        recalled = self.engine.graph.activate_and_spread(q)
         if not recalled:
             return "识海里没有和这个词连得上的记忆。"
         rows = []

@@ -59,7 +59,9 @@ body::before{
   font-size:11px;letter-spacing:.24em;color:rgba(90,110,160,.25);
 }
 /* ===== 外壳 ===== */
-.app{position:relative;z-index:2;display:grid;grid-template-columns:1fr;min-height:100%}
+/* 窄屏也必须 minmax(0,1fr)：裸 1fr 的 grid 轨道最小宽度是 auto，
+   内容一旦 nowrap（导航、星云标题行的统计 badge）就会把整页撑出视口。 */
+.app{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1fr);min-height:100%}
 @media (min-width:900px){.app{grid-template-columns:236px minmax(0,1fr)}}
 /* 侧栏 */
 .side{display:none;border-right:1px solid var(--line-soft);background:linear-gradient(180deg,rgba(255,255,255,.86),rgba(244,247,255,.86))}
@@ -150,6 +152,41 @@ body::before{
 }
 .badge.live{color:var(--cyan);border-color:rgba(47,168,158,.35)}
 .badge.warn{color:var(--warn);border-color:rgba(217,132,63,.38)}
+
+/* ---- 记忆星云舷窗：浅色台体里嵌一块深空 ---- */
+.nb-panel .cap span{letter-spacing:.04em}
+/* 星云这块必须脱离父级 clip-path。实测同一个星云页面：
+   顶层窗口 60.2fps，放进被 clip-path 裁剪的面板里只剩 15.5fps——
+   裁剪会把 iframe 判成"局部不可见"，Chrome 直接对它降帧。
+   这里改用 border-radius，视觉上仍是切角舷窗，但不再触发节流。 */
+.nb-panel{clip-path:none;border-radius:2px;box-shadow:inset 0 0 0 1px rgba(12,24,48,.06)}
+.nb-panel::before,.nb-panel::after{display:none}
+#nb-stage{isolation:auto}
+/* 窄屏：描述句是整行的元凶——它 near-nowrap 把 .cap 撑得比 panel 还宽，
+   而 panel 有 clip-path，溢出的部分（包括右边的统计徽章）直接被裁掉看不见。
+   所以窄屏直接撤掉描述句，保住"标题 + 徽章"两件必看的东西。
+   选择器必须是直接子级：徽章本身也是 span。 */
+@media (max-width:640px){
+  .nb-panel .cap > span{display:none}
+  .nb-panel .cap .right{flex:0 0 auto;margin-left:auto}
+}
+.nb-stage{
+  position:relative;height:calc(100vh - 236px);min-height:520px;
+  background:#04060f;overflow:hidden;
+}
+.nb-stage iframe{display:block;width:100%;height:100%;border:0;background:#04060f}
+.nb-hint{
+  position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:12px;pointer-events:none;transition:opacity .35s;
+  color:#7f90b5;font-family:var(--mono);font-size:11px;letter-spacing:.14em;
+  background:radial-gradient(circle at 50% 55%,rgba(127,215,255,.08),transparent 64%);
+}
+.nb-hint b{color:#7fd7ff;font-size:14px;letter-spacing:.3em;font-weight:500}
+.nb-hint.gone{opacity:0}
+@media (max-width:900px){
+  /* 窄屏顶部信息栏会换行变高，这里只给兜底，实际高度由 fitNebulaStage 按可用空间算 */
+  .nb-stage{min-height:420px}
+}
 /* 角色舞台 */
 .stage{display:grid;grid-template-columns:1fr;gap:14px;padding:14px}
 @media (min-width:1040px){.stage{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:center}}
@@ -188,6 +225,10 @@ body::before{
 .tcard{border:1px solid var(--line-soft);padding:10px;background:rgba(255,255,255,.6)}
 .tcard .h{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .tcard .h span{font-family:var(--mono);font-size:9px;letter-spacing:.12em;color:var(--dim)}
+/* 通俗名下的原始量名：评委看中文，追问时能说出 happy/sad，
+   也能和论文里的变量名对上，不必再猜"这个开心是哪个数"。 */
+.tcard .h span s{display:block;text-decoration:none;font-size:8px;letter-spacing:.06em;
+  color:rgba(90,120,200,.55);margin-top:1px}
 .tcard .h strong{font-family:var(--mono);font-size:13px;font-weight:400;color:var(--silver)}
 .tcard canvas{display:block;width:100%;height:44px;margin-top:8px}
 /* 插件卡 */
@@ -584,6 +625,10 @@ body::before{
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="14"/><path d="M7 20h10M12 18v2"/></svg>
         心智总览
       </button>
+      <button class="navitem" data-view="nebula">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="2.6"/><circle cx="4.5" cy="7" r="1.4"/><circle cx="19" cy="6" r="1.4"/><circle cx="6" cy="19" r="1.4"/><circle cx="18.5" cy="18" r="1.4"/><path d="M6 8l4 2.6M17.6 6.8l-3.9 3.4M7.4 17.8l3.3-3.2M17.2 16.8l-3.4-3.2"/></svg>
+        记忆星云
+      </button>
       <button class="navitem" data-view="plugins">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/></svg>
         插件编队<small>6</small>
@@ -619,6 +664,11 @@ body::before{
       <div class="left">
         <span class="modeline">AstrBot v4.14.6</span>
         <span class="badge live">LIVE</span>
+        <a href="/nebula" target="_blank" rel="noopener" title="独立全屏打开星云"
+           style="margin-left:10px;padding:5px 12px;border-radius:999px;
+                  border:1px solid rgba(127,215,255,.28);color:#5f9dbb;
+                  font-size:11px;letter-spacing:.08em;text-decoration:none;
+                  background:rgba(127,215,255,.06)">全屏 ↗</a>
       </div>
       <div class="brandblock">
         <div class="cn">赛博生命研究所</div>
@@ -692,12 +742,12 @@ body::before{
             <div class="right"><span class="badge">采样 1 Hz</span></div>
           </div>
           <div class="telemetry">
-            <div class="tcard"><div class="h"><span>情绪强度 ‖e‖</span><strong id="v1">—</strong></div><canvas id="c1" width="260" height="44"></canvas></div>
-            <div class="tcard"><div class="h"><span>主动意愿 u</span><strong id="v2">—</strong></div><canvas id="c2" width="260" height="44"></canvas></div>
-            <div class="tcard"><div class="h"><span>有效阈值 θ</span><strong id="v3">—</strong></div><canvas id="c3" width="260" height="44"></canvas></div>
-            <div class="tcard"><div class="h"><span>人格 ψ_E</span><strong id="v4">—</strong></div><canvas id="c4" width="260" height="44"></canvas></div>
-            <div class="tcard"><div class="h"><span>图谱边数</span><strong id="v5">—</strong></div><canvas id="c5" width="260" height="44"></canvas></div>
-            <div class="tcard"><div class="h"><span>社交反馈 r_feedback</span><strong id="v6">—</strong></div><canvas id="c6" width="260" height="44"></canvas></div>
+            <div class="tcard"><div class="h"><span>开心<s>happy</s></span><strong id="v1">—</strong></div><canvas id="c1" width="260" height="44"></canvas></div>
+            <div class="tcard"><div class="h"><span>难过<s>sad</s></span><strong id="v2">—</strong></div><canvas id="c2" width="260" height="44"></canvas></div>
+            <div class="tcard"><div class="h"><span>生气<s>angry</s></span><strong id="v3">—</strong></div><canvas id="c3" width="260" height="44"></canvas></div>
+            <div class="tcard"><div class="h"><span>害怕<s>fear</s></span><strong id="v4">—</strong></div><canvas id="c4" width="260" height="44"></canvas></div>
+            <div class="tcard"><div class="h"><span>意外<s>surprise</s></span><strong id="v6">—</strong></div><canvas id="c6" width="260" height="44"></canvas></div>
+            <div class="tcard"><div class="h"><span>依恋<s>love</s></span><strong id="v5">—</strong></div><canvas id="c5" width="260" height="44"></canvas></div>
           </div>
         </div>
 
@@ -734,6 +784,24 @@ body::before{
           <div class="term">
             <div class="logbar" id="logbar"></div>
             <div class="log" id="log" data-kind="ALL"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 视图：记忆星云 ===== -->
+      <section class="view" id="view-nebula">
+        <div class="panel nb-panel">
+          <div class="cap">
+            <b>MEMORY NEBULA</b>
+            <span>节点即记忆 · 明暗即重要度 · 白环为她自己的</span>
+            <div class="right"><span class="badge" id="nb-stat">未载入</span></div>
+          </div>
+          <div class="nb-stage" id="nb-stage">
+            <iframe id="nb-frame" title="记忆星云 3D" src="about:blank"></iframe>
+            <div class="nb-hint" id="nb-hint">
+              <b>记忆星云</b>
+              <span>拖拽旋转 · 滚轮缩放 · 点击查看 · 搜索框回车直达</span>
+            </div>
           </div>
         </div>
       </section>
@@ -777,7 +845,7 @@ body::before{
           <div class="settings">
             <div class="srow"><div class="t"><b>守护层注入</b><span>σ(ψ) 表达参数 + 审计，注入职责归意图包出口</span></div><button class="switch" aria-pressed="true" data-label="守护层注入"><i></i></button></div>
             <div class="srow"><div class="t"><b>决定档案前置</b><span>主动开口生成前注入 self_view</span></div><button class="switch" aria-pressed="true" data-label="决定档案前置"><i></i></button></div>
-            <div class="srow"><div class="t"><b>主动开口</b><span>u ≥ 阈值 且 r_release &gt; 0.50 且 有由头锚点</span></div><button class="switch" aria-pressed="true" data-label="主动开口"><i></i></button></div>
+            <div class="srow"><div class="t"><b>主动开口</b><span>闸1 u ≥ 基+冷落（+0.2/次，封顶 3.5）；闸2 u &gt; 效+延迟（δ·0.15，封顶 2.99）；再 r_release &gt; 0.50、有由头锚点</span></div><button class="switch" aria-pressed="true" data-label="主动开口"><i></i></button></div>
             <div class="srow"><div class="t"><b>后置校验降级</b><span>强度偏差 &gt; 0.35 仅降级措辞，不拦截发送</span></div><button class="switch" aria-pressed="true" data-label="后置校验降级"><i></i></button></div>
             <div class="srow"><div class="t"><b>语录通道</b><span>bot_quotes 独立 few-shot，quote 不进事实召回</span></div><button class="switch" aria-pressed="true" data-label="语录通道"><i></i></button></div>
             <div class="srow"><div class="t"><b>粒子动效</b><span>页面不可见时暂停，降低前端占用</span></div><button class="switch" aria-pressed="true" data-label="粒子动效"><i></i></button></div>
@@ -789,8 +857,8 @@ body::before{
       <section class="view" id="view-curves">
         <div class="panel">
           <div class="cap">
-            <b>时间曲线</b>
-            <span>TIME SERIES · 数据源：遥测录制.py（assets/history.jsonl）+ 本页实时轮询</span>
+            <b>情绪怎么随时间变</b>
+            <span>纵轴 = 每个参数在自身量程里的相对位置（100% 处即满量程）；横轴 = 时间</span>
           </div>
 
           <div class="curvebar">
@@ -803,16 +871,20 @@ body::before{
               <button class="cchip cchip-on" data-scale="60">60 秒</button>
             </div>
             <div class="chipgroup" id="series-chips" role="group" aria-label="曲线参数">
-              <span class="glabel2">输入</span>
-              <button class="cchip schip schip-on" data-key="urge">主动意愿 u</button>
-              <button class="cchip schip schip-on" data-key="theta">有效阈值 θ</button>
-              <button class="cchip schip schip-on" data-key="r">社交反馈 r</button>
-              <button class="cchip schip" data-key="suppress">压制剩余</button>
-              <span class="glabel2">输出</span>
-              <button class="cchip schip schip-on" data-key="enorm">情绪强度 ‖e‖</button>
-              <button class="cchip schip" data-key="edom">主导情绪值</button>
-              <button class="cchip schip" data-key="psiE">人格 ψ_E</button>
-              <button class="cchip schip" data-key="edges">图谱边数</button>
+              <span class="glabel2">情绪场</span>
+              <button class="cchip schip schip-on" data-key="happy">开心</button>
+              <button class="cchip schip schip-on" data-key="sad">难过</button>
+              <button class="cchip schip schip-on" data-key="angry">生气</button>
+              <button class="cchip schip" data-key="fear">害怕</button>
+              <button class="cchip schip" data-key="surprise">意外</button>
+              <button class="cchip schip schip-on" data-key="love">依恋</button>
+            </div>
+            <div class="chipgroup" id="series-chips2" role="group" aria-label="开口决策">
+              <span class="glabel2">她凭什么决定说不说</span>
+              <button class="cchip schip schip-on" data-key="enorm">总体情绪强度</button>
+              <button class="cchip schip schip-on" data-key="urge">想开口的冲动</button>
+              <button class="cchip schip schip-on" data-key="theta">开口的门槛</button>
+              <button class="cchip schip" data-key="r">对方的回应</button>
             </div>
           </div>
 
@@ -977,7 +1049,8 @@ body::before{
   /* ================= 数据源：直连 AstrBot 插件 z(t) 接口 ================= */
   var API = "/api/state", CMD = "/api/control";
   var S = null, prevPsi = null;
-  var SER = {e:[], nodes:[], edges:[], rel:[], urge:[], theta:[], psiE:[]};
+  var SER = {e:[], nodes:[], edges:[], rel:[], urge:[], theta:[], psiE:[],
+             happy:[], sad:[], angry:[], fear:[], love:[], surprise:[]};
 
   function $(id){ return document.getElementById(id); }
   var toastEl = $("toast"), toastTimer = null;
@@ -988,15 +1061,111 @@ body::before{
     toastTimer = setTimeout(function(){ toastEl.classList.remove("show"); }, 2400);
   }
 
+  /* ===== 开口判定的真实门槛（口径对齐 mind/engine.py） =====
+     原来图上只画 threshold_effective，而引擎真正的门槛是
+       min( max(fire_threshold + streak_gate, threshold_effective + δ·r_delay),
+            min(threshold_max, urge_ceiling - 0.01) )
+     两处各有叠加量：被冷落一次 streak_gate 抬 0.2；冷落两轮以上或处在
+     冲突窗口里 r_delay=0.15、按 δ=1.0 折算又是 +0.15。
+     图上少画这两截，就会出现"线都超了怎么还不说话"的假象。 */
+  var PRM = { fire_threshold: 2.1, delta_delay: 1.0, urge_ceiling: 3.0,
+              threshold_max: 3.5, streak_gate_step: 0.2, threshold_low_ratio: 0.5 };
+
+  function pullParams(){
+    fetch(CMD, {method:"POST", headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({op:"params"})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        var rows = (j && j.payload && j.payload.params) || [];
+        rows.forEach(function(p){
+          if(p && p.key && Object.prototype.hasOwnProperty.call(PRM, p.key) && p.value != null){
+            PRM[p.key] = Number(p.value);
+          }
+        });
+        window.__PRM = PRM;
+      }).catch(function(){});
+  }
+
+  function gateLine(st){
+    var th = st.theta || {};
+    var base = Number(th.fire_threshold != null ? th.fire_threshold : PRM.fire_threshold);
+    var streak = Number(st.streak_gate || 0);
+    var eff = Number(st.threshold_effective != null ? st.threshold_effective : base);
+    var rDelayOn = (Number(st.conflict_steps || 0) > 0 || Number(st.streak_count || 0) >= 2);
+    var dDelay = rDelayOn ? Number(PRM.delta_delay || 1.0) * 0.15 : 0;
+    /* 引擎是两道串联闸（urge.py should_fire + engine.py eff_thr），不是一条线：
+         闸1  u >= min(fire_threshold + streak_gate, threshold_max)      —— 用 >=
+         闸2  u >  min(threshold_effective + δ·r_delay, urge_ceiling-0.01) —— 用 >
+       两闸各自钳位后再串联。合成一条线时若先 max 再压到 min(3.5, 2.99)，
+       就会出现「闸1 要求 u≥3.5、界面却显示门槛 2.99」的边界假象。 */
+    /* 闸1 的上限跟着引擎走：min(threshold_max, urge_ceiling-0.01)，不是裸的 threshold_max */
+    var cap1 = Math.min(Number(PRM.threshold_max || 3.5),
+                        Number(PRM.urge_ceiling || 3.0) - 0.01);
+    var a = Math.min(base + streak, cap1);
+    var b = Math.min(eff + dDelay, Number(PRM.urge_ceiling || 3.0) - 0.01);
+    var line = Math.max(a, b);
+    /* 引擎快照里带了 gate{a,b,line,r_delay} 时以它为准——那是 tick 里同一份
+       算式算出来的真值，前端复算只在字段缺失（旧快照）时兜底。 */
+    var G = st.gate || {};
+    var live = (G.a != null && G.b != null);
+    if(live){
+      a = Number(G.a); b = Number(G.b);
+      line = Number(G.line != null ? G.line : Math.max(a, b));
+      if(G.r_delay != null) dDelay = Number(G.r_delay) * Number(PRM.delta_delay || 1.0);
+    }
+    return { line: line, a: a, b: b, base: base, streak: streak,
+             delay: dDelay, eff: eff, live: live };
+  }
+
+  /* 与引擎等价的判定：闸1 用 >=，闸2 用 >（论文口径严格大于） */
+  function gatePass(u, g){ return Number(u) >= Number(g.a) && Number(u) > Number(g.b); }
+
+  /* r_release：按 ego.py §5.10.1 的分段规则在前端复算一遍。
+     快照里没有这一个字段（核心只在"过阈值"那一步才调用 EgoRegulator），
+     所以这里算的是"此刻若过线，她会不会许可自己说"——不是历史决定。 */
+  function egoRelease(st){
+    var u = Number(st.urge || 0);
+    var g = gateLine(st);
+    var ceil = Number(PRM.urge_ceiling || 3.0);
+    var low = Number(PRM.threshold_low_ratio || 0.5) * g.base;
+    var rho = 0.5, rf = Number(st.r_feedback || 0);
+    /* 引擎在真正过闸那一步把 EgoRegulator 的判定写进 last_ego（state.last_ego），
+       有就用真值——它包含 defense/branch 与发生时刻，比复算更可信。 */
+    var le = st.last_ego || {};
+    if(le.r_release != null){
+      var ageS = le.ts ? (Date.now() / 1000 - Number(le.ts)) : null;
+      if(ageS == null || ageS <= 1800){
+        return { v: Number(le.r_release),
+                 why: "真实判定" + (le.branch ? "·" + le.branch : "") +
+                      (ageS != null ? "（" + Math.max(0, Math.round(ageS / 60)) + " 分钟前）" : ""),
+                 live: true };
+      }
+    }
+    if(u >= ceil)                       return { v: 1.0, why: "高位放行（u ≥ 念头天花板）" };
+    if(u < low)                         return { v: 0.0, why: "低位拦截（u < 0.5·θ，气话/随口）" };
+    var psiN = Number(((st.psi || {}).N != null) ? st.psi.N : 0.5);
+    var floor = psiN >= 0.6 ? 0.35 : 0.30;
+    var inh = Math.min(Math.max(floor, 0.30 + 0.20 * Math.min(1, Math.max(0, rf) / 0.30)), rho);
+    if(Number(st.conflict_steps || 0) > 0)  return { v: inh, why: "冲突窗口" };
+    if(rf < 0.3)                            return { v: inh, why: "强负反馈（r_feedback<0.3）" };
+    if(Number(st.streak_count || 0) > 3)    return { v: inh, why: "连续冷落（streak>3）" };
+    var a0 = ((st.fire_pending || {}).anchors || [])[0];
+    if(a0 && (a0.kind === "revisit" || a0.kind === "promise") && Number(a0.score || 0) < 0.4)
+      return { v: inh, why: "回访类锚点相关度<0.4" };
+    return { v: 1.0, why: "默认放行" };
+  }
+
   function renderState(st){
     S = st;
     var e = st.e || {}, psi = st.psi || {}, th = st.theta || {}, g = st.graph || {};
     var eNorm = 0;
     Object.keys(e).forEach(function(k){ eNorm += e[k] * e[k]; });
     eNorm = Math.sqrt(eNorm);
-    var eff = st.threshold_effective != null ? st.threshold_effective : (th.fire_threshold || 2.10);
+    var GL = gateLine(st);
+    var eff = GL.line;                                  // 真实判定线（含冷落抬升与 r_delay）
     var urge = st.urge != null ? st.urge : 0;
     var rel = st.r_feedback != null ? st.r_feedback : 0;
+    var overG = gatePass(urge, GL);   // 双闸判定，与引擎一致
 
     $("s-urge").textContent = urge.toFixed(2);
 
@@ -1005,19 +1174,22 @@ body::before{
     }
     prevPsi = psi.E != null ? psi.E : prevPsi;
 
-    $("v1").textContent = eNorm.toFixed(2);
-    $("v2").textContent = urge.toFixed(2);
-    $("v3").textContent = eff.toFixed(2);
-    $("v4").textContent = psi.E != null ? psi.E.toFixed(2) : "—";
-    $("v5").textContent = g.edges != null ? g.edges : "—";
-    $("v6").textContent = rel.toFixed(2);
+    // 六张小卡 = 情绪场实际在跑的四维（fear/surprise 无增益写入路径，恒 0，故不展示）
+    $("v1").textContent = (+e.happy || 0).toFixed(2);
+    $("v2").textContent = (+e.sad || 0).toFixed(2);
+    $("v3").textContent = (+e.angry || 0).toFixed(2);
+    $("v4").textContent = (+e.fear || 0).toFixed(2);
+    $("v6").textContent = (+e.surprise || 0).toFixed(2);
+    $("v5").textContent = (+e.love || 0).toFixed(2);
     renderMeters(st);
 
     var sup = (st.suppress_until || 0) > Date.now() / 1000;
     var hasPending = !!(st.fire_pending && st.fire_pending.reason);
+    /* 严格大于：引擎第二道判定是 `urge > eff_thr`，界面原来写 >= 会让
+       u 恰好压在阈值线上时显示 READY、实际却不发 */
     $("stage-state").textContent = sup ? "SUPPRESSED" :
-      (hasPending ? "PENDING" : (urge >= eff ? "READY·待由头" : "ACTIVE"));
-    $("stage-state").className = "badge " + (hasPending ? "live" : (urge >= eff ? "warn" : ""));
+      (hasPending ? "PENDING" : (overG ? "READY·待由头" : "ACTIVE"));
+    $("stage-state").className = "badge " + (hasPending ? "live" : (overG ? "warn" : ""));
 
     // 真实序列（供遥测曲线使用）
     pushSeries(SER.e, Math.max(0, Math.min(1, eNorm)));
@@ -1027,6 +1199,13 @@ body::before{
     pushSeries(SER.urge, Math.max(0, Math.min(1, urge / 3)));
     pushSeries(SER.theta, Math.max(0, Math.min(1, eff / 3)));
     pushSeries(SER.psiE, Math.max(0, Math.min(1, psi.E || 0)));
+    // 情绪场六维逐条推入（小卡的 sparkline 用这组）
+    pushSeries(SER.happy, Math.max(0, Math.min(1, +e.happy || 0)));
+    pushSeries(SER.sad, Math.max(0, Math.min(1, +e.sad || 0)));
+    pushSeries(SER.angry, Math.max(0, Math.min(1, +e.angry || 0)));
+    pushSeries(SER.fear, Math.max(0, Math.min(1, +e.fear || 0)));
+    pushSeries(SER.love, Math.max(0, Math.min(1, +e.love || 0)));
+    pushSeries(SER.surprise, Math.max(0, Math.min(1, +e.surprise || 0)));
     renderMind(st);
     renderGate(st);
   }
@@ -1046,16 +1225,18 @@ body::before{
   function renderMind(st){
     var fp = st.fire_pending || {};
     var anchors = fp.anchors || [];
-    var eff = st.threshold_effective != null ? st.threshold_effective : ((st.theta || {}).fire_threshold || 2.10);
+    var GLm = gateLine(st);
+    var eff = GLm.line;
     var urge = st.urge != null ? st.urge : 0;
+    var overM = gatePass(urge, GLm);
 
     $("mind-anchor-badge").textContent = anchors.length + " ANCHOR" + (anchors.length === 1 ? "" : "S");
-    $("mind-anchor-badge").className = "badge" + (anchors.length ? " live" : (urge > eff ? " warn" : ""));
+    $("mind-anchor-badge").className = "badge" + (anchors.length ? " live" : (overM ? " warn" : ""));
     if(fp.reason){
       $("mind-urge").textContent = esc(fp.reason);
       $("mind-intent").textContent = "PENDING · u=" + (fp.urge != null ? fp.urge : urge.toFixed(2));
       $("mind-intent").className = "badge live";
-    }else if(urge > eff){
+    }else if(overM){
       $("mind-urge").textContent = "已过阈值（u=" + Number(urge).toFixed(2) + " > θ=" +
         Number(eff).toFixed(2) + "），但未产生开口信号";
       $("mind-intent").textContent = "GATE · ANCHOR";
@@ -1101,19 +1282,28 @@ body::before{
   /* 开口闸：把“该不该开口”拆成四道，任何一道不过都不会真的发消息 */
   function renderGate(st){
     var th = st.theta || {};
-    var eff = st.threshold_effective != null ? Number(st.threshold_effective) : Number(th.fire_threshold || 2.1);
+    var GLg = gateLine(st);
+    var eff = GLg.line;
     var urge = Number(st.urge || 0);
     var rel = Number(st.r_feedback || 0);
     var rho = Number(st.ego_rho != null ? st.ego_rho : 0.5);
     var sup = (st.suppress_until || 0) > Date.now() / 1000;
     var fp = st.fire_pending || {};
+    var anchors = fp.anchors || [];
     var hasAnchor = !!(fp.reason);
-    var over = urge > eff, feedbackOK = rel > rho, unsup = !sup;
+    /* 原来这一格拿 r_feedback 去跟 ρ 比，标签却叫"反馈"——r_feedback 只是
+       r_release 的一个输入，真正的许可值是 ego.py 的 r_release。
+       改成前端按分段规则复算，并且把"为什么"直接写在格子里。 */
+    var ego = egoRelease(st);
+    var over = gatePass(urge, GLg), egoOK = ego.v > rho, unsup = !sup;
     var chips = [
-      ["阈值", over, "u " + urge.toFixed(2) + " / θ " + eff.toFixed(2)],
-      ["反馈", feedbackOK, "r " + rel.toFixed(2) + " / ρ " + rho.toFixed(2)],
+      ["阈值", over, "u " + urge.toFixed(2) + " / θ " + eff.toFixed(2) +
+        "（闸1 " + GLg.a.toFixed(2) + " = 基 " + GLg.base.toFixed(2) +
+        " + 冷落 " + GLg.streak.toFixed(2) + "｜闸2 " + GLg.b.toFixed(2) +
+        " = 效 " + GLg.eff.toFixed(2) + " + 延迟 " + GLg.delay.toFixed(2) + "）"],
+      ["许可", egoOK, "r_release " + ego.v.toFixed(2) + " / ρ " + rho.toFixed(2) + " · " + ego.why],
       ["压制", unsup, sup ? "suppress 中" : "未压制"],
-      ["由头", hasAnchor, hasAnchor ? "已就绪" : "空"]
+      ["由头", hasAnchor, hasAnchor ? "已就绪" : (anchors.length + " 候选")]
     ];
     $("gate-chain").innerHTML = chips.map(function(c){
       return '<span class="gchip ' + (c[1] ? "ok" : "no") + '"><b>' + c[0] +
@@ -1126,10 +1316,11 @@ body::before{
       note = "四道条件都通过，开口信号已产生（" + (fp.reason || "") + "），等行为层取走发送。";
     }else if(!over){
       badge = "BELOW θ"; cls = "badge";
-      note = "念头还没到阈值，继续攒；这一拍不会开口。";
-    }else if(!feedbackOK){
-      badge = "FEEDBACK"; cls = "badge warn";
-      note = "念头已过阈值，但社交反馈低于 ρ，她更可能压着不说（真正的许可 r_release 由核心另行判定）。";
+      note = "念头还没到阈值（还差 " + (eff - urge).toFixed(2) + "），继续攒；这一拍不会开口。";
+    }else if(!egoOK){
+      badge = "SELF-DENIED"; cls = "badge warn";
+      note = "u 已过阈值，但自我许可没过：r_release " + ego.v.toFixed(2) +
+             " ≤ ρ " + rho.toFixed(2) + "（" + ego.why + "）。u 不清零，等高位分支放行。";
     }else if(!unsup){
       badge = "SUPPRESS"; cls = "badge warn";
       note = "念头已过阈值，但压制期还没结束。";
@@ -1171,13 +1362,81 @@ body::before{
   /* ================= 视图路由 ================= */
   var navs = Array.prototype.slice.call(document.querySelectorAll(".navitem[data-view]"));
   var views = Array.prototype.slice.call(document.querySelectorAll(".view"));
+  /* 星云舷窗按需挂载：不进这一页就不拉 1MB 图谱 */
+  var NB_MOUNTED = false;
+
+  /* 舷窗高度不能写死：窄屏顶部信息栏会换行，写死 vh 会把底部控件切掉。
+     按"视口剩余空间"实算，桌面/平板/手机同一套逻辑。 */
+  function fitNebulaStage(){
+    var st = document.getElementById("nb-stage");
+    if(!st || !document.getElementById("view-nebula").classList.contains("active")) return;
+    var r = st.getBoundingClientRect();
+    var avail = window.innerHeight - r.top - 18;
+    st.style.height = Math.max(360, Math.round(avail)) + "px";
+  }
+
+  var nbResizeTimer = null;
+  window.addEventListener("resize", function(){
+    clearTimeout(nbResizeTimer);
+    nbResizeTimer = setTimeout(fitNebulaStage, 120);
+  });
+  window.addEventListener("orientationchange", function(){ setTimeout(fitNebulaStage, 320); });
+
+  function mountNebula(){
+    fitNebulaStage();
+    if(NB_MOUNTED) return;
+    NB_MOUNTED = true;
+    var f = document.getElementById("nb-frame");
+    var st = document.getElementById("nb-stat");
+    var hint = document.getElementById("nb-hint");
+    if(!f) return;
+    if(st) st.textContent = "载入中";
+    f.addEventListener("load", function(){
+      if(hint) hint.classList.add("gone");
+      if(st) st.textContent = "LIVE";
+    });
+    /* 星云页自己的顶栏在嵌入模式下是隐藏的，统计数字会跟着一起看不见。
+       它通过 postMessage 把"显示/总数"推过来，这里接住写进外壳 badge。 */
+    window.addEventListener("message", function(ev){
+      var d = ev.data;
+      if(!d || d.type !== "nb-stat") return;
+      var el = document.getElementById("nb-stat");
+      if(!el) return;
+      /* 手机端只留数字。窄屏下这行是 nowrap flex，多写一个字都会把卡片撑出屏幕；
+         badge 长度压到 4 字符后，即便整体有轻微横向溢出也仍在视口内。 */
+      var n = d.nodes, t = d.totalNodes || d.nodes;
+      el.style.whiteSpace = "nowrap";
+      if(window.innerWidth < 640){
+        el.textContent = String(n);
+      } else {
+        el.textContent = (n === t ? n : n + "/" + t) + " 条 · " + d.edges + " 边";
+      }
+    });
+    f.src = "/nebula?embed=1";
+  }
+
+  /* 星云 iframe 与外壳共享主线程：切走时不叫它停，它就在后台一直按帧重绘，
+     外壳这边输入人格提示词会被拖到掉帧。切回时再叫它继续。 */
+  function tellNebula(type){
+    var f = document.getElementById("nb-frame");
+    if(f && f.contentWindow){ try{ f.contentWindow.postMessage({type:type}, "*"); }catch(e){} }
+  }
+
   function showView(name){
     views.forEach(function(v){ v.classList.toggle("active", v.id === "view-" + name); });
     navs.forEach(function(n){ n.setAttribute("aria-current", n.dataset.view === name ? "true" : "false"); });
     window.scrollTo({top:0, behavior:"smooth"});
     if(name === "curves") window.dispatchEvent(new Event("curves-view"));
+    if(name === "nebula"){ mountNebula(); tellNebula("nb-resume"); }
+    else tellNebula("nb-pause");
   }
   navs.forEach(function(n){ n.addEventListener("click", function(){ showView(n.dataset.view); }); });
+
+  /* 直达某个视图：/ ?view=nebula 便于手机端收藏、也便于自动化截图核验 */
+  try{
+    var initView = new URLSearchParams(location.search).get("view");
+    if(initView && document.getElementById("view-" + initView)) showView(initView);
+  }catch(e){}
   Array.prototype.forEach.call(document.querySelectorAll(".navitem[data-toast]"), function(n){
     n.addEventListener("click", function(){ toast(n.dataset.toast); });
   });
@@ -1278,8 +1537,8 @@ body::before{
         }, 900);
         urgeHalos();
         var ps = j.payload.state || {};
-        var effx = ps.threshold_effective != null ? ps.threshold_effective : ((ps.theta || {}).fire_threshold || 0);
-        var overx = Number(ps.urge || 0) > Number(effx || 0);
+        var GLx = gateLine(ps);
+        var overx = gatePass(Number(ps.urge || 0), GLx);
         var noAnchor = !(ps.fire_pending && ps.fire_pending.reason);
         toast(overx && noAnchor ? "念头已过阈值，但没有可用由头：她仍不会开口" :
           "已写入心智核：" + (j.payload.message || "fire"));
@@ -1346,14 +1605,14 @@ body::before{
   function pageRows(st, i){
     var e = st.e || {}, psi = st.psi || {}, g = st.graph || {}, th = st.theta || {};
     var urge = st.urge || 0, rel = st.r_feedback || 0;
-    var eff = st.threshold_effective != null ? st.threshold_effective : (th.fire_threshold || 2.1);
+    var eff = gateLine(st).line;
     if(i === 0){
       return [
-        ["主动意愿 u", num(urge), "阈值 " + num(eff), urge / 3],
-        ["社交反馈 r_feedback", num(rel), "ρ = 0.50", rel],
-        ["冷落抬升 streak_gate", num(st.streak_gate || 0), "被冷落 " + (st.streak_count || 0) + " 次", (st.streak_gate || 0) / 1.2],
-        ["压制剩余", (st.suppress_until || 0) > Date.now() / 1000 ? Math.round((st.suppress_until - Date.now() / 1000) / 60) + " min" : "未压制",
-         ((st.suppress_until || 0) > 0) ? "suppress_until 生效中" : "压制闸已过 · 仍需由头", 0]
+        ["想开口的冲动", num(urge), "开口门槛 " + num(eff), urge / 3],
+        ["对方的回应", num(rel), "掉到 0.30 以下会触发抑制档（压着不说）", rel],
+        ["被冷落后的憋劲", num(st.streak_gate || 0), "被冷落 " + (st.streak_count || 0) + " 次", (st.streak_gate || 0) / 1.2],
+        ["暂时不想说话", (st.suppress_until || 0) > Date.now() / 1000 ? "还剩 " + Math.round((st.suppress_until - Date.now() / 1000) / 60) + " 分钟" : "没有",
+         ((st.suppress_until || 0) > 0) ? "主动闭嘴期还在" : "闭嘴期已过 · 仍在等一个开口理由", 0]
       ];
     }
     if(i === 1){
@@ -1367,7 +1626,8 @@ body::before{
     }
     if(i === 2){
       var cn = {happy:"开心", sad:"难过", angry:"生气", fear:"害怕", love:"依恋", surprise:"惊讶"};
-      var rows = Object.keys(e).map(function(k){
+      // 只列真正有值的维度：fear/surprise 没有增益写入路径，恒为 0，列出来等于给评委看空表
+      var rows = Object.keys(e).filter(function(k){ return (+e[k] || 0) > 0; }).map(function(k){
         return [cn[k] || k, num(e[k]), "主导情绪 " + (st.e_dom || "—"), e[k]];
       });
       return rows;
@@ -1375,10 +1635,10 @@ body::before{
     if(i === 3){
       var tops = (g.top_active || []);
       return [
-        ["图谱节点", String(g.nodes == null ? "—" : g.nodes), "记忆条目总数", (g.nodes || 0) / 1200],
-        ["图谱边数", String(g.edges == null ? "—" : g.edges), "Hebbian 联结总数", (g.edges || 0) / 6000],
-        ["已用锚点（累计）", String((g.anchors_used || 0)), "一生一次消费掉的由头", (g.anchors_used || 0) / 6],
-        ["最活跃记忆激活度", tops.length ? num(tops[0].a) : "—", tops.length ? String(tops[0].content).slice(0, 14) : "暂无活跃节点", tops.length ? tops[0].a : 0]
+        ["记忆条目", String(g.nodes == null ? "—" : g.nodes), "攒下来的事实总数", (g.nodes || 0) / 1200],
+        ["记忆之间的连接", String(g.edges == null ? "—" : g.edges), "两条记忆被一起想起的次数", (g.edges || 0) / 6000],
+        ["用过的开口理由", String((g.anchors_used || 0)), "一次性的由头，用了就没了", (g.anchors_used || 0) / 6],
+        ["最想起来的记忆", tops.length ? num(tops[0].a) : "—", tops.length ? String(tops[0].content).slice(0, 14) : "暂无活跃节点", tops.length ? tops[0].a : 0]
       ];
     }
     var gl = st.goals || {}, q = st.q_table || {};
@@ -1592,17 +1852,23 @@ body::before{
     if(!canvas) return;
     var ctx = canvas.getContext("2d");
     var SERIES = {
-      urge:    {label:"主动意愿 u", lo:0, hi:3, color:"#d97a35"},
-      theta:   {label:"有效阈值 θ", lo:0.5, hi:3, color:"#c99a2e"},
-      r:       {label:"社交反馈 r", lo:0, hi:1, color:"#8a63d8"},
-      suppress:{label:"压制剩余", lo:0, hi:1, color:"#d95757"},
-      enorm:   {label:"情绪强度 ‖e‖", lo:0, hi:1, color:"#4f7fd6"},
-      edom:    {label:"主导情绪值", lo:0, hi:1, color:"#2fa89e"},
-      psiE:    {label:"人格 ψ_E", lo:0, hi:1, color:"#3fae6f"},
-      edges:   {label:"图谱边数", lo:0, hi:2500, color:"#7d8db8"}
+      // —— 情绪场六维：与 selfstate.DIMS 对齐，六条都有真实写入路径 ——
+      // fear/surprise 的刺激量来自 relational.aux_stimuli()（与 valence 正交的词表层），
+      // 2026-11-19 补齐写入后不再是恒零，故重新上屏。
+      happy:   {label:"开心",         lo:0, hi:1, color:"#e8b13c"},
+      sad:     {label:"难过",         lo:0, hi:1, color:"#4f7fd6"},
+      angry:   {label:"生气",         lo:0, hi:1, color:"#d95757"},
+      fear:    {label:"害怕",         lo:0, hi:1, color:"#8b6fd9"},
+      surprise:{label:"意外",         lo:0, hi:1, color:"#2fa89e"},
+      love:    {label:"依恋",         lo:0, hi:1, color:"#e06b9a"},
+      // —— 开口决策：回答"她凭什么决定说不说" ——
+      enorm:   {label:"总体情绪强度", lo:0, hi:1,   color:"#5f8fe0"},
+      urge:    {label:"想开口的冲动", lo:0, hi:3,   color:"#d97a35"},
+      theta:   {label:"开口的门槛",   lo:0.5, hi:3, color:"#c99a2e"},
+      r:       {label:"对方的回应",   lo:0, hi:1,   color:"#9aa8c9"}
     };
     var scale = 60;
-    var active = {urge:1, theta:1, r:1, enorm:1};
+    var active = {happy:1, sad:1, angry:1, love:1, enorm:1, urge:1, theta:1};
     var rows = [];
 
     function addRow(r){
@@ -1656,15 +1922,16 @@ body::before{
           Object.keys(e).forEach(function(k){ s2 += (+e[k]||0) * (+e[k]||0); });
           addRow({
             t: Math.floor(Date.now()/1000),
-            urge: +st.urge || 0,
-            theta: +((st.theta||{}).eff) || 0,
-            r: +st.r_feedback || 0,
-            enorm: Math.sqrt(s2),
-            edom: +st.e_dom_value || 0,
-            psiE: +((st.psi||{}).E) || 0,
-            edges: +((st.graph||{}).edges) || 0,
-            suppress: +st.suppress_until || 0,
-            streak: +st.streak_count || 0
+            happy:  +e.happy    || 0,
+            sad:    +e.sad      || 0,
+            angry:  +e.angry    || 0,
+            fear:   +e.fear     || 0,
+            love:   +e.love     || 0,
+            surprise:+e.surprise|| 0,
+            urge:   +st.urge || 0,
+            theta:  +((st.theta||{}).eff) || 0,
+            r:      +st.r_feedback || 0,
+            enorm:  Math.sqrt(s2)
           });
           prune(); render();
         }).catch(function(){});
@@ -1778,7 +2045,7 @@ body::before{
         scale = +b.dataset.scale; render();
       });
     });
-    document.querySelectorAll("#series-chips .schip").forEach(function(b){
+    document.querySelectorAll("#series-chips .schip, #series-chips2 .schip").forEach(function(b){
       b.addEventListener("click", function(){
         var k = b.dataset.key;
         active[k] = active[k] ? 0 : 1;
@@ -1796,6 +2063,8 @@ body::before{
     render();
   })();
 
+  pullParams();  /* 判定线要用 δ/天花板，启动先拉一次参数，之后每 60s 跟一次 */
+  setInterval(pullParams, 60000);
   pollState();
   setInterval(pollState, 2000);
   pullEvents();
@@ -1858,15 +2127,17 @@ body::before{
       ctx.beginPath(); ctx.arc(W-1, H - 4 - pts[n-1]*(H-10), 2, 0, Math.PI*2); ctx.fill();
     };
   }
-  var d1 = spark($("c1"), "#4f7fd6");
-  var d2 = spark($("c2"), "#d97a35");
-  var d3 = spark($("c3"), "#c99a2e");
-  var d4 = spark($("c4"), "#2fa89e");
-  var d5 = spark($("c5"), "#7d8db8");
-  var d6 = spark($("c6"), "#8a63d8");
+  // 六张小卡 = 情绪场实际在跑的六维，颜色按情绪语义
+  var d1 = spark($("c1"), "#e8b13c");   // 开心
+  var d2 = spark($("c2"), "#4f7fd6");   // 难过
+  var d3 = spark($("c3"), "#d95757");   // 生气
+  var d4 = spark($("c4"), "#8b6fd9");   // 害怕
+  var d6 = spark($("c6"), "#2fa89e");   // 意外
+  var d5 = spark($("c5"), "#e06b9a");   // 依恋
   setInterval(function(){
     if(document.hidden) return;
-    d1(SER.e); d2(SER.urge); d3(SER.theta); d4(SER.psiE); d5(SER.edges); d6(SER.rel);
+    d1(SER.happy); d2(SER.sad); d3(SER.angry);
+    d4(SER.fear); d6(SER.surprise); d5(SER.love);
   }, 1200);
 
   /* ================= 立绘卡片：鼠标视差 ================= */
@@ -1886,7 +2157,7 @@ body::before{
   /* ================= 粒子层 ================= */
   var cv = $("particles");
   var ctx = cv.getContext("2d");
-  var dots = [], raf = null, W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+  var dots = [], raf = null, W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 1.25), dotsLastT = 0;
 
   function resize(){
     var r = cv.parentElement.getBoundingClientRect();
@@ -1913,21 +2184,30 @@ body::before{
       hue: Math.random() > 0.72 ? "30,140,130" : "47,100,180"
     };
   }
-  function frame(){
+  /* 主界面粒子层。注意它和下面的开屏动画原来都叫 frame / raf，
+     同一作用域里函数声明会互相覆盖：开屏那个 frame 把这里的盖掉，
+     于是主界面这层粒子从没跑过，而开屏 canvas 被移除后仍在全速重绘。
+     两段动画的命名必须彼此隔离。 */
+  function dotsFrame(now){
+    // 30fps 上限：这层只是背景尘埃，位移每帧不到 0.2px，60fps 全是白烧
+    var t = now || 0;
+    if(t - dotsLastT < 30){ raf = requestAnimationFrame(dotsFrame); return; }
+    var k = Math.min(3, Math.max(0.5, (t - dotsLastT) / 16.667));
+    dotsLastT = t;
     ctx.clearRect(0,0,W,H);
     for(var i=0;i<dots.length;i++){
       var d = dots[i];
-      d.x += d.vx; d.y += d.vy;
-      d.a -= 0.0035;
+      d.x += d.vx * k; d.y += d.vy * k;
+      d.a -= 0.0035 * k;
       if(d.a <= 0 || d.y < -10){ dots[i] = newDot(false); dots[i].y = H + 6; continue; }
       ctx.fillStyle = "rgba(" + d.hue + "," + d.a.toFixed(3) + ")";
       ctx.beginPath();
       ctx.arc(d.x, d.y, d.r, 0, Math.PI*2);
       ctx.fill();
     }
-    raf = requestAnimationFrame(frame);
+    raf = requestAnimationFrame(dotsFrame);
   }
-  function start(){ if(!raf && !document.hidden) raf = requestAnimationFrame(frame); }
+  function start(){ if(!raf && !document.hidden) raf = requestAnimationFrame(dotsFrame); }
   function stop(){ if(raf){ cancelAnimationFrame(raf); raf = null; } }
   resize(); start();
   window.addEventListener("resize", function(){ resize(); });
@@ -2196,6 +2476,12 @@ body::before{
 (function(){
   var splash = document.getElementById("splash");
   if(!splash) return;
+  /* 带 ?view= 的直达链接（收藏/分享/自动化验收）不播开屏，省掉一次等待 */
+  if(new URLSearchParams(location.search).has("view")){
+    splash.classList.add("splash-out");
+    setTimeout(function(){ if(splash.parentNode) splash.parentNode.removeChild(splash); }, 60);
+    return;
+  }
   var cv = document.getElementById("splash-fx");
   var ctx = cv.getContext("2d");
   var DPR = Math.min(window.devicePixelRatio || 1, 2);
@@ -2245,8 +2531,8 @@ body::before{
     ctx.restore();
   }
 
-  var raf = null, t0 = performance.now();
-  function frame(now){
+  var sraf = null, t0 = performance.now();
+  function splashFrame(now){
     var t = (now - t0) / 1000;
     ctx.clearRect(0,0,W,H);
     // 气泡
@@ -2273,9 +2559,9 @@ body::before{
       var tw = 0.35 + 0.65 * Math.abs(Math.sin(t*st.sp + st.ph));
       drawStar(st.x, st.y, st.s, tw);
     }
-    raf = requestAnimationFrame(frame);
+    sraf = requestAnimationFrame(splashFrame);
   }
-  raf = requestAnimationFrame(frame);
+  sraf = requestAnimationFrame(splashFrame);
 
   // 引导序列
   var lines = document.querySelectorAll("#sp-boot li");
@@ -2309,7 +2595,7 @@ body::before{
   function finish(){
     if(splash.classList.contains("splash-out")) return;
     splash.classList.add("splash-out");
-    if(raf) cancelAnimationFrame(raf);
+    if(sraf){ cancelAnimationFrame(sraf); sraf = null; }
     setTimeout(function(){
       if(splash.parentNode) splash.parentNode.removeChild(splash);
     }, 700);

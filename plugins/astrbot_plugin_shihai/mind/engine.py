@@ -308,6 +308,17 @@ class MindEngine:
                     r_feedback=self.state.r_feedback,
                     r_top1=r_top1,
                 )
+                # 真实判定快照落盘：观测台直读，不再靠前端按分段规则复算
+                self.state.last_ego = {
+                    "r_release": round(float(decision.r_release), 3),
+                    "r_delay": round(float(decision.r_delay), 3),
+                    "rho": round(float(self.ego.rho), 3),
+                    "branch": str(decision.branch or ""),
+                    "defense": str(decision.defense or ""),
+                    "u": round(float(self.state.urge), 3),
+                    "thr": round(float(eff_thr), 3),
+                    "ts": round(now, 1),
+                }
                 if self.ego_enabled and decision.r_release <= self.ego.rho:
                     # 自我不许可：displacement → 替代行为（内部消化，绝不对外发送）；
                     # 其余防御 + §17 回流（可选）→ 记审计轨迹。u 不清零（§5.10 转移规则）
@@ -447,6 +458,11 @@ class MindEngine:
         candidates = self._drop_settled(self.graph, candidates, now)
         low = not candidates or max(
             float(c.get("score", 0.0)) for c in candidates) < 0.4
+        # 候选单一化兜底：图谱里带承诺词的节点源源不断，而 promise 锚点分是
+        # 0.5+a，恒在 0.4 之上 —— low 这一档判据就永远不成立，will 永远进不来。
+        # 而 greeting / care_inquiry / proactive_chat / sing_cover / draw_share /
+        # post_feed 六个行为的 anchor 全指向 will 或 recent。实测 7 天 18 次
+        # 主动开口里 15 次是承诺跟进，其余六个一次没露面。
         if low:
             # 没有像样的外部由头（或候选只剩两天前一个很淡的旧影），
             # 但念头本身已经越过阈值：允许"凭意愿"开口。
@@ -454,6 +470,14 @@ class MindEngine:
             # 开口/说说/画画/唱歌，而不是把攒满的念头静默丢掉。
             candidates = [{"kind": "will", "node": "", "content": "",
                            "score": 0.6}]
+        elif candidates and len(
+                {str(c.get("kind", "")) for c in candidates}) < 2:
+            # 候选只剩一种 kind：不替换原候选，追加一个 will 并列竞争，
+            # 让承诺类出口和"凭意愿"出口同时进行为层候选池，而不是谁把谁挤掉。
+            # created 记成此刻，是为了让排序把它放到首位 —— 这一轮的开口由头
+            # 本来就是"我想说话"，而不是那条旧承诺，reason 不该写错。
+            candidates.append({"kind": "will", "node": "", "content": "",
+                               "score": 0.6, "created": now})
         # 最新事实优先（I1 时序单调）：先按节点写入时刻倒序，再按 score 兜底
         def _recency(c: Dict[str, Any]) -> float:
             nd = self.graph.nodes.get(str(c.get("node", "") or ""), {})
@@ -768,6 +792,25 @@ class MindEngine:
         snap = self.state.snapshot()
         snap["threshold_effective"] = round(
             self.adapt.threshold_effective(self.state), 3)
+        # 开口闸的双闸真值（与 tick 里的判定逐字同源）：
+        #   闸1 = min(fire_threshold + streak_gate, min(threshold_max, ceiling-0.01)) —— u >= 它
+        #   闸2 = min(threshold_effective + δ·r_delay, ceiling-0.01)                  —— u >  它
+        r_delay = self._pending_r_delay()
+        gate_cap = min(float(self.adapt.threshold_max),
+                       float(self.urge.urge_ceiling) - 0.01)
+        gate_a = min(float(self.state.theta["fire_threshold"])
+                     + float(self.state.streak_gate), gate_cap)
+        gate_b = min(self.adapt.threshold_effective(self.state)
+                     + float(self.delta_delay) * r_delay,
+                     float(self.urge.urge_ceiling) - 0.01)
+        snap["gate"] = {
+            "a": round(gate_a, 3),
+            "b": round(gate_b, 3),
+            "line": round(max(gate_a, gate_b), 3),
+            "r_delay": round(r_delay, 3),
+            "rho": round(float(self.ego.rho), 3),
+            "ego_enabled": bool(self.ego_enabled),
+        }
         snap["g_active"] = self.g_active()
         snap["recent_talks"] = self.graph.recent_events()  # 最近聊过（带时间标签）
         snap["bot_quotes"] = self.graph.bot_quotes()  # 自我语录（§18.3 说话示例）

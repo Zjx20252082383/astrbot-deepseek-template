@@ -93,6 +93,7 @@ class EgoRegulator:
         psi_N: float = 0.5,
         r_top1: float = 1.0,
         anchor_kind: str = "",
+        psi_C: float = 0.45,
     ) -> float:
         """r_release ∈ [0,1]。规则表只输出端点，抑制档给连续值（§5.10.1 连续实现）。"""
         low = self.low_ratio * float(fire_threshold)
@@ -102,8 +103,15 @@ class EgoRegulator:
             return 0.0                        # ② 低位拦截：气话/随口
         # §5.10.2(c) a 通道：top-1 相关度低时，事由回访类强制抑制档
         revisit_like = anchor_kind in ("revisit", "promise")
-        floor = self.inhibit_floor_high_n if float(psi_N) >= 0.6 else self.inhibit_floor
-        inhibit = max(floor, self.inhibit_floor + 0.20 * min(1.0, max(0.0, float(r_feedback)) / 0.30))
+        floor_base = self.inhibit_floor_high_n if float(psi_N) >= 0.6 else self.inhibit_floor
+        # §6.1 新增：ψ_C 调制抑制档下限。尽责性高 → 更审慎，抑制下限抬高；
+        # C_REF=0.45 是出厂值，此时 floor 与接入前逐字一致（可消融对照）。
+        c_delta = 0.15 * (clamp(float(psi_C), 0.0, 1.0) - 0.45)
+        floor = clamp(floor_base + c_delta, 0.0, max(0.0, self.rho - 0.01))
+        # 反馈抬升项必须挂在 floor 上，不能另起一个自指常量：
+        # 原写法 max(floor, inhibit_floor+0.2) 在 r_feedback≥0.3 时恒等于 0.5，
+        # 会把 C 的修正整个吃掉（自检里三个 C 档位输出完全相同就是这个原因）。
+        inhibit = max(floor, floor + 0.20 * min(1.0, max(0.0, float(r_feedback)) / 0.30))
         inhibit = min(inhibit, self.rho)      # 恒不高于 ρ（判据为严格大于）
         if conflict_flag:
             return inhibit                    # ③ 冲突窗口
@@ -136,7 +144,8 @@ class EgoRegulator:
         d = EgoDecision()
         d.r_release = self.release_permission(
             u, fire_threshold, urge_ceiling, conflict_flag,
-            r_feedback, streak, float(psi.get("N", 0.5)), r_top1, anchor_kind)
+            r_feedback, streak, float(psi.get("N", 0.5)), r_top1, anchor_kind,
+            float(psi.get("C", 0.45)))
         # r_delay（§5.10.1 末）：冲突后冷却期或连续两轮以上未获回复 → 0.15
         d.r_delay = 0.15 if (conflict_flag or int(streak) >= 2) else 0.0
         # 防御机制（§5.10.2，优先级 displacement > repression > projection > rationalization）

@@ -17,6 +17,7 @@ import asyncio
 import hashlib
 import json
 import os
+import random
 import re
 import time
 from datetime import datetime
@@ -55,6 +56,22 @@ PHONE_TAIL_RE = re.compile(r"1[3-9]\d{9}|(1[3-9]\d)[*]{4}(\d{4})")
 
 def _now_str() -> str:
     return datetime.now().strftime("%m-%d %H:%M")
+
+
+# 快递/普通短信上报的随机开场白：称呼鑫鑫，下面的结构化字段（取件码、单号等）
+# 仍是硬信息，不随机，只让开头不千篇一律。
+_EXPRESS_OPENERS = [
+    "鑫鑫，有你的快递消息啦（{now}）",
+    "鑫鑫，包裹那边来通知了（{now}）",
+    "快递到啦鑫鑫，我先帮你看着（{now}）",
+    "鑫鑫，刚收到一条快递短信（{now}）",
+    "有快递找你哦鑫鑫，信息我整理好了（{now}）",
+    "鑫鑫，你的包裹有动静了（{now}）",
+]
+_SMS_OPENERS = [
+    "鑫鑫，收到一条短信（{now}）",
+    "鑫鑫，刚有一条短信进来（{now}）",
+]
 
 
 class ExpressParser:
@@ -286,7 +303,8 @@ class ShihaiSmsPlugin(Star):
 
     async def _report(self, rec: dict, express: dict | None):
         text = self._format_express(rec) if express else (
-            f"主人，收到一条短信（{_now_str()}）\n来自 {rec['sender']}：{rec['text'][:120]}"
+            random.choice(_SMS_OPENERS).format(now=_now_str())
+            + f"\n来自 {rec['sender']}：{rec['text'][:120]}"
             if self.report_other else ""
         )
         if not text:
@@ -312,7 +330,8 @@ class ShihaiSmsPlugin(Star):
 
     def _format_express(self, rec: dict) -> str:
         e = rec["express"]
-        lines = [f"主人，有快递消息啦（{_now_str()}）"]
+        opener = random.choice(_EXPRESS_OPENERS).format(now=_now_str())
+        lines = [opener]
         head = f"📦 {e['carrier']}"
         if e["waybill"]:
             head += f" · 单号 {e['waybill']}"

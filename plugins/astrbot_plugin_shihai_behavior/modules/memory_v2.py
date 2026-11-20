@@ -257,6 +257,17 @@ class FactItem:
     involved: List[str] = field(default_factory=list)
     # 可见范围：private（默认，不对外）/ shared（对 involved 里的对象可见）/ public（公共知识）
     scope: str = "private"
+    # 纠错回写（§3 双轨记忆）：用户明确说"不对/记错了/不是这样的"时打标。
+    # 打标后权重永久降为 0.05（不是删除，留痕可追溯），检索时大幅降权。
+    # 解决"屡教不改"：旧错误事实不再和新事实竞争。
+    invalidated: bool = False
+    invalidated_reason: str = ""    # 纠错原因（用户原话）
+    invalidated_ts: int = 0          # 纠错时间
+    # 时间本体（§1）：event_time = 事件发生时间（"昨天考试"的昨天），
+    # utterance_time = 话语发生时间（created_ts），valid_until = 有效期。
+    # 检索前做硬性时间门控：过期的直接过滤，不再靠向量相似度猜时间。
+    event_time: int = 0              # 事件发生时间戳（0 = 不知道/不确定）
+    valid_until: int = 0             # 有效期截止时间戳（0 = 永久有效）
 
     def stability(self) -> float:
         """艾宾浩斯 S = (1+β·imp)·(1+β_N·N_recall)。
@@ -312,6 +323,15 @@ class EventItem:
                                   # 有 summary 的 degraded 事件可以进时间线
     recalls: int = 0              # 被重新想起的次数（复习效应）
     last_recall_ts: int = 0       # 上一次算作"复习"的时间
+    # 纠错回写（§3 双轨记忆）：用户明确说"不对/记错了"时打标。
+    # 打标后激活 a 永久降为 0.05，检索时大幅降权。
+    invalidated: bool = False
+    invalidated_reason: str = ""
+    invalidated_ts: int = 0
+    # 时间本体（§1）：event_time = 事件发生时间，ts = 话语发生时间（冻结时间）。
+    # 比如"昨天考试"：event_time 是昨天，ts 是今天用户说这句话的时间。
+    # 检索时按 event_time 排序，不按 ts。
+    event_time: int = 0              # 事件发生时间戳（0 = 与 ts 相同）
 
     def stability(self) -> float:
         """艾宾浩斯 S = (1+β·imp)·(1+α_E·E_v)·(1+β_N·N_recall)。
@@ -481,6 +501,35 @@ class FactBank:
         if save:
             self.save()
 
+    def invalidate_by_text(self, text: str, owner: str = "owner",
+                            reason: str = "") -> List[str]:
+        """纠错回写：用户说"不对/记错了/不是这样的"时，找到匹配的记忆打标。
+
+        返回被打标的 fact_id 列表。打标后权重永久降权到 5%，不再和新事实竞争。
+        """
+        if not text or len(text) < 2:
+            return []
+        q = grams(text)
+        now_ts = _now()
+        hit_ids = []
+        for it in self.items.values():
+            if it.invalidated:
+                continue
+            if str(it.owner) != str(owner):
+                continue
+            item_text = f"{it.subject}{it.predicate}{it.obj}"
+            overlap = len(q & grams(item_text))
+            # 至少有 2 个二元组重合才算匹配（"吃了吗"这种废话不算）
+            if overlap >= 2:
+                it.invalidated = True
+                it.invalidated_reason = reason or text[:50]
+                it.invalidated_ts = now_ts
+                it.weight = 0.05  # 永久降权，但不删除
+                hit_ids.append(it.fact_id)
+        if hit_ids:
+            self.save()
+        return hit_ids
+
     def retrieve(self, query: str, top_n: int = FACT_TOP_N,
                  min_score: float = 0.0,
                  use_dynamics: bool = True,
@@ -498,16 +547,23 @@ class FactBank:
                 # 消融对照：去掉 weight / is_core / imp 全部动力学项，
                 # 只按字面重合排序 —— 等价于"普通 RAG"基线。
                 return overlap * 2.0
+            # 纠错回写：invalidated 的事实永久降权到 5%，不再和新事实竞争
+            # 但不完全删除——留痕可追溯，防止"删了又忘了"。
+            inv_penalty = 0.05 if it.invalidated else 1.0
             # 乘性微调（0.8+0.2·imp）：未评分 0.8 折、评过"闲聊"(0.2) 0.84 折——
             # "没打分"不能比"判为闲聊"更惨；同时这是温和调制，不会把
             # MIN_*_SCORE 门槛悄悄收紧一截（0.6+0.4·imp 时事实门槛 0.30→w≥0.83）。
             base = overlap * 2.0 + it.weight * 0.6 + (0.15 if it.is_core else 0.0)
-            return base * (0.8 + 0.2 * min(1.0, max(0.0, it.imp)))
+            return base * (0.8 + 0.2 * min(1.0, max(0.0, it.imp))) * inv_penalty
 
         pool = self.items.values()
         if owners:
             allow = set(str(o) for o in owners)
             pool = [it for it in pool if str(it.owner) in allow]
+        # 时间门控（§1）：valid_until 过期的事实直接过滤，不参与检索。
+        # 比如"明天考试"明天过了就自动失效，不再被当成"明天要考试"。
+        now_ts = _now()
+        pool = [it for it in pool if not it.valid_until or it.valid_until > now_ts]
         rows = sorted(pool, key=score, reverse=True)[: max(1, top_n)]
         out = [it for it in rows if score(it) >= float(min_score)]
         # 复习效应（带两条防作弊）：核心实体重合 ≥2 个二元组、且距上次复习
@@ -675,6 +731,34 @@ class EventBank:
         if save:
             self.save()
 
+    def invalidate_by_text(self, text: str, owner: str = "owner",
+                            reason: str = "") -> List[str]:
+        """纠错回写：用户说"不对/记错了"时，找到匹配的事件打标。
+
+        返回被打标的 node_id 列表。打标后激活 a 永久降权到 5%。
+        """
+        if not text or len(text) < 2:
+            return []
+        q = grams(text)
+        now_ts = _now()
+        hit_ids = []
+        for ev in self.items.values():
+            if ev.invalidated or ev.status != "committed":
+                continue
+            if str(ev.owner) != str(owner):
+                continue
+            text2 = f"{ev.content} {' '.join(ev.edge_kw)}"
+            overlap = len(q & grams(text2))
+            if overlap >= 2:
+                ev.invalidated = True
+                ev.invalidated_reason = reason or text[:50]
+                ev.invalidated_ts = now_ts
+                ev.a = 0.05  # 永久降权，但不删除
+                hit_ids.append(ev.node_id)
+        if hit_ids:
+            self.save()
+        return hit_ids
+
     def retrieve(self, query: str, top_n: int = EVENT_TOP_N,
                  min_score: float = 0.0,
                  use_dynamics: bool = True,
@@ -691,12 +775,14 @@ class EventBank:
             if not use_dynamics:
                 # 消融对照：不含激活 a、不含 imp 调制，只留字面重合。
                 return overlap * 2.0
+            # 纠错回写：invalidated 的事件永久降权到 5%
+            inv_penalty = 0.05 if ev.invalidated else 1.0
             # 乘性微调（0.8+0.2·imp），语义同 FactBank.retrieve：未评分不重罚。
             # a 系数 0.35：a 是 freeze_peak 冻结的峰值、只降不升，旧事件能长期
             # 靠 a=1.0 拿到 ~0.4 的底分，任何 query 都挤进 top_n。压低后
             # 字面重合（overlap·2.0）重新主导，"日子"靠 timeline() 单独兜。
             base = overlap * 2.0 + ev.a * EVENT_A_WEIGHT + 0.10
-            return base * (0.8 + 0.2 * min(1.0, max(0.0, ev.imp)))
+            return base * (0.8 + 0.2 * min(1.0, max(0.0, ev.imp))) * inv_penalty
 
         pool = [e for e in self.items.values() if e.status == "committed"]
         if owners:

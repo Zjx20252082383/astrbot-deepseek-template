@@ -913,11 +913,11 @@ class CoverMixin:
         修改成功后，主动用 cover_song_by_name 重翻同一首歌发给主人对比效果。
 
         Args:
-            vocal_gain(string): 人声音量 0~2（当前1.2），嫌人声小调大、嫌刺耳调小。不调整就留空。
+            vocal_gain(string): 人声音量 0~2（当前1.0），嫌人声小调大、嫌刺耳调小。不调整就留空。
             instrumental_gain(string): 伴奏音量 0~2（当前1.0），嫌伴奏吵就调小。不调整就留空。
-            index_rate(string): 音色检索强度 0~1（当前0.85），毛刺/电流感多就调低（如0.6），不够像自己就调高。不调整就留空。
+            index_rate(string): 音色检索强度 0~1（当前0.75），毛刺/电流感多就调低（如0.6），不够像自己就调高。不调整就留空。
             rms_mix_rate(string): 响度融合 0~1（当前0.25），值越大气口越平稳但声音越平。不调整就留空。
-            protect(string): 清辅音保护 0~0.5（当前0.35），齿音嘶哑就调大（如0.45），咬字含糊就调小。不调整就留空。
+            protect(string): 清辅音保护 0~0.5（当前0.25），齿音嘶哑就调大（如0.45），咬字含糊就调小。不调整就留空。
         """
         ranges = {
             "vocal_gain": (0.0, 2.0),
@@ -927,11 +927,11 @@ class CoverMixin:
             "protect": (0.0, 0.5),
         }
         defaults = {
-            "vocal_gain": 1.2,
+            "vocal_gain": 1.0,
             "instrumental_gain": 1.0,
-            "index_rate": 0.85,
+            "index_rate": 0.75,
             "rms_mix_rate": 0.25,
-            "protect": 0.35,
+            "protect": 0.25,
         }
         raw_inputs = {
             "vocal_gain": vocal_gain,

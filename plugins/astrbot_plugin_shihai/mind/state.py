@@ -62,6 +62,9 @@ class MindState:
         self.conflict_steps: int = 0      # 冲突窗口剩余决策步（§5.10.2(b)：g_avoid≥0.6 时 3 步）
         self.streak_count: int = 0        # 连续未回复计数（§5.10.1 分段表用）
         self.ego_trace: list = []         # §17.1(iii) 回流/决策审计日志
+        # 最近一次真正过闸时的 EgoRegulator 判定（真实 r_release 快照，供观测台直读，
+        # 免得前端靠分段规则复算出一个近似值）
+        self.last_ego: Dict[str, Any] = {}
         # 念头攒满时核心写下的开火指令（Behavior API，论文§13.1）：
         # 核心只发"该说话了+锚点候选"，说什么、怎么发由行为插件（shihai_behavior）决定
         self.fire_pending: Dict[str, Any] = {}
@@ -98,7 +101,11 @@ class MindState:
                     target[key] = float(src.get(key, target[key]))
                 except (TypeError, ValueError):
                     pass
-        self.q_table = {str(k): float(v)
+        # Q 值迁移：历史版本的上界是 2.0，而策略打分 U = Q + β·Σg·φ 里
+        # β·Σg·φ 只有 0.6~0.7，于是贴在上界的出口（实测 promise_followup=2.0）
+        # 会永久压死所有新出口。旧值在加载时就压回 [-0.3, 0.35] 的量级，
+        # 免得重启之后旧垄断原样复活。
+        self.q_table = {str(k): clamp(float(v), -0.2, 0.2)
                         for k, v in (data.get("q_table", {}) or {}).items()
                         if isinstance(v, (int, float))}
         self.urge = clamp(float(data.get("urge", 0.0)), 0.0, 10.0)
@@ -109,6 +116,8 @@ class MindState:
         self.streak_count = int(clamp(float(data.get("streak_count", 0)), 0, 99))
         tr = data.get("ego_trace", [])
         self.ego_trace = tr if isinstance(tr, list) else []
+        lego = data.get("last_ego", {})
+        self.last_ego = lego if isinstance(lego, dict) else {}
         fp = data.get("fire_pending", {})
         self.fire_pending = fp if isinstance(fp, dict) else {}
         self.last_user_msg_at = float(data.get("last_user_msg_at", 0.0))
@@ -150,6 +159,7 @@ class MindState:
             "conflict_steps": self.conflict_steps,
             "streak_count": self.streak_count,
             "ego_trace": self.ego_trace[-20:],
+            "last_ego": self.last_ego,
             "fire_pending": self.fire_pending,
             "last_user_msg_at": self.last_user_msg_at,
             "last_bot_proactive_at": self.last_bot_proactive_at,

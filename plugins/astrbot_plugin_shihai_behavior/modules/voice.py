@@ -7,7 +7,8 @@
 
 TTS 后端：BreezeBlue 或小米 MiMo 原生 TTS（配置页 tts_backend 切换）
 - 支持 BreezeBlue voice_id（预设 / 设计 / 克隆音色都能用）与 MiMo 内置音色
-STT 后端：只走 MiMo ASR（mimo-v2.5-asr，需 wav / mp3）
+STT 后端：MiMo ASR（mimo-v2.5-asr，需 wav / mp3）或本地 faster-whisper（离线、不需要 key）
+- 配置项 stt_backend：auto（有 key 先 MiMo，失败回落本地）/ local / mimo
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import Plain, Record
 
 from .base import SuiteBase, to_int, to_float
+from . import asr_local as _asr_local
 
 try:
     import httpx
@@ -62,6 +64,8 @@ class VoiceMixin(SuiteBase):
             except Exception as exc:
                 logger.warning(f"[voice] 迁移旧状态文件失败: {exc}")
         self._voice_state = self._voice_load_state()
+        # 让本地 ASR 模块也能写进同一份日志，便于判断「到底是没识别还是识别错了」
+        _asr_local.set_logger(logger.info)
 
     # ---------------- 配置读取 -----------------------------
 
@@ -487,13 +491,73 @@ class VoiceMixin(SuiteBase):
             raise RuntimeError("MiMo STT 返回空")
         return text
 
-    async def _transcribe(self, file_path: str) -> str | None:
-        """转文字：只走 MiMo ASR。"""
+    async def _transcribe(self, file_path: str) -> tuple[str | None, dict | None]:
+        """转文字：按 stt_backend 选后端。返回 (文本, 置信度信息)。
+
+        auto（默认）：有 MiMo key 就先走 MiMo，失败再回落到本地 faster-whisper；
+        local：只走本地，不需要任何 key；
+        mimo：只走 MiMo。
+
+        第二个返回值只有本地后端能给（avg_logprob / no_speech_prob）；MiMo
+        走的是服务端 API，拿不到逐段置信度，返回 None，调用方按"无元信息"处理。
+        """
+        backend = str(self._voice_cfg("stt_backend", "auto") or "auto").strip().lower()
+        key = (
+            str(self._voice_cfg("mimo_stt_api_key", "") or "").strip()
+            or str(self._voice_cfg("breeze_api_key", "") or "").strip()
+        )
+
+        if backend in ("mimo", "auto") and key:
+            try:
+                return await self._mimo_stt(file_path), None
+            except Exception as exc:
+                logger.warning(f"[voice] MiMo STT 失败: {exc}")
+                if backend == "mimo":
+                    return None, None
+                logger.info("[voice] MiMo 不可用，回落到本地识别")
+
+        if backend in ("local", "auto"):
+            if not _asr_local.available():
+                logger.warning("[voice] 本地 STT 不可用（未装 faster-whisper）")
+                return None, None
+            try:
+                model_size = str(self._voice_cfg("local_stt_model", "small") or "small").strip()
+                max_sec = to_float(self._voice_cfg("local_stt_max_seconds", 90), 90.0)
+                lang = str(self._voice_cfg("mimo_stt_language", "zh") or "zh").strip()
+                meta = await asyncio.to_thread(
+                    _asr_local.transcribe_with_meta, file_path, model_size, lang, 5, max_sec
+                )
+                text = (meta or {}).get("text") or None
+                if text:
+                    logger.info(f"[voice] 本地识别完成: {text[:60]}")
+                return text, meta
+            except Exception as exc:
+                logger.warning(f"[voice] 本地 STT 失败: {exc}")
+                return None, None
+
+        logger.warning("[voice] 没有可用的 STT 后端（未配置 key 且本地后端关闭）")
+        return None, None
+
+    @staticmethod
+    def _stt_doubtful(meta: dict | None) -> bool:
+        """这条识别结果值不值得信。
+
+        whisper 的毛病是：音量小、语音短、口音重的时候，它宁可硬编一句语法通顺
+        的话，也不肯报错（段级 avg_logprob 会明显偏低）。这种句子如果直接当用户
+        原话去回答，就是答非所问，比坦白"没听清"糟糕得多。
+        """
+        if not meta:
+            return False
         try:
-            return await self._mimo_stt(file_path)
-        except Exception as exc:
-            logger.warning(f"[voice] MiMo STT 失败: {exc}")
-            return None
+            lp = float(meta.get("avg_logprob") or 0.0)
+            nsp = float(meta.get("no_speech_prob") or 0.0)
+            dur = float(meta.get("duration") or 0.0)
+        except Exception:  # noqa: BLE001
+            return False
+        # 极短语音（<2s）本身信息量就少，硬编概率高，阈值放宽一档
+        if dur < 2.0 and lp < -0.7:
+            return True
+        return lp < -1.0 or nsp > 0.65
 
     # ---------------- OneBot 工具 -----------------------------
 
@@ -504,6 +568,32 @@ class VoiceMixin(SuiteBase):
             if hasattr(api, "call_action"):
                 return api
         return None
+
+    async def _reply_plain(self, event: AstrMessageEvent, text: str) -> bool:
+        """直接发一句纯文本，绕过 LLM。
+
+        用在这类"不该让模型接手"的场合：语音没听清、要它重说一遍。这类回复是
+        固定语义的，交给模型只会被它自由发挥成别的东西。
+        """
+        try:
+            api = self._voice_client(event)
+            if api is None:
+                logger.warning("[voice] 没有可用的 bot api，反问发不出去")
+                return False
+            gid = str(event.get_group_id() or "")
+            sid = str(event.get_sender_id() or "")
+            msg = [{"type": "text", "data": {"text": text}}]
+            if gid.isdigit():
+                await api.call_action("send_group_msg", group_id=int(gid), message=msg)
+            elif sid.isdigit():
+                await api.call_action("send_private_msg", user_id=int(sid), message=msg)
+            else:
+                return False
+            logger.info("[voice] 反问已发送")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[voice] 反问发送失败: {type(exc).__name__} {exc}")
+            return False
 
     def _message_segments(self, event: AstrMessageEvent) -> list[Any]:
         try:
@@ -763,8 +853,8 @@ class VoiceMixin(SuiteBase):
         if prepared != wav_path:
             try:
                 os.unlink(prepared)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(f"[voice] silk 转码中间文件删除失败: {type(exc).__name__} {exc}")
         logger.info(f"[voice] Silk 转码完成: {silk_path}")
         return silk_path
 
@@ -829,13 +919,28 @@ class VoiceMixin(SuiteBase):
         if not file_path:
             logger.warning("[voice] 语音文件没取到，跳过识别")
             return
-        text = await self._transcribe(file_path)
+        text, meta = await self._transcribe(file_path)
         try:
             os.unlink(file_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(f"[voice] 收到的语音临时文件删除失败（会占磁盘）: {type(exc).__name__} {exc}")
         if not text:
             logger.warning("[voice] 语音转文字失败（无可用 STT 后端），跳过")
+            return
+
+        # 置信度闸门：与其拿一句硬编出来的胡话去回答，不如承认没听清。
+        # 这里不走 LLM，直接发一句反问并掐断本轮 —— 让模型去"理解"一句错话，
+        # 只会产生一个更离谱的回答。
+        if self._stt_doubtful(meta):
+            logger.info(
+                "[voice] 置信度太低，反问（lp=%s nsp=%s 文本=%s）",
+                (meta or {}).get("avg_logprob"), (meta or {}).get("no_speech_prob"),
+                text[:40])
+            await self._reply_plain(event, "你刚才说的我没听清，能再说一遍吗？")
+            try:
+                event.stop_event()
+            except Exception:  # noqa: BLE001
+                pass
             return
 
         # 把识别到的文字作为"附加文本"注入 event，让 LLM 能看到
@@ -902,8 +1007,8 @@ class VoiceMixin(SuiteBase):
         ok = await self._send_voice(event, mp3_path)
         try:
             os.unlink(mp3_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(f"[voice] 临时语音删除失败（会占磁盘）: {type(exc).__name__} {exc}")
         # 语音发成功后，清空原回复里的文字，只留语音
         if ok:
             try:
@@ -945,8 +1050,8 @@ class VoiceMixin(SuiteBase):
         ok = await self._send_voice(event, mp3_path)
         try:
             os.unlink(mp3_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(f"[voice] 临时语音删除失败（会占磁盘）: {type(exc).__name__} {exc}")
         if ok:
             return "已经唱出来啦~"
         return "这次没唱出去，等会儿再试吧。"
@@ -969,8 +1074,8 @@ class VoiceMixin(SuiteBase):
         ok = await self._send_voice(event, mp3_path)
         try:
             os.unlink(mp3_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(f"[voice] 临时语音删除失败（会占磁盘）: {type(exc).__name__} {exc}")
         yield event.plain_result("已发送语音" if ok else "没发出去，等会儿再试。")
 
     @filter.command("唱")
@@ -988,8 +1093,8 @@ class VoiceMixin(SuiteBase):
         ok = await self._send_voice(event, mp3_path)
         try:
             os.unlink(mp3_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(f"[voice] 临时语音删除失败（会占磁盘）: {type(exc).__name__} {exc}")
         yield event.plain_result("已发出歌声" if ok else "没唱出去，等会儿再试。")
 
     @filter.command("听到")

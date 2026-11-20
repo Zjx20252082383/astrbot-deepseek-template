@@ -19,6 +19,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+try:  # 日志是可选依赖：拿不到也不能让调度模块起不来
+    from astrbot import logger
+except Exception:  # noqa: BLE001
+    import logging
+
+    logger = logging.getLogger("shihai.tasks")
+
 DEFAULT_CONTEXT: Dict[str, Any] = {
     "timezone": "Asia/Shanghai",
     "class_end": "16:00",
@@ -234,7 +241,9 @@ class TaskEngine:
         place = _short(exp.get("location") or exp.get("place")
                        or (m_place.group(1) if m_place else ""), 80)
         location = _short(place or self.context.get("pickup_location", ""), 80)
-        title = f"取快递：{carrier}" + (f"（{pickup}）" if pickup else "")
+        # title 只放承运商；取件码属于 evidence，由 format_card/format_reminder 单独显示，
+        # 不再拼进括号（否则看起来像房间号，且会和正文的“取件码”重复）
+        title = f"取快递：{carrier}"
         now = float(rec.get("ts") or time.time())
         task_id = "tk_" + hashlib.sha1(ref.encode("utf-8")).hexdigest()[:10]
         return {
@@ -285,22 +294,36 @@ class TaskEngine:
         class_end = _today_at(now, str(self.context.get("class_end", "16:00")))
         close = _today_at(now, str(self.context.get("station_close", "18:00")))
         walk = max(1, int(self.context.get("walk_minutes", 8) or 8))
+        now_dt = datetime.fromtimestamp(now)
         if class_end is None or close is None:
-            return {"start": now, "end": now + 2 * 3600, "reason": "按当前时间安排"}
+            return {"start": now, "end": now + 2 * 3600,
+                    "reason": "按当前时间安排", "immediate": True}
         if close <= class_end:
             close += timedelta(days=1)
-        start_dt = class_end - timedelta(minutes=10)
-        if start_dt < datetime.fromtimestamp(now):
-            start_dt = datetime.fromtimestamp(now) + timedelta(minutes=5)
+        ideal_start = class_end - timedelta(minutes=10)
+        # 理想出发时刻已经过去：这是“现在就该走”的即时单，不是提前规划
+        immediate = ideal_start < now_dt
+        if immediate:
+            start_dt = now_dt + timedelta(minutes=5)
+        else:
+            start_dt = ideal_start
         if start_dt >= close:
             start_dt = close - timedelta(minutes=walk)
         start = start_dt.timestamp()
         end = close.timestamp()
-        reason = (f"{class_end.strftime('%H:%M')} 下课，"
-                  f"驿站 {close.strftime('%H:%M')} 关门，"
-                  f"步行 {walk} 分钟，"
-                  f"{start_dt.strftime('%H:%M')} 出发最顺路")
-        return {"start": start, "end": end, "reason": reason}
+        if immediate:
+            # 不再把“now+5 兜底”包装成“最顺路”，如实说明现在走、几点到
+            arrive = start_dt + timedelta(minutes=walk)
+            reason = (f"现在出发，步行 {walk} 分钟，"
+                      f"约 {arrive.strftime('%H:%M')} 到，"
+                      f"赶在驿站 {close.strftime('%H:%M')} 关门前")
+        else:
+            reason = (f"{class_end.strftime('%H:%M')} 下课，"
+                      f"驿站 {close.strftime('%H:%M')} 关门，"
+                      f"步行 {walk} 分钟，"
+                      f"{start_dt.strftime('%H:%M')} 出发最顺路")
+        return {"start": start, "end": end, "reason": reason,
+                "immediate": immediate}
 
     def plan(self, task: Dict[str, Any], now: Optional[float] = None,
              by: str = "user") -> str:
@@ -312,8 +335,15 @@ class TaskEngine:
             return f"今天这个时间点来不及了：{task.get('title', '')}。明天再取，或回我「延后」。"
         task["window_start"] = window["start"]
         task["window_end"] = window["end"]
-        task["remind_at"] = max(now, window["start"] - 10 * 60)
         task["plan_reason"] = window["reason"]
+        if window.get("immediate"):
+            # 已到该出发的点：这条“排好了”本身就是即时提醒，remind_at 留空，
+            # tick 不再发第二条，避免同一件事几分钟内重复
+            task["remind_at"] = None
+            self._transition(task, "planned", by, window["reason"])
+            self.store.save()
+            return self.format_planned(task, immediate=True)
+        task["remind_at"] = max(now, window["start"] - 10 * 60)
         self._transition(task, "planned", by, window["reason"])
         self.store.save()
         return self.format_planned(task)
@@ -384,6 +414,7 @@ class TaskEngine:
         # 已排期/延后到点的任务：确定性即时提醒，不看 u(t) 阈值
         due = [t for t in self.store.tasks
                if t.get("status") in ("planned", "deferred")
+               and t.get("remind_at")
                and float(t.get("remind_at") or 0) <= now]
         if due:
             due.sort(key=lambda t: float(t.get("remind_at") or 0))
@@ -405,13 +436,27 @@ class TaskEngine:
         return sent
 
     async def _send(self, text: str) -> bool:
-        if not text or not self.send_text:
+        """发送一条主动消息。
+
+        这里原来把三种失败压成同一个 False，且不留任何痕迹：send_text 未注入、
+        抛异常、接口返回空。表现就是"该提醒的没提醒""她明明说了却没人收到"，
+        事后只能翻聊天记录才发现。主动消息是无人值守链路，丢了必须留证据。
+        """
+        if not text:
+            return False
+        if not self.send_text:
+            logger.warning("[tasks] send_text 未注入，主动消息被丢弃 | text=%.40s", text)
             return False
         try:
             result = await self.send_text(text)
-            return bool(result)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 发送失败不能打断调度循环
+            logger.warning("[tasks] 主动消息发送异常 %s: %s | text=%.40s",
+                           type(exc).__name__, exc, text)
             return False
+        if not result:
+            logger.warning("[tasks] 主动消息发送返回空，可能适配器未就绪或会话无效 | text=%.40s",
+                           text)
+        return bool(result)
 
     async def _send_card(self, task: Dict[str, Any], state: Dict[str, Any]) -> bool:
         text = self.format_card(task, state)
@@ -437,8 +482,12 @@ class TaskEngine:
         bits.append("回我「确认」我就排时间；回「忽略」就不提醒。")
         return "\n".join(bits)
 
-    def format_planned(self, task: Dict[str, Any]) -> str:
+    def format_planned(self, task: Dict[str, Any], immediate: bool = False) -> str:
         reason = task.get("plan_reason") or "按当前时间安排"
+        if immediate:
+            return (f"排好了：{task.get('title', '')}\n"
+                    f"{reason}。现在去正好，我不再重复催你；"
+                    f"取完回我「已取」就归档。")
         return (f"排好了：{task.get('title', '')}\n"
                 f"{reason}。到点我叫你；取完回我「已取」就归档。")
 

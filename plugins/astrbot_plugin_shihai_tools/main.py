@@ -781,6 +781,47 @@ class UAPIPlugin(Star):
 # 动态 FunctionTool 工厂（供 LLM 调用）
 # ─────────────────────────────────────────────
 
+# ─────────────────────────────────────────────
+# 工具返回瘦身：结果要进上下文反复重读，体积就是钱
+# ─────────────────────────────────────────────
+# 实测（2026-11-16 09:04）一次抖音热榜把 ctx_chars 从 2,000 顶到 32,588，
+# 单轮 in_other 13,962 + in_cached 6,656 = 20,837 token，一次热搜约 0.05 元。
+# 而模型只念了其中一条。所以：热榜结构化瘦身，其他一律加字符上限兜底。
+_TOOL_RESULT_MAX = 3000
+_HOTBOARD_KEEP = 20
+
+
+def _slim_hotboard(data):
+    """热榜只留序号、标题、热度。50 条的完整 JSON（含 id/desc/extra）模型一个字都用不上。"""
+    if not isinstance(data, dict):
+        return data
+    out = {
+        "type": data.get("type"),
+        "update_time": data.get("update_time"),
+    }
+    items = data.get("list") or []
+    slim = []
+    for it in items[:_HOTBOARD_KEEP]:
+        if not isinstance(it, dict):
+            slim.append(it)
+            continue
+        keep = {}
+        for k in ("rank", "word", "hot_value", "hot", "title"):
+            v = it.get(k)
+            if v not in (None, ""):
+                keep["word" if k == "title" else k] = v
+        slim.append(keep or it)
+    out["list"] = slim
+    return out
+
+
+def _clip_result(text: str, limit: int = _TOOL_RESULT_MAX) -> str:
+    """超出上限就截断，并写明原长，避免模型误以为结果本来就这么短。"""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n…（已截断，原始 {len(text)} 字符）"
+
+
 def _make_tool_instance(api: dict, client: UAPIClient):
     """为一个 API 定义动态创建 FunctionTool 实例。"""
     api_name = api["short_name"]
@@ -889,7 +930,13 @@ def _make_tool_instance(api: dict, client: UAPIClient):
                             f"[UAPI {api_name}] 返回了二进制/图片数据 ({len(result['data'])} bytes)"
                         )
                     if isinstance(data, (dict, list)):
-                        return json.dumps(data, ensure_ascii=False, indent=2)
+                        # 热榜先结构化瘦身：只留序号/标题/热度，条数封顶 20
+                        if api_name == "misc.hotboard":
+                            data = _slim_hotboard(data)
+                        # 其余一律走字符上限，防止某个接口一次吐几万字进上下文
+                        return _clip_result(
+                            json.dumps(data, ensure_ascii=False, indent=2)
+                        )
                     return str(data)
                 else:
                     return (

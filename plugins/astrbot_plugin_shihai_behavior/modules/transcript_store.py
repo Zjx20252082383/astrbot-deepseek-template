@@ -157,14 +157,80 @@ class TranscriptStore:
             rows = self._conn.execute(sql, args).fetchall()
         return [self._row_to_dict(r) for r in rows]
 
+    def recent(self, *, group_ids: list[str] | None = None,
+               origin: str | None = None, since: float | None = None,
+               limit: int = 20) -> list[dict[str, Any]]:
+        """取最近若干条原文（不按关键词），按时间正序返回。
+
+        用途是"刚才发生了什么"这一层背景：群里没 @ 我的时候，那些消息根本
+        不会进 LLM 上下文，等被叫到名字时前面的讨论已经断了。这里补的就是
+        那一段断层。
+        """
+        gids = [str(g) for g in (group_ids or []) if str(g)]
+        sql = "SELECT * FROM transcript WHERE 1=1"
+        args: list[Any] = []
+        if gids:
+            sql += (" AND (group_id IN (%s) OR %s)"
+                    % (",".join("?" * len(gids)),
+                       " OR ".join(["COALESCE(group_id,'') LIKE ?"] * len(gids))))
+            args.extend(list(gids) + ["%" + g for g in gids])
+        elif origin:
+            _o = str(origin)
+            _tail = _o.split(":", 1)[1] if ":" in _o else _o
+            sql += " AND (origin=? OR origin LIKE ?)"
+            args.extend([_o, "%:" + _tail])
+        if since is not None:
+            sql += " AND ts>=?"
+            args.append(float(since))
+        # 先按倒序取最近的 limit 条，再翻成正序，避免长会话把最新的话挤出窗口
+        sql += " ORDER BY ts DESC, id DESC LIMIT ?"
+        args.append(max(1, int(limit)))
+        with self._lock:
+            rows = self._conn.execute(sql, args).fetchall()
+        return [self._row_to_dict(r) for r in reversed(rows)]
+
+    def group_ids_of_sender(self, sender_id: str) -> list[str]:
+        """某个号在哪些群里发过言——直接读逐字归档，不看会话分片。
+
+        为什么不能只靠 session_state：分片只在这个会话"真的进过 LLM"时才建，
+        群里那些没被点名的成员根本没有分片键，按分片查会永远返回空
+        （11-13 Echo 私聊问"我们聊过什么"，就是因为这个整段空掉）。
+        """
+        sid = str(sender_id or "").strip()
+        if not sid:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT group_id FROM transcript "
+                "WHERE sender_id=? AND COALESCE(group_id,'')<>'' "
+                "ORDER BY group_id", (sid,)).fetchall()
+        out: list[str] = []
+        for r in rows:
+            gid = str(r[0] or "").strip()
+            if not gid:
+                continue
+            # 归一化：库里出现过 napcat:GroupMessage:900000001 这种带前缀的写法，
+            # 只取末尾的纯群号，否则下游按号检索会查空。
+            if ":" in gid:
+                gid = gid.rsplit(":", 1)[-1].strip()
+            if gid and gid not in out:
+                out.append(gid)
+        return out
+
     def search(self, keyword: str, *, origin: str | None = None,
+               group_ids: list[str] | None = None,
                since: float | None = None, role: str | None = None,
                limit: int = DEFAULT_LIMIT,
                snippet: int = DEFAULT_SNIPPET) -> list[dict[str, Any]]:
         """按关键词检索逐字片段。
 
         FTS5 与 LIKE 双通道合并去重：FTS5 负责分词命中，LIKE 负责中文整串
-        兜底；再按 origin / since / role 过滤，按时间倒序返回。
+        兜底；再按 origin / group_ids / since / role 过滤，按时间倒序返回。
+
+        group_ids 是"同一个人待过的群"：群里每个发言人的 origin 都不同
+        （qq:GroupMessage:<发言人号>_<群号>），只按 origin 检索会把同一个群
+        里别人的话全部漏掉。传群号等于把范围放宽到"整个群"，但调用方要保证
+        命名空间不外泄（只对数据所有者开放）。
         """
         kw = str(keyword or "").strip()
         if not kw:
@@ -204,7 +270,22 @@ class TranscriptStore:
             sql = "SELECT * FROM transcript WHERE id IN (%s)" % (
                 ",".join("?" * len(ids)))
             args: list[Any] = list(ids)
-            if origin:
+            gids = [str(g) for g in (group_ids or []) if str(g)]
+            # 历史库里有一批 group_id 被写成了旧的 origin 串
+            # （napcat:GroupMessage:<群号>），只按等号匹配会漏掉它们，所以补一个
+            # 按"结尾是群号"的模糊匹配。群号是纯数字，不存在通配符歧义。
+            g_cond = ("(group_id IN (%s) OR %s)"
+                      % (",".join("?" * len(gids)),
+                         " OR ".join(["COALESCE(group_id,'') LIKE ?"] * len(gids)))
+                      ) if gids else ""
+            g_args: list[Any] = (list(gids) + ["%" + g for g in gids]) if gids else []
+            if origin and gids:
+                # 本人的会话 + 他待过的群（群里别人说的话也在同一批记录里）
+                _o = str(origin)
+                _tail = _o.split(":", 1)[1] if ":" in _o else _o
+                sql += (" AND ((origin=? OR origin LIKE ?) OR %s)" % g_cond)
+                args.extend([_o, "%:" + _tail] + g_args)
+            elif origin:
                 # 会话定位按"类型 + 对方号"匹配，忽略平台前缀。
                 # 历史里同一段私聊的 origin 既有 napcat:… 又有 qq:…（换协议端后
                 # 前缀变了），精确匹配会让换端之前的所有原话都检索不到——
@@ -213,6 +294,9 @@ class TranscriptStore:
                 _tail = _o.split(":", 1)[1] if ":" in _o else _o
                 sql += " AND (origin=? OR origin LIKE ?)"
                 args.extend([_o, "%:" + _tail])
+            elif gids:
+                sql += " AND %s" % g_cond
+                args.extend(g_args)
             if since is not None:
                 sql += " AND ts>=?"
                 args.append(since)

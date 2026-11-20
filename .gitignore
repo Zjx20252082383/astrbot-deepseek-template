@@ -89,3 +89,17 @@ tools/*.xlsx
 /课表接入/
 # 临时抓包产物
 sms_debug_dump.txt
+
+# 人格提示词（真实文本只放本机；仓库里是模板 + 本地覆盖文件）
+/front_end/persona.local.txt
+/data/config/shihai_persona.local.json
+*.local.json
+*.local.txt
+
+# 本机身份（机器人小号，供 watchdog 启动 QQ）
+/watchdog/bot_qid.txt
+
+# 个人账单与临时审计记录（含个人消费/身份信息）
+/账单_*.csv
+/audit_*.md
+
