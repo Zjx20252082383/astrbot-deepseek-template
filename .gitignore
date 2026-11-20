@@ -113,3 +113,6 @@ sms_debug_dump.txt
 # 工具目录的本机二进制与日志
 /tools/cloudflared.exe
 /tools/tunnel.log
+
+# watchdog 记录的 QQ 启动路径（本机绝对路径）
+/watchdog/qq_bgpath.txt
