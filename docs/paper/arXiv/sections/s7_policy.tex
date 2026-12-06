@@ -1,0 +1,205 @@
+\section{Urge, Threshold and Policy}
+\label{sec:policy}
+
+\subsection{Urge as an accumulator}
+
+An urge is not a timer. It is a quantity that accumulates at a rate jointly determined
+by interest, timing and affect:
+\begin{equation}
+\frac{du}{dt}=\text{base\_rate}\cdot(0.5+0.5E)\cdot I\cdot T\cdot M ,
+\label{eq:urge}
+\end{equation}
+where $I$ is interest (from affect and memory activation), $T$ timing suitability (from
+the daily-rhythm model), and $M$ the affective state factor. All three are normalised to
+$[0,1]$ and are \textbf{multipliers, not addends}. With base rate $0.55\,\mathrm{h^{-1}}$
+and a typical triple product of about $0.25$, the rate is
+$\dot u\approx0.111\,\mathrm{h^{-1}}$: the urge needs several hours to climb from zero to
+the $2.10$ threshold instead of firing every turn.
+
+The multiplication matters in two ways. Any factor reaching zero --- for example, the
+current time falling outside the waking window --- stops accumulation, whereas a
+weighted sum would keep accumulating at 3\,a.m. at the share contributed by the other
+terms. And $(0.5+0.5E)$ remains the only place where a trait multiplies the accumulation
+rate itself; the other trait channels act on retrieval width and on the inhibit floor
+rather than on this rate (Section~\ref{sec:personality}).
+
+\subsection{Effective threshold}
+
+The threshold combines an adaptive term, a delay term and a ceiling:
+\begin{equation}
+\theta_{\mathrm{eff}}=\min\!\left(\theta_{\mathrm{adapt}}+\delta\,r_{\mathrm{delay}},
+\;U_{\mathrm{CEIL}}-0.01\right).
+\label{eq:threshold}
+\end{equation}
+Consecutive unanswered attempts raise the gate (step 0.2); a reply resets it to zero. The
+ceiling prevents the ``the more ignored, the less willing to speak'' deadlock. The
+threshold is computed first, then the release permit; the two are evaluated in that
+order.
+
+\subsection{Anchors make ``why this'' answerable}
+
+A proactive message cannot consist of ``I missed you'' alone. It must carry an
+identifiable anchor: a memory node, a promise, an unfinished item, or a task card. Two
+validations run before sending: the anchor must be bound to a node and carry a content
+summary; a vacuous anchor is not released. This is what makes ``why this topic'' a
+question with an answer, and what separates willingness from random generation.
+
+Repeating a song is not degeneration. What is judged for repetition is the intent
+anchor, not the item: ``I remembered you said you liked this'' and ``I suddenly wanted
+to sing it on the way home today'' are two different reasons. The system records
+``title $|$ why this time'' and does not force rotation. Treating a repeated item as a
+bug misclassifies the system's own intent as a template.
+
+\subsection{Goals and action selection}
+
+$\mathbf{g}(t)\in[0,1]^4$ carries four objectives --- relationship, memory, self and
+avoidance. It is the transfer station between the urge and an action: the urge says how
+strong the impulse is, goals say what it is for. Candidate actions come from a registry
+of twelve foreground behaviours (eleven enabled in the current release, seven of them
+proactive exits that compete for an unprompted turn; a thirteenth behaviour, dream
+consolidation, runs on a background channel and never competes for a turn) plus 75
+registered language-model tools (72 at the cost snapshot; three
+commitment-ledger tools were added after it), of which 19 are dispatched into any single prompt --- a static core is always mounted, the rest
+are retrieved per turn by the message text and expanded by tool family; each candidate is
+scored against the current goal weights and its urgency, filtered by availability and
+guard invariants, and then executed. Task reminders bypass this path entirely and travel
+on a deterministic channel, because a reminder must not depend on whether an urge
+happens to be high.
+
+\subsection{Silence as a first-class action}
+\label{sec:silence}
+
+Not speaking is itself a decision, not the absence of a decision. The candidate pool
+includes a \texttt{silence} action with its own utility function: it is favoured when
+the hour is late, when the agent has spoken recently, or when every other candidate's
+expected utility is below a floor. When the policy selects \texttt{silence}, no message
+is generated and no Q-value update is recorded --- silence is not a successful
+interaction and must not reinforce the behaviour that produced it. This replaces the
+implicit ``threshold not reached'' gate, under which the system either spoke or did
+nothing and the reason for the latter was unobservable in the audit trail.
+
+\subsection{A channel that is not aimed at anyone}
+\label{sec:selfdrive}
+
+Every exit described so far is aimed at the listener or triggered by input: saying
+something, singing, drawing, posting, reminding. When nobody is speaking, the only
+remaining options are ``wait'' and ``stay silent'', so a system can look inert despite
+having an urge model. The 2026-11-25 release adds a second, quieter channel
+(\texttt{self\_drive}) whose products are not messages: the agent does something alone,
+writes it down, and only later --- if ever --- mentions it.
+
+\paragraph{Two drive quantities.} Neither is affect; both are about disposition:
+\begin{align}
+b&=\mathrm{clamp}\!\left(\frac{h_{\mathrm{idle}}-1}{8}\right)\cdot\kappa(h),
+\qquad
+c=\mathrm{clamp}\!\left(0.25+0.5\,e_{\mathrm{surprise}}+0.25\,e_{\mathrm{happy}}
++0.1\,\frac{\min(3,m)}{3}\right),
+\label{eq:drive}
+\end{align}
+where $h_{\mathrm{idle}}$ is hours since the last user message, $m$ the number of
+usable items from today, and $\kappa=1.0$ for 08:00--18:00 (the owner is in class),
+$0.55$ for 18:00--23:00, and $0.7$ otherwise. The score is $\max(b,c)$; it must exceed
+$0.45$ and then passes a release test with probability $\min(0.8,\,0.8\cdot\max(b,c))$,
+so crossing the threshold raises the odds rather than issuing a command. A recent action
+multiplies both quantities by $0.55$ for three hours, which keeps the channel from
+firing twice in a row even when the hard interval gate would allow it.
+
+\paragraph{Five actions, none of them public.} The catalogue is deliberately ordinary:
+write a private note (30--80 characters), reduce today to three lines, follow one item
+from today for 60--120 characters, leave tomorrow one small thing to do, or pick the
+sticker that best matches the current mood (a choice over labels, not a generation).
+Material comes from the consolidated episodes of the day, so the channel cannot invent a
+life it did not have.
+
+\paragraph{Gates.} Three gates apply, in order: a time window of 09:00--23:30, at most
+four actions per day, and at least ninety minutes between them. A material gate drops
+any action whose input is empty rather than letting the model improvise; a content gate
+rejects anything under 20 or over 160 characters, anything containing an internal term
+(``architecture'', ``memory bank'', ``parameter'', ``tool'', ``prompt''), and any
+self-identification as a model. A rejection is logged and the day's quota is not spent.
+
+\paragraph{Ledger and write-back.} Each accepted action appends a row to a local ledger
+(timestamp, action, text, both drive values) and is frozen into the memory bank as a
+committed episode with importance $0.4$ and a one-line summary. The second step is what
+makes the channel observable in behaviour rather than only in logs: weeks later the
+episode can be retrieved and the agent can say, truthfully, that it spent an afternoon
+doing something on its own. The ledger is append-only and human-readable; it is the
+audit trail for a claim that would otherwise be unverifiable from the outside.
+
+\paragraph{Why this is not another proactive exit.} A proactive message consumes the
+listener's attention and therefore must pass the anchor and permit gates of
+Section~\ref{sec:silence}. A self-initiated action consumes none, so it is gated by
+time and quota instead. The two channels share the state but not the permission logic;
+merging them would either spam the listener or silence the agent's private activity.
+An optional ``ping'' lets an accepted action be sent as one short message, capped at one
+per day and disabled by default; when enabled it still requires a higher drive score
+($\ge0.75$) and respects the 23:00--08:00 quiet window.
+
+\subsection{From idling to studying}
+\label{sec:study}
+
+The five actions of Section~\ref{sec:selfdrive} pass the time; they do not change what the
+system knows. A second kind of offline activity, added in the same release, is allowed to
+write back: each task reads a real internal store, produces a short piece of text, and
+commits the result to a store that later retrieval can reach. ``Learning'' is defined
+operationally here --- a change in the store, not a longer diary --- and the five tasks
+differ in which store they touch.
+
+\begin{itemize}
+\item \textbf{Cross-check.} Two non-core facts with different predicates are sampled and
+compared. The output has a fixed two-line form, a verdict (``contradicts'' or
+``connected'') and a consequence (``so: \dots''), and the consequence is committed as a new
+fact with importance $0.45$. Contradiction between entries is thus represented as a
+third entry rather than by silently overwriting either of the first two.
+\item \textbf{Lookup.} From the last three days of verbatim dialogue, the task extracts
+candidate terms --- Latin tokens and quoted Chinese nouns --- rejects any term that already
+occurs in the fact bank, and explains the survivor in 40--80 characters with one sentence
+of the agent's own opinion. The result is stored as a fact whose predicate is the term.
+\item \textbf{Debrief.} The strongest negative episode of the day (tag in
+\texttt{sad}/\texttt{angry}/\texttt{fear}) is reopened: the agent reads its own summary and
+writes a 40--80 character annotation. The annotation is committed as a \emph{separate}
+episode; no weight, importance or retention value of the original is modified. This is the
+one place where the design deliberately refuses self-editing: an agent that can lower the
+weight of memories that upset it can talk itself out of ever being wrong.
+\item \textbf{Sandbox.} A filesystem task with a fixed, harmless shape: list the files in a
+dedicated sandbox directory, create one timestamped text file, write two lines, read it
+back, and log the operation. The directory is a leaf under the plugin's own data path;
+nothing outside it is touched. The point is procedural competence --- the difference
+between describing an action and having performed one --- not the artifact.
+\item \textbf{Dialogue with yesterday.} One row of the previous day's ledger is quoted back
+and annotated in 30--70 characters. This is the only task whose material is the agent's own
+prior output, and it is the mechanism by which a stateless model acquires a felt sense of
+having had a yesterday.
+\end{itemize}
+
+Each task is gated by material rather than by schedule: cross-check needs at least twelve
+eligible facts, lookup needs a term that is genuinely absent from the bank, debrief needs a
+strong negative episode from today, dialogue needs a ledger row from yesterday, and the
+sandbox needs only a writable directory. A task whose material is missing is skipped rather
+than improvised, because an invented lesson is worse than no lesson. All five share the
+time window, the daily quota and the minimum interval of the idle channel, and each is
+additionally capped at one run per day, so the four daily slots cannot all be spent
+cross-checking. The content gate is the same one, widened to 15--260 characters, with the
+studied term allowed in the lookup output.
+
+\subsection{Multiplicative decoupling of history and context}
+\label{sec:mult-decoupling}
+
+The action score uses a multiplicative rather than additive combination of the current
+context score and the historical Q-value:
+\begin{equation}
+U = \mathrm{context\_score}\,\bigl(1 + \alpha\,Q_{\mathrm{norm}}\bigr) + \epsilon,
+\label{eq:mult}
+\end{equation}
+where $Q_{\mathrm{norm}}\in[0,1]$ is the normalised historical success rate for the
+behaviour, $\alpha=0.5$ caps the historical contribution at $+50\%$, and $\epsilon$
+is an annealing exploration noise that decays as the behaviour is selected more often.
+
+The additive baseline $U = Q + \beta\,\mathrm{context}$ suffers from scale dominance:
+a behaviour with a long history of successes (large $Q$) wins every turn regardless of
+whether the current context warrants it, because the two terms are on different scales.
+The multiplicative form makes history a \emph{modulator} of the context rather than a
+competitor: the context score is the primary driver, and historical experience only
+adjusts it by a bounded factor. The annealing term prevents cold behaviours from being
+permanently suppressed by the compensation mechanism.
+

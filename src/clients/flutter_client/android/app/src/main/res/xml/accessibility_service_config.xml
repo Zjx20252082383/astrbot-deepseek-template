@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  识海的手：执行小满下发的点击/滑动/全局键/开应用，外加「按需看一眼」。
+  2026-11-24 鑫鑫定的口径：不常开轮询、不主动读屏，只在被叫到时读一次控件文本。
+  所以 canRetrieveWindowContent 打开，但没有事件订阅（eventTypes 只留点击，
+  服务本身不往回调里塞任何读屏逻辑）；不读的时候这个能力就是闲置的。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeViewClicked"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="100" />

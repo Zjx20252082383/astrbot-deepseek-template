@@ -1,0 +1,16 @@
+name: astrbot_plugin_desk_bridge
+display_name: 桌宠桥（桌面 ⇄ QQ 私聊同一条上下文）
+short_desc: 把桌面桌宠发来的话注入 QQ 私聊会话，走完整 pipeline（人设/记忆/上下文都一致），再把回复回传给桌宠显示，并顺带给一个情绪词。
+desc: |
+  桌面桌宠通过 HTTP 调用本插件，插件构造一条「来自 owner 的 QQ 私聊消息」事件，
+  提交到 AstrBot 的事件队列，于是它和鑫鑫在 QQ 里手动发的消息共享同一个 unified_msg_origin、
+  同一份上下文、同一套人设与记忆。
+
+  回复在 on_decorating_result 钩子里被截获：原样回传给桌宠的本地端口（气泡显示），
+  同时让 QQ 那边照常发送（QQ 侧能看到她的回复）。另附一次极短的情绪分类调用，
+  返回 calm/happy/love/... 之一，桌宠据此换表情。
+
+  路由：POST /api/astrbot_plugin_desk_bridge/chat（需 dashboard JWT）
+author: 鑫鑫
+version: 1.0.0
+repo: ""

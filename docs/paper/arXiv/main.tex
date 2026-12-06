@@ -1,0 +1,113 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=0.95in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+
+\graphicspath{{figures/}}
+
+% Slightly tighter leading and paragraph spacing to keep the architecture
+% short version inside the 12--16 page target without cutting content.
+\linespread{0.97}
+\setlength{\parskip}{2pt}
+\captionsetup{font=small,skip=4pt}
+
+\title{\bfseries A Coupled-Dynamics Digital Life Assistant:\\[2pt]
+Personality, Relationship, and Memory as Continuous Internal State}
+
+\author{%
+Shihai Project Team\\
+School of Software, Dalian University of Technology\\
+\texttt{(contact address to be added before submission)}%
+}
+
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Companion-oriented dialogue systems are usually built as a strong language model
+wrapped in a prompt and a vector store. Such systems can produce fluent turns, but
+they cannot answer three questions about their own behaviour: why speak at this
+moment, why about this topic, and why not the next moment. We argue that the missing
+piece is not model capacity but \emph{representation}: motivation, affect, memory and
+task state are not carried as time-indexed variables, so nothing can be scheduled,
+modulated or audited.
+
+This paper describes a companion system whose internal state is an explicit
+six-component vector
+$\mathbf{z}(t)=[\,\mathbf{e}(t),\mathbf{a}(v,t),\boldsymbol{\theta}(t),
+\boldsymbol{\psi},u(t),\mathbf{g}(t)\,]$
+--- a six-dimensional emotion field, per-node memory activation, slow parameters,
+a five-factor personality vector $\boldsymbol{\psi}$ (a fixed prior in the current
+release; the weekly estimator that would let it drift is unbuilt), a scalar urge, and a
+four-dimensional goal vector ---
+evolved on five coupled loops across four time scales. Language generation is
+demoted to an expression layer; every spontaneous action must be traceable to an
+emotion, a recalled memory, an accumulated urge, or a task.
+
+We report five design results. (i) Affect is a first-order relaxation field with
+non-linear source terms, so it neither jumps per turn nor resets across sessions.
+(ii) Memory is a spread-activated graph with two distinct decay mechanisms: activation
+decay modulated by dominant affect, and an Ebbinghaus retention curve driven by
+importance, affective peak and rehearsal count; a separate detail curve shortens what is
+injected as an entry ages, without deleting it, and a recall-confidence ratio marks
+half-reconstructed lines as such. (iii) The big five enter as bounded
+gains on decision points that already exist --- retrieval width, the inhibit floor, the
+reminder lead, the urge rate, the relationship advance rate, the cold-shoulder increment,
+and the negative-affect extinction --- so seven landings cover five traits and no trait is promoted to a state
+dimension; the dynamics kernel and its stability region are unchanged, and the weekly
+trait estimator with its human calibration stays unbuilt, which we state rather than
+conceal. The relationship model that one of these landings sits in is implemented and
+simulated but not served by the current release, and we report it as future work. (iv) The action space is a scored policy over
+twelve foreground behaviours and 75 language-model tools (72 at the frozen cost snapshot, 19 dispatched per turn), gated
+by an urge threshold and a separate release permit, so crossing a threshold does not by
+itself cause a message. (v) Activity aimed at nobody is a separate channel: idle actions
+are gated by a time window and a daily quota and are never sent, and five offline-study
+tasks read the fact bank, the verbatim archive and the agent's own ledger and commit their
+results back into the same stores, so ``learning'' is a change in memory rather than a
+longer diary.
+
+The implementation passes 16 of 16 numerical checks (integral consistency,
+boundedness over 200 simulated hours, and parameter sensitivity below 30\,\% for
+$\pm$20\,\% perturbation); over a 10{,}000-decision replay its behavioural fault rate
+falls from 1.54 in the additive-urge baseline to 0.00, while a model-external residual
+of 0.065 --- phrasing jitter and generated-opening quality, outside the differential
+model --- has no baseline counterpart and is therefore reported rather than compared.
+The deployment held 662 facts (59 core) and 159 committed episodes at the 2026-11-25
+snapshot, up from the 485 facts of the 13.7-day audit point, each fact
+carrying an \texttt{owner} layer, a sender-derived \texttt{subject} and a private or
+shared \texttt{scope}; the audit reports what this data supports and what it cannot,
+rather than extrapolating a leak rate from one shared case.
+
+\vspace{0.6em}
+\noindent\textbf{Keywords:} companion agents; coupled dynamics; personality modelling;
+proactive behaviour; memory decay; behaviour consistency
+\end{abstract}
+
+\input{sections/s1_intro}
+\input{sections/s2_problem}
+\input{sections/s3_state}
+\input{sections/s4_emotion}
+\input{sections/s5_memory}
+\input{sections/s6_personality}
+\input{sections/s7_policy}
+\input{sections/s8_architecture}
+\input{sections/s9_evaluation}
+\input{sections/s10_cost}
+\input{sections/s11_limitations}
+\input{sections/s12_conclusion}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

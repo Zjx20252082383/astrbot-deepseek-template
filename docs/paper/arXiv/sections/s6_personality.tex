@@ -1,0 +1,459 @@
+\section{Personality, Self-Regulation and Relationship}
+\label{sec:personality}
+
+\subsection{Big five as the slowest variable}
+
+$\boldsymbol{\psi}=(O,C,E,A,N)\in[0,1]^5$ drifts monthly. What matters for an
+implementable model is not the taxonomy but, for each trait in turn, which term reads it
+and where in the deployed code that term is evaluated. The five are taken below in that
+form: one equation and one landing point each, with two traits carrying a second landing
+because their first one is either discrete or bounded above. Every mapping here is bounded
+in code rather than in configuration, monotone in the trait, and a function of
+$\boldsymbol{\psi}$ alone (\S\ref{sec:oc-modulation}); the last condition is what keeps a
+slow variable slow, since a gain that read the current conversation would let one sentence
+rewrite a trait. Table~\ref{tab:landings} lists all seven landings, their bounded maps and
+the module that evaluates each.
+
+
+\paragraph{Openness: retrieval width.} Openness sets how wide the injection window is. The
+number of facts and events admitted, $K_f$ and $K_e$, is scaled by an absolute map,
+\begin{equation}
+K_f,K_e \leftarrow \mathrm{round}\Big(K_f,K_e\cdot
+   \mathrm{clamp}(0.5+1.2\,O,\;0.5,\;1.8)\Big),
+\label{eq:oc-retrieval}
+\end{equation}
+which lands after integration in the retrieval-and-dispatch layer, where the injection
+window is assembled. The base budgets are $K_f=4$ facts and $K_e=6$ events, which is what
+makes the map recomputable from the equation alone: at $O=0.20$ the multiplier is $0.74$
+and $\mathrm{round}(4\cdot0.74)=3$, $\mathrm{round}(6\cdot0.74)=4$ gives three
+facts and four events, the same pair Table~\ref{tab:oc-abl} reports; at the factory
+profile $O=0.55$ the multiplier is $1.16$ and the window admits $5/7$. It is an absolute
+map and not an increment around the factory value, so a default deployment already admits
+one fact and one event more than the increment form did, while an ablation at $O=0.20$
+still measures a switched-off channel. No state
+equation reads it, so it cannot move the spectral radius.
+
+
+\paragraph{Conscientiousness: the inhibit floor.} The floor of the inhibit regime inside
+\texttt{EgoRegulator} is shifted, and the value the permit actually reads is capped on a
+line of its own:
+\begin{equation}
+\begin{aligned}
+\mathrm{floor} &\leftarrow \mathrm{clamp}\big(\mathrm{floor}_{\mathrm{base}}
+   +0.15\,(C-0.45),\;0,\;\rho-0.01\big),\\
+r_{\mathrm{release}} &\leftarrow \min\Big(\max\big(\mathrm{floor},
+   \mathrm{floor}+0.20\min(1,r_{\mathrm{feedback}}/0.30)\big),\;\rho\Big).
+\end{aligned}
+\label{eq:oc-floor}
+\end{equation}
+$\rho=0.50$ is the release permit and $\mathrm{floor}_{\mathrm{base}}$ is $0.30$, raised
+to $0.35$ when $\psi_N\ge0.6$. There are two ceilings and only one of them binds. The
+$0.01$ under the floor keeps the floor itself off the permit line, and it never binds
+over the trait range: the floor tops out at $0.383$ at $C=1$, and at $0.433$ with the
+high-N base. The ceiling that does bind is $\rho$ itself, applied to the value the permit
+compares --- the feedback term adds up to $0.20$ to the floor and the sum is capped at
+$0.500$. Reaching that ceiling is not permission: at $C\ge0.45$ the capped value sits at
+exactly $0.500$, equal to $\rho$ rather than below it, and the intent is still held back,
+because the release test is $r_{\mathrm{release}}>\rho$ and equality counts as
+suppression. The channel therefore moves the suppressed value from $0.432$ at $C=0$ to
+$0.500$ at $C\ge0.45$ and crosses $\rho$ at no trait value
+(Table~\ref{tab:oc-abl}).
+
+
+\paragraph{Conscientiousness, second landing: the reminder lead.} The same trait also
+gates a discrete decision outside the differential core, because a promise is handled by a
+timer rather than by a relaxation term. The commitment ledger opens its reminder window at
+\begin{equation}
+t_{\mathrm{lead}}=\max(0.25,\;2.0-0.6C)\ \text{hours}
+\label{eq:oc-lead}
+\end{equation}
+before a due time, so $C=0.45$ writes $1.73$\,h where the ledger formerly wrote a fixed
+$2$\,h. The due time itself is never moved: a due time is what the user said rather than a
+parameter of the system. The two C channels share no term, so pinning one to its factory
+value leaves the other live.
+
+\paragraph{Extraversion: the urge rate.} Extraversion is the factor $(0.5+0.5E)$ on the
+urge rate of Equation~\ref{eq:urge}, and it lands in the urge integrator. It shortens the
+time to threshold rather than raising the ceiling: whenever $g_{\mathrm{int}}$ scales the
+rate, $T_{\mathrm{acc}}$ is divided by the same factor, so
+$u_{ss}\propto g_{\mathrm{int}}T_{\mathrm{acc}}$ is conserved (invariant I2 below).
+Without that carry a high-E profile would accumulate urges faster, and the extra speech
+would read as needling rather than as sociability.
+
+\paragraph{Agreeableness: relationship build-up.} Agreeableness enters relationship
+build-up as $k_A=0.5+0.5A$ in Equation~\ref{eq:rel-update}, and lands in
+\texttt{mind/relationship.py}. It modulates speed, not the asymptote: every profile
+converges to the same $R_{\mathrm{target}}$, and the measured contacts needed to reach
+$R=0.5$ run $10/9/8/8/7$ across $A=0.1$ to $0.9$ (Table~\ref{tab:rel}).
+
+\paragraph{Agreeableness, second landing: the cold-shoulder increment.} Cold-shoulder
+handling adds an increment $\Delta$ to the gate, and the trait scales it as
+$\Delta\leftarrow\Delta\cdot(1-0.4A)$, so at the factory profile $A=0.70$ the increment
+falls from $0.20$ to $0.144$. The recovery step is deliberately left unmodulated: a trait
+that makes a missed reply matter less must not also make the exit slower, or the two
+effects cancel inside one gate and neither is ablatable.
+
+\paragraph{Neuroticism: negative-affect extinction.} Neuroticism scales how long negative
+affect lasts. One shared multiplier, $\tau(1+N)$, stretches the decay of fear, sadness and
+anger, giving a half-life ratio of $1.786$ between $N=0.8$ and $N=0$ on the fear channel
+(check C08). It lands in the emotion field's per-dimension decay, the same table that
+supplies every other half-life in \S\ref{sec:emotion}. Until this revision the multiplier
+reached fear alone, so anger decayed at the factory rate whatever the profile.
+
+\begin{table}[t]
+\centering
+\caption{The seven trait landings over five traits: the decision point each trait reads,
+the bounded map applied there, and the module that evaluates it. Two traits carry a second
+landing because their first is either discrete or bounded above.}
+\label{tab:landings}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.1cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule
+Trait & Landing point & Map & Module / class \\
+\midrule
+$O$ & Retrieval width (fact/event budget) & $K_f,K_e\leftarrow\mathrm{round}(K_f,K_e\cdot\mathrm{clamp}(0.5+1.2O,0.5,1.8))$; base $4/6$ & Behaviour plugin, memory retrieval \\
+$C$ & Inhibit floor & $\mathrm{floor}\leftarrow\mathrm{clamp}(\mathrm{floor}_{base}+0.15(C-0.45),0,\rho-0.01)$ & Core plugin, \texttt{EgoRegulator} \\
+$C$ & Reminder lead & $t_{\mathrm{lead}}=\max(0.25,2.0-0.6C)$ h & Behaviour plugin, commitment ledger \\
+$E$ & Urge accumulation rate & factor $(0.5+0.5E)$ on the base rate & Core plugin, \texttt{UrgeEngine} \\
+$A$ & Relationship advance rate & $k_A=0.5+0.5A$ & Relationship module (simulated, not served) \\
+$A$ & Cold-shoulder increment & $\Delta\leftarrow\Delta(1-0.4A)$ & Core plugin, \texttt{AdaptEngine} \\
+$N$ & Negative-affect extinction & $\tau\leftarrow\tau(1+N)$ on fear/sad/angry & Core plugin, \texttt{EmotionField} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{What the five landings do and do not establish.} A default deployment does not
+exercise all five equally. The openness map is live at $O=0.55$ and admits one fact and one
+event more than the increment form did; the conscientiousness floor sits exactly at its
+previous value there and separates only inside the negative-feedback branch. Before this
+revision openness and conscientiousness were stored, displayed and persisted while no
+judgement path read them --- a trait that appears in an interface and changes nothing is
+indistinguishable from a decorative one, and inferring influence from its presence on a
+slider is an attribution error. The fourth constraint the specification did not have ---
+exact neutrality at the factory value, so that switching a channel off is a clean ablation
+rather than a re-tuning --- turned out to be a trap, for the reason recorded in
+\S\ref{sec:oc-modulation}: with $\boldsymbol{\psi}$ static at runtime, neutrality at the
+factory value is neutrality \emph{permanently}. It is retained for C and dropped for O.
+
+\subsection{The rules every landing obeys}
+\label{sec:oc-modulation}
+
+Two routes are rejected before the equations rather than after them, for all five
+traits alike. Promoting a trait to a state dimension puts it into the mutual-excitation
+matrix and forces the sixteen checks, the stability region and every ablation to be rebuilt
+against a new vector field; leaving the trait inert keeps it decorative. The third route
+keeps the trait in $\boldsymbol{\psi}$ and lets it act through a bounded gain on a
+decision point that already exists, and it is the route this section takes: seven
+landings over five traits, each written out in \S\ref{sec:personality}. The choice is
+defensible on theory rather than on effort: a trait is a disposition, not a moment, so a
+disposition that modulates a decision is right even though it never appears as a
+coordinate.
+
+
+\paragraph{Three constraints on every gain.} A mapping must be bounded (the code clamps
+it, and configuration cannot widen the clamp), monotone in the trait, and read
+$\boldsymbol{\psi}$ only. The last constraint is what keeps the slow variable slow: a
+gain that depended on the current conversation would let one sentence rewrite a trait.
+
+\paragraph{No shared decision points.} Two traits may not write the same term with
+opposing signs: one raising an action's strength while another lowered the same gate would
+cancel inside one scalar and leave neither ablatable. The seven landings respect that rule,
+and the one term written by two traits is declared rather than hidden. $\psi_N$ switches
+the inhibit floor's base between $0.30$ and $0.35$ at $\psi_N=0.6$, and $\psi_C$ shifts
+that base continuously (Eq.~\ref{eq:oc-floor}); the two moves are same-signed --- more
+neuroticism and more conscientiousness each raise the suppressed value --- so they
+reinforce rather than cancel, and each stays ablatable with the other pinned at its factory
+value. Every other landing sits on a term no other trait touches: the retrieval budget, the
+reminder lead, the urge rate, the relationship advance rate, and the cold-shoulder
+increment.
+
+
+\paragraph{Why openness lands on retrieval and conscientiousness on the inhibit floor.}
+The remaining five landings sit on terms whose ownership is structural and needs no
+argument: the urge rate, the reminder lead, the relationship advance rate, the
+cold-shoulder increment and the affect half-life each already read one trait, and none
+of them is shared. The two landings that needed a decision are these. The
+OpenAI-compatible provider used in production never passes a sampling temperature, so no
+plugin can move it, and only the Gemini source exposes one. Retrieval width is the better
+target in any case: openness is a disposition towards broader association, and the number
+of facts and events admitted into the injection window is its observable counterpart,
+whereas temperature is a property of the sampler and not of the trait. Conscientiousness
+cannot take the release threshold either, because agreeableness already tilts that term:
+two traits on one scalar cancel each other and leave neither ablatable. Moving C onto the
+inhibit-regime floor keeps the two traits on separate decision points, which is the rule
+stated above.
+
+
+\paragraph{One landing was inert until an ablation found it.} The first form of the
+conscientiousness mapping read
+$\mathrm{inhibit}=\max(\mathrm{floor},\,0.30+0.20\min(1,r_f/0.30))$: the second term is
+anchored to a constant instead of to $\mathrm{floor}$, so for $r_f\ge0.30$ it returns
+$0.5$ whatever $C$ is. Three $C$ values producing one $r_{\mathrm{release}}$ is what
+exposed it. The corrected form is the second line of Eq.~\ref{eq:oc-floor}, and
+Table~\ref{tab:oc-abl} reports what it does.
+
+
+\begin{table}[t]
+\centering
+\caption{Ablation of the two landings a scalar replay can isolate --- retrieval width and
+the inhibit floor --- run against the deployed modules
+(\texttt{scripts/psi\_oc\_selftest.py}; both mappings are deterministic, so no seed is
+involved). The openness row applies the absolute map $0.5+1.2\,O$ to base budgets of four
+facts and six events, so the factory profile already admits one fact and one event more
+than the increment form admitted. The conscientiousness row moves the value the release
+permit reads: no $C$ value crosses $\rho=0.5$, and at $C\ge0.45$ the value sits exactly on
+the permit line, which still suppresses, so the channel never turns suppression into
+release. The conscientiousness rows hold $O$ at its factory value, so their retrieval
+column is constant by construction and the trait moves only the gate. The other three
+landings are evidenced outside this replay --- agreeableness in
+Table~\ref{tab:rel}, neuroticism in check C08, extraversion in the urge-conservation
+argument of invariant I2.}
+\label{tab:oc-abl}
+
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Landing & Trait value & Facts/events admitted & Inhibit value / floor \\
+\midrule
+O & $O=0.20$ & 3 / 4 & --- \\
+   & $O=0.40$ & 4 / 6 & --- \\
+   & $O=0.55$ (factory) & 5 / 7 & --- \\
+   & $O=0.70$ & 5 / 8 & --- \\
+   & $O=1.00$ & 7 / 10 & --- \\
+C & $C=0.00$ & 5 / 7 & 0.432 (floor 0.233) \\
+   & $C=0.20$ & 5 / 7 & 0.463 (floor 0.263) \\
+   & $C=0.45$ (factory) & 5 / 7 & 0.500 (floor 0.300) \\
+   & $C=0.80$ & 5 / 7 & 0.500 (floor 0.352) \\
+   & $C=1.00$ & 5 / 7 & 0.500 (floor 0.383) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Slow dynamics.} The traits are re-estimated weekly from logs, never from a
+language model scoring its own behaviour:
+\begin{align}
+\hat\varphi_O &= \sigma\big(0.35 H_{\text{topic}}+0.30 q_{\text{rate}}
++0.25 n_{\text{new\_ent}}+0.10 s_{\text{spread}}-0.50\big),
+\label{eq:phi-o}\\
+\hat\varphi_C &= \sigma\big(0.40 r_{\text{task}}+0.30(1-\tau_{\text{lat}})
++0.30\,cov_{\text{fact}}-0.45\big),
+\label{eq:phi-c}
+\end{align}
+where $H_{\text{topic}}$ is the entropy of the seven-day topic distribution,
+$q_{\text{rate}}$ the question rate, $n_{\text{new\_ent}}$ the new-entity rate,
+$r_{\text{task}}$ task completion, $\tau_{\text{lat}}$ the normalised reminder-to-reply
+delay, and $cov_{\text{fact}}$ the share of assertions carrying a source. Two
+regressors are read from behaviour rather than from inputs: $s_{\text{spread}}$ is the
+mean hop count actually observed in retrieval, and $cov_{\text{fact}}$ the share of
+assertions that arrived with a source. An estimator of inputs alone would describe the
+conversation, not the character.
+
+\begin{equation}
+\boldsymbol{\psi}_{k+1}=\Pi_{[0.1,0.9]}\Big(\boldsymbol{\psi}_k
++\eta_k(\hat{\boldsymbol{\varphi}}_k-\boldsymbol{\psi}_k)\Big),\qquad
+\eta=0.02\ \text{per week}.
+\label{eq:psi-update}
+\end{equation}
+Three rules make this auditable. A week under 30 messages freezes the update. No
+stochastic perturbation is added: dropping noise exploration costs coverage and buys
+exact replay under a fixed seed, the precondition for the audit in
+Section~\ref{sec:eval}. Each update writes one \texttt{psi\_update} record with old
+value, new value, both estimates and sample count.
+
+\paragraph{Calibration protocol.} The weights above are priors. Two stages are
+specified: twenty real conversations rated by three judges on a 1--7 scale for ``how
+open'' and ``how conscientious the speaker appeared'', averaged and mapped to
+$[0,1]$; then the weights fitted by minimising
+$\sum(\hat\varphi-\varphi^{\text{human}})^2$ under sign and bound constraints, with
+Spearman $\rho$ and MSE reported. $\rho>0.6$ is the retention threshold. \textbf{Not
+run}, so the weights remain priors.
+
+\paragraph{Four invariants.} \textbf{I1} every gain is clamped in code and the clamp is
+not configurable. \textbf{I2} urge is conserved: $u\leftarrow\min(u,3.0)$ and
+$T_{\text{acc}}\leftarrow T_{\text{acc}}/g_{\mathrm{int}}$ whenever $g_{\mathrm{int}}$
+scales the rate, leaving $u_{ss}\propto g_{\mathrm{int}}T_{\text{acc}}$ unchanged
+without this product conservation a high O makes urges accumulate faster and proactive
+speech becomes harassment. \textbf{I3} the release threshold cannot deadlock. The
+comparison threshold is
+$\min(\theta_{\mathrm{adapt}}+\delta r_{\mathrm{delay}},\,U_{\mathrm{CEIL}}-0.01)$ with
+$U_{\mathrm{CEIL}}$ equal to the urge ceiling of $3.0$, so an accumulator pinned at the
+ceiling still strictly exceeds the gate instead of being locked below a threshold it can
+never reach. An earlier draft specified a separate escape valve that lowered the
+threshold by 30\,\% after three unanswered windows; the implementation contains no such
+valve, and the clamp delivers the same guarantee with one fewer moving part. A
+trait-dependent offset $\theta_{\mathrm{rel}}=\theta_0+\kappa_C(C-0.5)+\kappa_N(N-0.5)$
+was specified in the same draft and is likewise absent: C reaches the decision through
+the inhibit floor instead, which is why the conscientiousness floor duplicates no term
+that N already owns.
+\textbf{I4} privacy is not relaxed: none of the seven landings touches whether the
+two-layer gate applies, so crossing-subject edges stay forbidden at any trait value;
+this needs a regression test, not a comment.
+
+
+\paragraph{Stability.} None of the seven landings reaches a state equation; all act after
+integration, so they perturb decisions without changing the vector field and cannot move
+the spectral radius.
+
+
+\paragraph{Scope.} The weekly estimator and its calibration remain specification; neither
+exists in code, and no numerical result elsewhere in this paper depends on them. All seven
+landings are bounded and monotone, and none can move the spectral radius, because all act
+after integration rather than on the state equation. Two of the seven are exercised by
+the scalar replay in Table~\ref{tab:oc-abl}; the other five are evidenced by the readings
+named in that table's caption, not by an ablation of their own.
+
+
+\paragraph{One anchor kept, one dropped.} Both landings were first written as increments
+anchored at the factory value --- useful as an ablation switch, and a trap once
+$\boldsymbol{\psi}$ turned out to be static at runtime, because neutrality at the factory
+value is then neutrality permanently; openness was re-anchored to the absolute map of
+Eq.~\ref{eq:oc-retrieval}, while conscientiousness keeps the neutral form and separates
+values only below the factory point.
+
+
+\subsection{Crossing a threshold is not permission to speak}
+
+Urge and release are separate. $u(t)$ exceeding the effective threshold means ``this
+intent is strong enough to compete''; a release permit is then computed by
+\texttt{EgoRegulator.release\_permission}, whose inputs are $u$, the effective threshold,
+the ceiling, a conflict flag, the feedback ratio $r_{\mathrm{feedback}}$, the unanswered
+streak, $\psi_N$, $\psi_C$, the top-1 memory relevance $r_{\mathrm{top1}}$, and the anchor
+kind. It does \emph{not} read the goal vector, and the cooldown lives one layer out --- a
+suppressed intent is held by \texttt{suppress\_until} in the engine rather than by the
+permit itself --- so the closest thing to ``recent send history'' inside the permit is the
+streak. Behaviour fires only when both hold. This two-stage gate exists
+because a single threshold makes the system either mute or chatty as soon as the
+accumulation rate is mis-tuned; separating them lets the rate and the permission be
+adjusted independently.
+
+\subsection{Relationship strength: a slow variable held for the next release}
+\label{sec:rel}
+
+This subsection reports a module that is implemented and simulated but not served by the
+current release. We keep it as future work rather than as a result, and record it here
+because agreeableness has a second landing inside it: without this section the trait would
+appear to land only on the gate.
+
+The earlier implementation had a scalar \texttt{g\_relation}: it rose after any
+interaction and fell during silence, without distinguishing with whom or how deeply.
+It answered ``do I want to maintain contact right now'', not ``how strong is this
+relationship''. Numerically these can be opposite: a contact who says ``have you eaten''
+every day keeps the scalar high, while a friend last spoken to at 3\,a.m. six months ago
+has long since dropped to the floor even though the relationship is intact.
+
+
+\paragraph{What runs, and what has not run.} The breadth/depth model is not a
+specification: it is implemented in \texttt{mind/relationship.py}, and the simulation
+harness loads that file by path rather than a parallel replica, so Table~\ref{tab:rel}
+reports the shipped module. What is absent is deployment --- the serving engine is an
+earlier build that predates the module, no \texttt{relations.json} has been written by the
+live instance, and the scalar path described above is what actually serves traffic. These
+readings therefore characterise a module ready to deploy, with no production evidence
+behind it. Everything else this paper describes --- the emotion field, both decay
+mechanisms, the urge integrator, the two-stage gate and the retrieval-and-dispatch layer
+--- runs in the same live instance that served the 13.7-day audit.
+
+
+\paragraph{Breadth and depth.} Social penetration theory decomposes relationship growth
+into breadth (how many topic domains are involved) and depth (how far each domain
+penetrates)~\cite{altman1973social}. Both have observable counterparts:
+\begin{equation}
+\text{breadth}_p=1-e^{-|T_p|/3},\qquad
+\text{depth}_p=1-e^{-n_p^{\mathrm{priv}}/5},
+\label{eq:breadth}
+\end{equation}
+where $|T_p|$ counts topic \emph{categories}, not keywords, and $n_p^{\mathrm{priv}}$
+counts private self-disclosures. The category unit is not a wording issue: keyword
+extraction emits four terms per message, so counting raw terms saturates breadth at
+1.0 after eight ordinary messages and the dimension effectively disappears. Terms are
+therefore collapsed into eight categories (study, work, emotion, family, health, daily
+life, interest, social) before counting.
+
+Topic sets carry a 7-day half-life activity weight, so breadth falls continuously
+rather than only growing; a hard threshold would retire a batch of topics at the same
+instant and produce a step change.
+
+\paragraph{Target.} Strength combines the two dimensions multiplicatively:
+\begin{equation}
+R_{\mathrm{target}}(p)=\text{breadth}_p\left(0.4+0.6\,\text{depth}_p\right).
+\label{eq:rtarget}
+\end{equation}
+The product means breadth sets the ceiling and depth decides whether the ceiling is
+approached. Breadth alone caps at $0.4$; only saturated depth reaches $1.0$. This is the
+numerical difference between ``known for a long time but never confided in'' and
+``friend''. Replacement by a weighted sum is not a stylistic variant: someone with
+twenty superficial topics would score like someone who confides, exactly opposite to
+the theory's prediction.
+
+\paragraph{Advance and decay.} $R$ is a slow variable that steps towards its target at
+each effective contact and decays with time:
+\begin{align}
+R &\leftarrow R + k_A\left(R_{\mathrm{target}}-R\right)\cdot 0.5,
+\label{eq:rel-update}\\
+R &\leftarrow R\cdot 0.5^{\,\Delta t/720\,\mathrm{h}} .
+\label{eq:rel-decay}
+\end{align}
+The decay half-life of 30 days matches the month scale of $\boldsymbol{\psi}$: a
+relationship should outlast a single event. A 15-day half-life (the fact bucket) would
+zero out a friend not contacted for half a year, which contradicts experience; a 90-day
+half-life (the core bucket) would barely register a three-month silence. Thirty days is
+the only defensible value between the two, but it remains \emph{a modelling choice, not a
+calibration result} --- we have no data that could fix this number.
+
+The update is capped at 240\,h of elapsed time. A normal tick is once per minute and
+never approaches this cap; it matters only after a long shutdown. Thirty days of
+downtime does not mean the relationship ended, because the system was not living
+through those days either.
+
+\paragraph{Theory transfer caveat.} Social penetration theory was developed for
+human--human relations, and Fox and Gambino explicitly caution against transferring
+it wholesale to human--robot interaction~\cite{fox2021relationship}, in part because
+a machine does not persist or search its own history the way a person does ---
+precisely the deficit this paper tries to repair. We therefore adopt only its
+breadth/depth distinction, and we adopt it as a \emph{descriptive typology} for the
+state variables rather than as a predictive claim about how relationships develop.
+The two terms are used in the sense the same review restates: breadth is ``the range
+of topics or categories that comprise the self'', depth ``the beliefs and values
+that are central to the self''~\cite{fox2021relationship}. $R$ is a compression of
+interaction history, not a claim that the system feels close to anyone.
+
+\begin{table}[t]
+\centering
+\caption{Five properties of the breadth/depth edge model in \texttt{mind/relationship.py},
+loaded directly by the simulation harness (seed 20261110). The module is not in the serving
+path, so these readings characterise the module that a later release would run, not
+production.}
+\label{tab:rel}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{6.0cm}%
+>{\raggedright\arraybackslash}X@{}}
+\toprule
+Property & Reading \\
+\midrule
+Depth effect: 30 contacts, surface only vs.\ one disclosure every 3 & $R$ 0.2528 $\to$ 0.5791 (ratio 2.29) \\
+Agreeableness: contacts needed to reach $R=0.5$ at $A=0.1/0.3/0.5/0.7/0.9$ & 10 / 9 / 8 / 8 / 7, monotone non-increasing \\
+Saturation: 60 contacts, full topics, full disclosure & rises monotonically to 0.6321, never exceeds 1.0 \\
+Decay: after 240\,h & matches $0.5^{240/720}$ digit for digit (error 0.0) \\
+Separation: 20 messages with disclosure vs.\ 3 greetings from a stranger & 0.6319 vs.\ 0.0918 (6.9$\times$) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The five properties together show that the implemented equation behaves as the theory
+predicts: depth can pull $R$ past the surface ceiling; agreeableness changes speed but not
+the asymptote (all profiles converge to the same $R_{\mathrm{target}}$, and the asymptotic
+compression shrinks the ratio to about 1.20, which is why we measure contacts-to-threshold
+rather than $R$ at a fixed time); decay is exactly exponential; and separation by person
+is effective. Whether the criterion and taxonomy behind these edges measure what they
+claim is treated with the other measurement limits in Section~\ref{sec:limitations}.
+
+
+\paragraph{How the channel separation is verified.} Because breadth and depth enter the
+state vector as separate channels and rejoin only in the target, their contributions are
+separable by ablation: with $R_{\min}$, $R_{\mathrm{GATE}}$ and $\gamma$ held fixed, drive
+the target from topics alone, from disclosure alone, and from neither. The two active arms
+differ in rise slope and in cap; the idle arm pins $R$ at the floor. Rows one and five of
+Table~\ref{tab:rel} are the two active arms --- a 2.29$\times$ gain from depth over the
+surface ceiling, and a 6.9$\times$ separation between a disclosing partner and a stranger.
+The idle arm follows from the same target expression and has not been dumped as a
+separate trace; it is the remaining arm of the design just described.

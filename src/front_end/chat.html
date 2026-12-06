@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>小满</title>
+<style>
+:root{
+  /* 与 识海心智观测台 同一套变量名与取值：浅底、冰蓝、青，数字用等宽。
+     两份页面共用一套视觉语言，评委来回切时不会觉得是两个产品。 */
+  --void:#eef2fc; --panel:#ffffff; --panel2:#f6f9ff;
+  --ice:#4f7fd6; --ice-dim:#8aa3d4; --cyan:#2fa89e; --silver:#4a5f92;
+  --text:#2f4070; --dim:#7d8db8; --warn:#d9843f; --err:#d95757;
+  --line:rgba(90,120,200,.22); --line-soft:rgba(90,120,200,.12);
+  --mono:"JetBrains Mono","Cascadia Mono",Consolas,"Courier New",monospace;
+  --serif:"Songti SC","SimSun","Noto Serif CJK SC",serif;
+  --sans:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+  /* 聊天页专用：己方气泡用冰蓝实色，对方用白卡描边 */
+  --mine:#4f7fd6; --mine-ink:#ffffff;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{
+  background:var(--void); color:var(--text);
+  font-size:15px; line-height:1.55; font-family:var(--sans);
+  display:flex; flex-direction:column; overflow:hidden;
+}
+header{
+  flex:0 0 auto; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;
+  background:linear-gradient(180deg,#ffffff,#f4f8ff);
+  border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px;
+  box-shadow:0 1px 0 rgba(90,120,200,.06);
+}
+/* AVATAR_START */
+.avatar{
+  position:relative;width:42px;height:42px;border-radius:50%;flex:0 0 auto;overflow:hidden;
+  background:#e8f0fb url(/assets/avatars/bot.png) center/cover no-repeat;
+  box-shadow:0 2px 10px rgba(79,127,214,.18),0 0 0 1px rgba(255,255,255,.9);
+  cursor:pointer;
+}
+.avatar::after{
+  content:"✎";position:absolute;right:-1px;bottom:-1px;width:16px;height:16px;border-radius:50%;
+  display:grid;place-items:center;font-size:9px;line-height:1;color:#fff;background:var(--ice);
+  box-shadow:0 1px 4px rgba(79,127,214,.35);
+}
+/* AVATAR_END */
+.who{flex:1 1 auto;min-width:0}
+.who b{display:block;font-size:16.5px;letter-spacing:.8px;font-family:var(--serif);color:var(--text)}
+.who span{display:block;font-size:11.5px;color:var(--dim);margin-top:1px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sw{
+  flex:0 0 auto;display:flex;align-items:center;gap:7px;font-size:12px;color:var(--silver);
+  background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 11px;
+}
+.sw input{display:none}
+.dot{width:34px;height:19px;border-radius:999px;background:#dde6f7;position:relative;transition:.2s}
+.dot::after{content:"";position:absolute;top:2.5px;left:2.5px;width:14px;height:14px;border-radius:50%;
+  background:#a9b8d6;transition:.2s}
+.sw input:checked + .dot{background:rgba(47,168,158,.22)}
+.sw input:checked + .dot::after{left:17.5px;background:var(--cyan);box-shadow:0 0 8px rgba(47,168,158,.55)}
+
+#list{flex:1 1 auto;overflow-y:auto;padding:14px 12px 8px;scroll-behavior:smooth}
+/* 纵向排列：时间在上、气泡在下。头像单拎出来放在气泡外侧，不和气泡长在一起 */
+.row{display:flex;flex-direction:column;margin:12px 0;gap:5px;align-items:flex-start;width:100%}
+.row.me{align-items:flex-end}
+/* 我的头像在气泡右侧、她的在左侧：外层已经给了对齐方向，
+   这里必须是普通 row，否则 row-reverse 会把她/我的头像挤到内侧去。 */
+.line{display:flex;align-items:flex-start;gap:9px;max-width:100%}
+/* 头像：纯圆、无白卡框，只有一圈极淡的高光和一点投影，贴着气泡顶边对齐 */
+.eva{width:38px;height:38px;border-radius:50%;overflow:hidden;flex:0 0 auto;margin-top:1px;
+  background:#e8f0fb;
+  box-shadow:0 2px 9px rgba(79,127,214,.18)}
+.eva img{width:100%;height:100%;object-fit:cover;display:block}
+.bub{
+  max-width:76%;padding:9px 13px;border-radius:14px;word-break:break-word;
+  background:var(--panel);border:1px solid var(--line);white-space:pre-wrap;
+  color:var(--text);box-shadow:0 1px 2px rgba(90,120,200,.06);
+}
+.row.me .bub{background:var(--mine);border-color:var(--mine);color:var(--mine-ink);box-shadow:0 2px 6px rgba(79,127,214,.22)}
+.row.bot .bub{border-bottom-left-radius:4px}
+.row.me .bub{border-bottom-right-radius:4px}
+/* 头像在气泡外面了，气泡把左边让出来 */
+.bub{max-width:calc(100vw - 108px)}
+/* 时间戳与观测台的数字同字体：等宽，读起来像仪器读数而不是聊天软件 */
+.time{font-size:10.5px;color:var(--dim);padding:0 3px;flex:0 0 auto;font-family:var(--mono);letter-spacing:.2px}
+.aud{
+  margin-top:7px;display:flex;align-items:center;gap:8px;
+  background:rgba(79,127,214,.10);border:1px solid var(--line-soft);
+  border-radius:10px;padding:5px 9px;font-size:12px;color:var(--silver);
+}
+.aud button{
+  border:0;background:var(--ice);color:#fff;width:26px;height:26px;border-radius:50%;
+  font-size:12px;display:grid;place-items:center;padding:0;cursor:pointer;
+}
+/* 语音消息：QQ 那种一条「语音 ▮▮▮ 3″」，文字折在「转文字」后面 */
+.vmsg{display:flex;align-items:center;gap:9px;min-width:118px}
+.vmsg .vp{
+  border:0;background:rgba(79,127,214,.14);color:var(--ice);
+  width:27px;height:27px;border-radius:50%;font-size:12px;
+  display:grid;place-items:center;padding:0;cursor:pointer;
+}
+.vmsg .vbar{letter-spacing:2px;font-size:12px;color:var(--ice)}
+.vmsg .vsec{font-size:11.5px;color:var(--dim);margin-left:auto}
+/* 表情包：桥接回传的贴纸图，跟着文字一起贴在气泡里 */
+.stk{
+  display:block;max-width:186px;max-height:186px;border-radius:12px;
+  margin:2px 0 6px;background:#fff;
+}
+.vtxt{
+  display:block;margin-top:7px;padding:0;border:0;background:transparent;
+  color:#5B76C9;font-size:11.5px;cursor:pointer;
+}
+.vtrans{
+  margin-top:7px;font-size:13px;line-height:1.6;color:var(--text);
+  border-top:1px dashed var(--line-soft);padding-top:6px;
+}
+.typing{color:var(--dim);font-size:13px;padding:6px 14px}
+.typing i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;
+  background:var(--ice-dim);animation:bl 1.1s infinite}
+.typing i:nth-child(2){animation-delay:.18s}
+.typing i:nth-child(3){animation-delay:.36s}
+@keyframes bl{0%,60%,100%{opacity:.25;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+
+#bar{
+  flex:0 0 auto;display:flex;gap:8px;align-items:flex-end;
+  padding:9px 11px calc(env(safe-area-inset-bottom) + 9px);
+  background:#ffffff;border-top:1px solid var(--line);
+}
+#txt{
+  flex:1 1 auto;min-height:40px;max-height:110px;resize:none;
+  background:var(--panel2);color:var(--text);border:1px solid var(--line);
+  border-radius:18px;padding:10px 13px;font:inherit;font-family:var(--sans);outline:none;
+}
+#txt:focus{border-color:var(--ice);box-shadow:0 0 0 3px rgba(79,127,214,.12)}
+#txt::placeholder{color:var(--dim)}
+.btn{
+  flex:0 0 auto;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);
+  background:var(--panel);color:var(--silver);display:grid;place-items:center;padding:0;font-size:17px;cursor:pointer;
+}
+.btn.send{background:var(--ice);border-color:var(--ice);color:#fff;box-shadow:0 2px 8px rgba(79,127,214,.25)}
+.btn:disabled{opacity:.42}
+.btn.rec{background:var(--err);border-color:var(--err);color:#fff;box-shadow:0 0 0 4px rgba(217,87,87,.14)}
+#sing{
+  flex:0 0 auto;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);
+  background:var(--panel);color:var(--warn);display:grid;place-items:center;padding:0;font-size:16px;cursor:pointer;
+}
+
+#mask{
+  position:fixed;inset:0;background:rgba(47,64,112,.32);backdrop-filter:blur(2px);opacity:0;pointer-events:none;transition:.18s;z-index:5;
+}
+#mask.on{opacity:1;pointer-events:auto}
+#sheet{
+  position:fixed;left:0;right:0;bottom:0;z-index:6;transform:translateY(100%);transition:.22s cubic-bezier(.2,.8,.3,1);
+  background:var(--panel);border-top:1px solid var(--line);border-radius:18px 18px 0 0;
+  padding:14px 14px calc(env(safe-area-inset-bottom) + 16px);
+  box-shadow:0 -8px 28px rgba(47,64,112,.12);
+}
+#sheet.on{transform:translateY(0)}
+#sheet h3{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--ice);letter-spacing:1.4px;font-family:var(--mono)}
+#sheet input{
+  width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+  color:var(--text);padding:10px 12px;font:inherit;font-family:var(--sans);outline:none;margin-bottom:10px;
+}
+#sheet input:focus{border-color:var(--ice)}
+#sheet .opt{
+  width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:11px;
+  color:var(--text);padding:11px 13px;font:inherit;font-family:var(--sans);margin-bottom:8px;display:block;cursor:pointer;
+}
+#sheet .opt:hover{border-color:var(--ice);background:#f0f5ff}
+#sheet .opt small{display:block;color:var(--dim);font-size:11.5px;margin-top:3px}
+#avmask{position:fixed;inset:0;background:rgba(47,64,112,.32);backdrop-filter:blur(2px);
+  opacity:0;pointer-events:none;transition:.18s;z-index:5}
+#avmask.on{opacity:1;pointer-events:auto}
+#avsheet{
+  position:fixed;left:0;right:0;bottom:0;z-index:6;transform:translateY(100%);
+  transition:.22s cubic-bezier(.2,.8,.3,1);background:var(--panel);
+  border-top:1px solid var(--line);border-radius:18px 18px 0 0;
+  padding:14px 14px calc(env(safe-area-inset-bottom) + 16px);
+  box-shadow:0 -8px 28px rgba(47,64,112,.12)}
+#avsheet.on{transform:translateY(0)}
+#avsheet h3{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--ice);
+  letter-spacing:1.4px;font-family:var(--mono)}
+.avrow{display:flex;gap:12px}
+.avcard{flex:1 1 0;background:var(--panel2);border:1px solid var(--line);border-radius:14px;
+  padding:12px 10px;display:flex;flex-direction:column;align-items:center;gap:7px}
+.avcard .ring{width:72px;height:72px;border-radius:50%;overflow:hidden;background:#e8f0fb;
+  box-shadow:0 2px 10px rgba(79,127,214,.18),0 0 0 1px rgba(255,255,255,.9);cursor:pointer}
+.avcard .ring img{width:100%;height:100%;object-fit:cover;display:block}
+.avcard .cap{font-size:12px;color:var(--silver)}
+.avcard .ops{display:flex;gap:6px}
+.avcard .ops button{border:1px solid var(--line);background:var(--panel);color:var(--silver);
+  border-radius:9px;padding:5px 9px;font-size:11.5px;font-family:var(--sans);cursor:pointer}
+.avcard .ops button:hover{border-color:var(--ice);color:var(--ice)}
+.avhint{font-size:11.5px;color:var(--dim);margin-top:11px;line-height:1.5}
+#toast{
+  position:fixed;left:50%;bottom:88px;transform:translate(-50%,10px);z-index:9;
+  background:var(--panel);border:1px solid var(--line);color:var(--text);
+  font-size:13px;padding:8px 14px;border-radius:11px;opacity:0;pointer-events:none;transition:.2s;max-width:84vw;
+  box-shadow:0 6px 20px rgba(47,64,112,.16);
+}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+/* 滚动条也统一：细、冰蓝、半透明 */
+#list::-webkit-scrollbar{width:6px}
+#list::-webkit-scrollbar-thumb{background:rgba(79,127,214,.26);border-radius:3px}
+#list::-webkit-scrollbar-track{background:transparent}
+
+</style>
+</head>
+<body>
+<header>
+  <div class="avatar" id="avBot" title="点头像可以换"></div>
+  <div class="who">
+    <b>小满</b>
+    <span id="mood">在这儿呢</span>
+  </div>
+</header>
+
+<div id="list"></div>
+
+<div id="bar">
+  <button class="btn" id="mic" title="按住说话">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/>
+    </svg>
+  </button>
+  <textarea id="txt" rows="1" placeholder="跟小满说点什么…"></textarea>
+  <button class="btn send" id="send" title="发送">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 12l16-8-6 16-3-6-7-2z"/>
+    </svg>
+  </button>
+  <button id="sing" title="唱歌">♪</button>
+</div>
+
+<div id="mask"></div>
+<div id="sheet">
+  <h3>想听什么</h3>
+  <input id="lyric" placeholder="歌词或歌名，留空就自己编两句">
+  <button class="opt" data-k="sing">它自己唱<small>清唱几句，不用伴奏</small></button>
+  <button class="opt" data-k="cover">我唱，换它的音色<small>选一段你唱的歌，换成小满的声音</small></button>
+</div>
+<div id="avmask"></div>
+<div id="avsheet">
+  <h3>换头像</h3>
+  <div class="avrow">
+    <div class="avcard" data-who="bot">
+      <div class="ring" data-pick="bot"><img id="avPrevBot" alt=""></div>
+      <span class="cap">她</span>
+      <div class="ops"><button data-pick="bot">从相册选</button></div>
+    </div>
+    <div class="avcard" data-who="me">
+      <div class="ring" data-pick="me"><img id="avPrevMe" alt=""></div>
+      <span class="cap">我</span>
+      <div class="ops"><button data-pick="me">从相册选</button></div>
+    </div>
+  </div>
+  <div class="avhint">选一张图，会自动居中裁成方形、压到 512 像素再传；换完气泡里的头像一起变，顶上也跟着换。</div>
+</div>
+<input type="file" id="avFile" accept="image/*" hidden>
+<div id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const list=$('#list'), txt=$('#txt'), toastEl=$('#toast');
+let sending=false, audioEl=null;
+
+function toast(m){toastEl.textContent=m;toastEl.classList.add('on');clearTimeout(toast.t);
+  toast.t=setTimeout(()=>toastEl.classList.remove('on'),2400);}
+function now(){return new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});}
+// 历史消息带真实 ts（秒），只有缺 ts 的才回落到"现在"。
+// 之前 add() 一律用 now()，导致打开 app 时所有历史都被打成同一个时刻。
+function fmtTs(ts){
+  if(ts===undefined||ts===null||ts==='') return now();
+  var n=+ts;
+  if(!isFinite(n)||n<=0) return now();
+  if(n<1e12) n*=1000;                       // 秒 → 毫秒
+  var d=new Date(n);
+  function p(x){return (x<10?'0':'')+x;}
+  var hm=p(d.getHours())+':'+p(d.getMinutes());
+  // 跨天的记录要看得出来是哪天，否则一排「09:20」分不清是今天还是上周
+  var today=new Date(), y=new Date(Date.now()-86400000);
+  if(d.toDateString()===today.toDateString()) return hm;
+  if(d.toDateString()===y.toDateString()) return '昨天 '+hm;
+  return p(d.getMonth()+1)+'-'+p(d.getDate())+' '+hm;
+}
+function scroll(){list.scrollTop=list.scrollHeight;}
+
+function add(role,text,audio,ts,expr,image){
+  const me=role==='me';
+  const r=document.createElement('div');
+  r.className='row '+(me?'me':'bot');
+  const t=document.createElement('span');t.className='time';t.textContent=fmtTs(ts);
+  const line=document.createElement('div');line.className='line';
+  const eva=document.createElement('div');eva.className='eva'+(me?' me':'');
+  const im=document.createElement('img');im.alt='';im.dataset.who=me?'me':'bot';im.src=avaSrc(im.dataset.who);
+  im.onerror=()=>{im.onerror=null;im.src='/assets/avatar_xiaoman.jpg';};
+  eva.appendChild(im);
+  const b=document.createElement('div');b.className='bub';
+  if(audio){
+    /* 语音消息学 QQ：气泡里是「语音 + 时长」，文字默认收着，点「转文字」才展开。
+       她只有把话包进 <voice> 才会带 audio 回来，所以不是每条都有。 */
+    const v=document.createElement('div');v.className='vmsg';
+    v.innerHTML='<button class="vp" type="button">▶</button><span class="vbar">语音</span><span class="vsec"></span>';
+    const st=new Audio(audio);
+    const btn=v.querySelector('.vp');
+    btn.onclick=()=>{
+      if(st.paused){
+        document.querySelectorAll('audio').forEach(x=>{try{x.pause()}catch(_){}});
+        st.play().catch(()=>toast('放不出来'));
+      } else st.pause();
+    };
+    st.onplay=()=>{btn.textContent='❚❚';};
+    st.onpause=()=>{btn.textContent='▶';};
+    st.onended=()=>{btn.textContent='▶';};
+    st.onloadedmetadata=()=>{
+      const sec=Math.max(1,Math.round(st.duration||0));
+      v.querySelector('.vsec').textContent=sec+'″';
+    };
+    b.appendChild(v);
+    const tx=document.createElement('div');tx.className='vtrans';tx.textContent=text||'';
+    tx.style.display='none';b.appendChild(tx);
+    const tg=document.createElement('button');tg.type='button';tg.className='vtxt';tg.textContent='转文字';
+    tg.onclick=()=>{
+      const on=tx.style.display==='none';
+      tx.style.display=on?'block':'none';
+      tg.textContent=on?'收起文字':'转文字';
+    };
+    b.appendChild(tg);
+  }else{
+    /* 她发的表情包：桥接会把贴纸落成 /assets/stickers/xxx.jpg 一起回传，
+       手机上就看得见了（以前这些贴纸只会发进 QQ）。 */
+    if(image){
+      const st=document.createElement('img');
+      st.className='stk';st.src=image;st.alt='表情包';
+      st.loading='lazy';
+      b.appendChild(st);
+    }
+    if(text){
+      const sp=document.createElement('span');sp.textContent=text;b.appendChild(sp);
+    }
+  }
+  if(me){line.appendChild(b);line.appendChild(eva);}
+  else{line.appendChild(eva);line.appendChild(b);}
+  r.appendChild(t);r.appendChild(line);list.appendChild(r);scroll();
+  return r;
+}
+
+/* ---------- 头像：气泡外圆头像 + 可换 ---------- */
+const AVA_WHO={bot:'bot',me:'me'};
+let avaVer={bot:0,me:0}, avWho='bot';
+function avaSrc(who){
+  const f=(who==='me')?'me.png':'bot.png';
+  return '/assets/avatars/'+f+(avaVer[who]?'?v='+avaVer[who]:'');
+}
+function applyAvatars(){
+  const top=$('#avBot');
+  if(top) top.style.backgroundImage="url('"+avaSrc('bot')+"')";
+  const pb=$('#avPrevBot'), pm=$('#avPrevMe');
+  if(pb) pb.src=avaSrc('bot');
+  if(pm) pm.src=avaSrc('me');
+  document.querySelectorAll('#list .eva img').forEach(im=>{
+    im.onerror=null;im.src=avaSrc(im.dataset.who==='me'?'me':'bot');
+  });
+}
+async function initAvatars(){
+  applyAvatars();
+  try{
+    const j=await api('/api/avatar');
+    if(j.bot&&j.bot.ts) avaVer.bot=j.bot.ts;
+    if(j.me&&j.me.ts) avaVer.me=j.me.ts;
+    applyAvatars();
+  }catch(_){}
+}
+function openAv(){ applyAvatars(); $('#avmask').classList.add('on'); $('#avsheet').classList.add('on'); }
+function closeAv(){ $('#avmask').classList.remove('on'); $('#avsheet').classList.remove('on'); }
+$('#avmask').onclick=closeAv;
+$('#avBot').onclick=openAv;
+document.querySelectorAll('[data-pick]').forEach(el=>{
+  el.onclick=()=>{ avWho=el.dataset.pick==='me'?'me':'bot'; $('#avFile').value=''; $('#avFile').click(); };
+});
+function squarePng(file,size){
+  return new Promise((resolve,reject)=>{
+    const fr=new FileReader();
+    fr.onload=()=>{
+      const im=new Image();
+      im.onload=()=>{
+        const S=size||512, r=Math.min(im.width,im.height);
+        const c=document.createElement('canvas');c.width=S;c.height=S;
+        const g=c.getContext('2d');
+        g.drawImage(im,(im.width-r)/2,(im.height-r)/2,r,r,0,0,S,S);
+        resolve(c.toDataURL('image/png'));
+      };
+      im.onerror=()=>reject(new Error('这张图打不开'));
+      im.src=fr.result;
+    };
+    fr.onerror=()=>reject(new Error('读不出文件'));
+    fr.readAsDataURL(file);
+  });
+}
+$('#avFile').onchange=async e=>{
+  const f=e.target.files&&e.target.files[0]; if(!f) return;
+  if(f.size>12*1024*1024){toast('图太大了，换一张');return;}
+  try{
+    toast('正在换头像…');
+    const dataUrl=await squarePng(f,512);
+    const j=await api('/api/avatar',{method:'POST',body:JSON.stringify({who:avWho,image:dataUrl})});
+    if(j.status!=='ok') throw new Error(j.message||'没换成功');
+    avaVer[avWho]=j.ts||Date.now();
+    applyAvatars();
+    toast(avWho==='me'?'我的头像换好了':'她的头像换好了');
+    closeAv();
+  }catch(err){ toast('没换成：'+(err&&err.message?err.message:'未知问题')); }
+};
+
+function pushExpr(expr){
+  // 让手机悬浮球跟着换脸（App 里没有 WebView 桥时静默跳过）
+  if(!expr) return;
+  try{
+    const h=window.flutter_inappwebview;
+    if(h&&h.callHandler) h.callHandler('shihaiExpr',String(expr));
+  }catch(_){}
+}
+
+function typing(on){
+  let el=$('#typing');
+  if(on&&!el){
+    el=document.createElement('div');el.id='typing';el.className='typing';
+    el.innerHTML='<i></i><i></i><i></i>';list.appendChild(el);scroll();
+  }else if(!on&&el){el.remove();}
+}
+
+async function api(path,opt){
+  const r=await fetch(path,Object.assign({headers:{'Content-Type':'application/json'}},opt||{}));
+  let j=null; try{j=await r.json();}catch(_){}
+  if(!r.ok) throw new Error((j&&j.message)||('HTTP '+r.status));
+  return j||{};
+}
+
+/* 发出去就不管了：真正跟 QQ 一样的并发是「每句话各自进她的会话」，
+   她回哪句、回几条，都由服务端落进聊天记录，这边轮询往上贴。 */
+let lastTs=0;          // 已经上屏的最新一条 ts
+let awaiting=0;        // 发出去了还没等到回话的条数（用来点「…」）
+let waitFrom=0;
+function send(text){
+  text=(text||'').trim();
+  if(!text) return;
+  txt.value='';autoGrow();
+  add('me',text);
+  awaiting++;waitFrom=Date.now();typing(true);
+  fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text,voice:false,wait:0})})
+    .then(r=>r.json())
+    .then(j=>{
+      if(j.status!=='ok'){
+        awaiting=0;typing(false);
+        add('bot','没连上电脑那边：'+(j.message||'不知道哪儿出错了'));
+      }
+    })
+    .catch(e=>{awaiting=0;typing(false);add('bot','没连上电脑那边：'+e.message);});
+}
+
+/* 轮询她的新消息：连发几句时，各句的回话（包括分泡的第 2、3 条）按到达时间排队上屏。 */
+let polling=false;
+async function pollNew(){
+  if(polling) return;
+  polling=true;
+  try{
+    const j=await api('/api/chat/history?since='+encodeURIComponent(lastTs||0));
+    const items=(j.items||[]).filter(m=>m.role!=='user');
+    for(const m of items){
+      addMsg('bot',m.text,null,m.ts,m.expr,m.image,true);
+      if(m.expr) pushExpr(m.expr);
+      lastTs=Math.max(lastTs,Number(m.ts)||0);
+    }
+    if(items.length){awaiting=0;typing(false);}
+    else if(awaiting&&Date.now()-waitFrom>90000){awaiting=0;typing(false);}
+    if(j.mood&&items.length) $('#mood').textContent=j.mood;
+  }catch(_){}
+  finally{polling=false;}
+}
+setInterval(pollNew,1200);
+
+/* 她的话常常是几条短气泡连着发（QQ 那边就是这么分的）。
+   这里按同一套节奏摊开：先按换行，再按句末标点；整段太长或超过 4 条就合并尾段。 */
+function splitBubbles(t){
+  t=(t||'').trim();
+  if(!t) return [];
+  if(t.length>220) return [t];
+  let parts=t.split(/\n+/).map(s=>s.trim()).filter(Boolean);
+  if(parts.length===1){
+    parts=(t.match(/[^。！？!?…]+[。！？!?…]+|[^。！？!?…]+$/g)||[t])
+      .map(s=>s.trim()).filter(Boolean);
+  }
+  if(parts.length>4){
+    const head=parts.slice(0,3); head.push(parts.slice(3).join(''));
+    return head;
+  }
+  return parts.length?parts:[t];
+}
+
+/* 一条消息可能摊成好几个气泡；语音和表情包只挂在一个气泡里，不拆。 */
+function addMsg(role,text,audio,ts,expr,image,animate){
+  if(role==='me'||audio||image){add(role,text,audio,ts,expr,image);return;}
+  const parts=splitBubbles(text);
+  if(parts.length<=1){add(role,text,audio,ts,expr,image);return;}
+  parts.forEach((p,i)=>{
+    if(animate){setTimeout(()=>add(role,p,null,ts,expr,null),200*i);}
+    else add(role,p,null,ts,expr,null);
+  });
+}
+
+$('#send').onclick=()=>send(txt.value);
+/* 手机上没有 Shift 键：回车就该换行（跟微信一样），要发就点纸飞机。
+   电脑上仍是回车发送、Shift+回车换行，Ctrl/⌘+回车也能直接发。 */
+const COARSE = !!(window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
+txt.addEventListener('keydown',e=>{
+  if(e.key!=='Enter') return;
+  if(e.ctrlKey||e.metaKey){e.preventDefault();send(txt.value);return;}
+  if(COARSE) return;                      // 触摸屏：交给 textarea 自己换行
+  if(!e.shiftKey){e.preventDefault();send(txt.value);}
+});
+function autoGrow(){txt.style.height='auto';txt.style.height=Math.min(txt.scrollHeight,110)+'px';}
+txt.addEventListener('input',autoGrow);
+
+/* 历史 */
+async function loadHistory(){
+  try{
+    const j=await api('/api/chat/history');
+    const items=j.items||[];
+    items.forEach(m=>addMsg(m.role==='user'?'me':'bot',m.text,null,m.ts,m.expr,m.image,false));
+    items.forEach(m=>{lastTs=Math.max(lastTs,Number(m.ts)||0);});
+    // 打开聊天页时按最后一条她的表情对一次，球别停在旧脸上
+    for(let i=items.length-1;i>=0;i--){const m=items[i];if(m.role!=='user'&&m.expr){pushExpr(m.expr);break;}}
+    if(j.mood) $('#mood').textContent=j.mood;
+  }catch(_){}
+}
+
+/* ---------- 录音 ---------- */
+let media=null,chunks=[],recording=false;
+async function startRec(){
+  if(recording) return;
+  try{
+    media=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+  }catch(e){
+    toast('拿不到麦克风权限：'+e.message);return;
+  }
+  chunks=[];recording=true;$('#mic').classList.add('rec');
+  const mr=new MediaRecorder(media);
+  mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+  mr.onstop=async()=>{
+    recording=false;$('#mic').classList.remove('rec');
+    media.getTracks().forEach(t=>t.stop());
+    const blob=new Blob(chunks,{type:mr.mimeType||'audio/webm'});
+    if(blob.size<1200){toast('太短了，再说一句');return;}
+    toast('听着…');
+    try{
+      // 录音转文字这条路还没接通，先明确告诉鑫鑫，别让他对着手机白说一遍。
+      toast('语音输入还没接通，先打字给我吧');return;
+      /* 接通后改成下面这段
+      const b64=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(String(f.result).split(',')[1]);f.readAsDataURL(blob);});
+      const r=await fetch('/api/voice/stt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audio:b64,mime:blob.type})});
+      const j=await r.json();
+      if(!r.ok||!j.text) throw new Error(j.message||'没听清');
+      toast('');
+      send(j.text);
+      */
+    }catch(e){toast('没听清：'+e.message);}
+  };
+  mr.start();
+  $('#mic').dataset.mr='1';
+  window.__mr=mr;
+}
+function stopRec(){
+  if(window.__mr&&recording){try{window.__mr.stop()}catch(_){}}
+}
+$('#mic').addEventListener('pointerdown',e=>{e.preventDefault();startRec();});
+$('#mic').addEventListener('pointerup',e=>{e.preventDefault();stopRec();});
+$('#mic').addEventListener('pointercancel',stopRec);
+$('#mic').addEventListener('pointerleave',e=>{if(recording)stopRec();});
+
+/* ---------- 唱歌 ---------- */
+const mask=$('#mask'),sheet=$('#sheet');
+function openSheet(){mask.classList.add('on');sheet.classList.add('on');}
+function closeSheet(){mask.classList.remove('on');sheet.classList.remove('on');}
+$('#sing').onclick=openSheet;
+mask.onclick=closeSheet;
+
+sheet.querySelectorAll('.opt').forEach(btn=>{
+  btn.onclick=async()=>{
+    const kind=btn.dataset.k, lyric=$('#lyric').value.trim();
+    if(kind==='sing'){
+      closeSheet();
+      if(!lyric){toast('先写一句歌词吧');return;}
+      if(sending)return; sending=true;add('me','（想听你唱）'+lyric);typing(true);
+      try{
+        const j=await api('/api/voice/sing',{method:'POST',body:JSON.stringify({text:lyric})});
+        typing(false);add('bot','那我唱两句——',j.audio||null);
+      }catch(e){typing(false);add('bot','这会儿唱不出来：'+e.message);}
+      finally{sending=false;}
+    }else{
+      closeSheet();
+      pickCoverFile();
+    }
+  };
+});
+
+function pickCoverFile(){
+  const inp=document.createElement('input');
+  inp.type='file';inp.accept='audio/*';
+  inp.onchange=async()=>{
+    const f=inp.files&&inp.files[0]; if(!f)return;
+    if(f.size>40*1024*1024){toast('这段太长了，换短一点的');return;}
+    add('me','（发了一段自己唱的歌）');
+    toast('换音色中，可能要等一会儿…');
+    try{
+      const b64=await new Promise((res,rej)=>{
+        const fr=new FileReader();
+        fr.onload=()=>res(String(fr.result||'').split(',')[1]||'');
+        fr.onerror=()=>rej(new Error('读不出文件'));
+        fr.readAsDataURL(f);
+      });
+      if(!b64) throw new Error('文件是空的');
+      const j=await api('/api/voice/cover',{method:'POST',body:JSON.stringify({audio:b64})});
+      if(!j.audio) throw new Error(j.message||'没换成');
+      add('bot','换成我的声音啦，听听像不像',j.audio);
+      toast('好了');
+    }catch(e){toast('没换成：'+(e&&e.message?e.message:'未知问题'));}
+  };
+  inp.click();
+}
+
+/* ---------- 启动 ---------- */
+loadHistory();
+initAvatars();
+</script>
+</body>
+</html>
+

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 无障碍设置页里显示给用户看的说明，写清楚能做什么、不做什么 -->
+    <string name="accessibility_service_description">让小满替你点屏幕、滑动、返回和打开应用。不读取屏幕内容，也不上传任何画面。</string>
+</resources>

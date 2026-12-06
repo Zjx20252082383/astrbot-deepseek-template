@@ -1,0 +1,17 @@
+{
+  "platform_id": {
+    "description": "注入到哪个平台实例（cmd_config.json 里 platform 段的 id）",
+    "type": "string",
+    "default": "qq"
+  },
+  "owner_qid": {
+    "description": "以谁的身份发这条私聊消息（鑫鑫的 QQ）",
+    "type": "string",
+    "default": "10000001"
+  },
+  "bot_qid": {
+    "description": "机器人自己的 QQ（用于 self_id）",
+    "type": "string",
+    "default": "10000002"
+  }
+}

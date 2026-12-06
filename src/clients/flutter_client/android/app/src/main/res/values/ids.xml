@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 结果卡片头部的小头像，用来在她换表情时同卡刷新 -->
+    <item name="card_face" type="id" />
+</resources>

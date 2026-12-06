@@ -1,0 +1,119 @@
+\section{Evaluation}
+\label{sec:eval}
+
+\subsection{What the numerical suite establishes}
+
+The suite comprises ten integral checks, six scenario checks and thirteen static
+compilation checks, run on a fixed seed (20261110) against the same modules that are
+deployed. All 16 dynamic checks pass and all 13 static checks pass. The suite is
+designed to establish \emph{self-consistency and boundary behaviour}, not external
+validity: it shows that the equations integrate to what their analytic solutions predict,
+that nothing diverges over long horizons, and that parameters are not hypersensitive.
+It does not show that the online system behaves as the simulation does.
+
+\begin{table}[t]
+\centering
+\caption{Representative readings from the numerical suite (seed 20261110). Checks
+C01--C10 are integral checks; the remaining six are scenario checks. All 16 pass.}
+\label{tab:checks}
+\small
+\begin{tabular}{@{}p{0.5cm}p{4.3cm}p{6.4cm}@{}}
+\toprule
+\# & What is checked & Reading \\
+\midrule
+C01 & Emotion relaxation against the analytic solution, $\Delta t=0.05$\,h, $T=60$\,h
+    & max relative error $1.43\times10^{-4}$, oscillation count 0 \\
+C02 & Emotion--memory coupling & recall-induced affect offset 0.2183; $\lambda$ monotone decreasing in affect \\
+C03 & Hebbian growth & final $M=2.5$ at $w_{\max}=2.5$; monotone; no negative edge \\
+C04 & Urge accumulation rate & $0.1109$\,h$^{-1}$ measured vs.\ $0.111$ in the text (rel.\ err.\ 0.0011); first fire at 13.9\,h \\
+C05 & 200\,h long-horizon stability, RK4 $\Delta t=0.25$\,h, random stimuli, all guards on
+    & $\max e=0.4766$, $\max u=2.997$, $\max\theta_{\mathrm{eff}}=2.3$, 16 fires, bounded \\
+C06 & Parameter perturbation $\pm20\,\%$ & nominal affect peak 0.6394; sensitivity $\kappa\to e^\ast$ 0.1773, $\eta\to e^\ast$ 0.0003 \\
+C07 & Differentiated decay & half-lives: core 180\,d, event 60\,d, fact 21\,d at $\mathrm{imp}=0.2$, 42\,d at $\mathrm{imp}=0.9$; rehearsal $n{=}12$ vs $n{=}0$ ratio 19.0 \\
+C08 & Fear extinction under neuroticism & max half-life relative error 0.0173; $N{=}0.8$ vs $N{=}0$ ratio 1.786 \\
+C09 & Threshold saturation and deadlock & gate max 1.4; 2 fires on the high branch vs 13 on the normal branch; gate returns to 0; no deadlock \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two readings deserve comment. C05 is the only check that runs a long horizon with
+random inputs and all guards active; it is the one that would catch an unbounded
+accumulator, and over 200 simulated hours with 16 releases it does not. C07's
+half-lives are \emph{effective} at a given importance, not bucket constants: the base
+half-lives are 15/30/90 days (Table~\ref{tab:buckets}), and the fact-layer multiplier
+$S_{\mathrm{fact}}$ in Equation~\ref{eq:strength-fact} is what stretches a 15-day fact
+bucket to 21 days at $\mathrm{imp}=0.2$ and 42 days at $\mathrm{imp}=0.9$. Reporting either
+without the other would be misleading.
+
+\subsection{Ablation fault rate}
+
+Behavioural faults are counted per decision point over a $10{,}000$-decision replay
+($200$\,h at $\Delta t=0.02$\,h, fixed seed) and combined as a weighted sum of five
+classes: boundary violation ($w=0.35$), repeated send ($0.30$), threshold deadlock
+($0.50$), pushback against weak feedback ($0.20$) and quiet-hour intrusion ($0.20$),
+scaled by a factor that fixes the additive-urge baseline at $1.540$. Over the same
+replay the baseline fires two of the five --- pushback ($7$ events) and quiet-hour
+intrusion ($3$) --- while the guarded build fires none, so the behavioural rate falls
+from $1.54$ to $0.00$.
+
+The $0.065$ quoted elsewhere is a different quantity and must not be subtracted from
+that figure. It is the \emph{model-external residual}: sources outside the differential
+model, such as phrasing jitter in the language layer and the quality of a generated
+opening, calibrated from live traffic rather than counted per decision point. It has no
+counterpart in the baseline replay, so no ratio between $1.54$ and $0.065$ is well
+defined, and a $95.8\,\%$ reduction is not a claim we make. We report the two numbers
+on their own terms.
+
+This measure counts internal discipline, not conversational quality.
+
+\subsection{Production audit: 13.7 days, 1200 conversations, 464 facts}
+
+The deployment produced 13.7 days of logs, 1200 conversations and 464 extracted facts.
+Two findings bound what the audit can support.
+
+\paragraph{The scope split is too lopsided to estimate a leak rate.} Each fact now
+records an \texttt{owner} layer (\texttt{owner}, \texttt{qq:<id>} or
+\texttt{group:<id>}) and a \texttt{scope} of private or shared, but the collected
+distribution is 463 private to 1 shared. A leak rate cannot be estimated from a single
+positive case --- there is no balanced positive/negative set to construct --- so we
+report the distribution and make no rate claim.
+
+\paragraph{Group chat is too sparse to support a claim.} Only 29 of 1200 conversations
+(2.4\,\%) are group chats. Any statement about group companionship would rest on 29
+samples, so we do not make one.
+
+What the production data \emph{does} support is narrower and more useful: it fixes
+parameter magnitudes, demonstrates that the subsystems run together without
+interference, and supplies the phenomena that motivated the design changes in
+Section~\ref{sec:arch}. It does not support causal claims about user outcomes, and
+we do not make them.
+
+\subsection{Qualitative behaviour in live use}
+
+The numerical suite answers whether the equations are self-consistent. It says nothing
+about whether the resulting behaviour reads as one consistent person, and that question
+was answered in the only place it can be: the live deployment, on real group and
+private traffic, over the same 13.7 days. Four behaviours recurred often enough to record.
+
+\textbf{Boundaries hold under pressure.} Asked whether it was a program, or pressed
+for another user's private details, the system declined rather than fabricated ---
+and did so whether the question arrived in a private thread or in front of a group.
+
+\textbf{Group and private do not bleed.} Content disclosed in a one-to-one thread
+did not surface when a third party asked about it in a group. The \texttt{scope}
+field carried that separation; no prompt instruction was doing the work.
+
+\textbf{Affect survives the session boundary.} Returning after hours produced
+continuation rather than reset: the same topic, the same tone, and references to
+earlier statements that retrieval supplied rather than the model inventing.
+
+\textbf{Initiative is bounded by contact.} The system opened topics unprompted,
+and a request to be quiet was followed by silence rather than by another attempt.
+
+None of this is a measurement, and the honest counterweight is that no controlled
+subjective evaluation exists: no paired comparison against a prompt-only baseline on
+the same stream, no blind rating, no inter-rater agreement. A system can look coherent
+to its designer and still fail a blind test, and until that test is run this section
+records existence, not quality. It is included because the alternative --- presenting
+16 numerical checks as the whole evidence for a claim about a personality --- would
+misrepresent what has been shown.

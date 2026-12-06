@@ -1,0 +1,19 @@
+reply server on 127.0.0.1:8791
+reply server on 127.0.0.1:8791
+reply server on 127.0.0.1:8791
+reply server on 127.0.0.1:8791
+reply server on 127.0.0.1:8791
+bridge fail: 没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+chat err: 桥：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）｜回退：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+bridge fail: 没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+chat err: 桥：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）｜回退：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+bridge fail: 没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+chat err: 桥：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）｜回退：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+bridge fail: 没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+chat err: 桥：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）｜回退：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+bridge fail: 没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+chat err: 桥：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）｜回退：没读到 AstrBot 的 dashboard 账号密码（data/cmd_config.json）
+reply server on 127.0.0.1:8791
+reply server on 127.0.0.1:8791
+reply server on 127.0.0.1:8791
+reply server on 127.0.0.1:8791

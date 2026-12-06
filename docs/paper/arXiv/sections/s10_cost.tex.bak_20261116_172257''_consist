@@ -1,0 +1,205 @@
+\section{Running Cost}
+\label{sec:cost}
+
+\subsection{Cost as a reading of determinism}
+
+Decay, diffusion, the urge integrator, the release permit and the injection filter are
+arithmetic; they never call a model. Cost is therefore not housekeeping but an external
+reading of how much behaviour has left the probabilistic path: calls per day measure
+determinism.
+
+\subsection{The bill, and the cache behind it}
+
+An 11-day window contains 4{,}231 requests and 56.8588 CNY; removing an abnormal first
+day leaves 4.2548 CNY per day at steady state. Two caveats are stated rather than
+suppressed. The window precedes the transcript refactor below, so the figure describes
+the previous context structure, not the running system. And an early internal note
+quoted 4.54 CNY per day --- a 10-day numerator over an 11-day denominator, recorded
+here as the mismatch it was.
+
+Cache hits bill at 20\,\% of input price, so a request costs
+$\text{miss}+0.2\times\text{hit}$. Across seven consecutive requests in one session,
+effective input falls from 303{,}532 to 158{,}943 tokens (47.6\,\%) and the mean
+request from 0.1041 to 0.0545 CNY. Two regularities fall out.
+
+Within a turn, tool calls hit at 98\,\%: each call only appends a
+\texttt{tool\_result} block, so the prefix never moves and more tool use makes a turn
+cheaper. Across turns, the hit rate is pinned at 40.3--40.5\,\%: four successive
+requests hit exactly 17{,}408 tokens --- the system prompt and tool schemas --- while
+the history hits nothing. The cause is that history is rewritten every turn. A
+120-message window pushes one round out on each new message, and a long-text truncation
+pass rewrites any message above a length threshold before each request. Prefix matching
+takes the longest common prefix from the start, so one edit in the first history
+message invalidates everything behind it. This is the inherent price of a sliding
+window, and it makes remembering and caching the same knob.
+
+\subsection{The transcript refactor}
+
+Moving verbatim text out of the prompt into a local SQLite archive cut the input of one
+conversation from roughly 38k to 25k tokens. The size reduction is architectural and
+safe to report; the cost consequence is not, because the two windows are not
+homogeneous --- whether a turn rewrites history is a confounder --- so no equivalent
+cost is claimed.
+
+The refactor carries a precondition. If verbatim text never enters the prompt, ``she
+remembers what you said'' depends entirely on \texttt{recall\_transcript} being called,
+and early logs showed the model almost never called it. The recall path was therefore
+changed from a tool the model may choose into a phrase-triggered injection: a capability
+that exists only as an unused tool does not exist.
+
+\subsection{Three ways to cut cost}
+
+\begin{table}[t]
+\centering
+\caption{Three cost-reduction paths and what each costs in capability.}
+\label{tab:costpaths}
+\begin{tabular}{lrrl}
+\toprule
+Path & Saves per turn & Share of input & Price paid \\
+\midrule
+Trim history further & $\approx$20{,}000 & 46\,\% & memory degrades \\
+Fix the cache (40\,\%$\to$90\,\%) & $\approx$15{,}800 & 36.5\,\% & none \\
+Switch channel & --- & unit $\times$1/12--1/28 & re-validate tools, images, cache \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:costpaths} is the argument in one place. Trimming history buys about a
+fifth more than fixing the cache, and it buys it with the character's memory --- the
+saving is taken out of what the paper claims to build. Fixing the cache by dropping ten
+rounds at a time instead of one per turn leaves ten rounds of stable prefix and loses
+nothing; that it recovers roughly four fifths of the trimming gain is a design
+judgement from the mechanism above, not a measurement, and it is labelled as such. The
+channel switch is the largest item --- the same volume at public list prices is about
+4.6--5.0 times cheaper, inferred by folding a 30/70 peak/off-peak split rather than
+measured --- and also the one with the most variables, so it sits behind the
+memory-consistency work and no realised saving is claimed.
+
+\subsection{Redundancy removal, not memory reduction}
+
+All three paths above change what she can see: trimming history makes her forget,
+fixing the cache re-times truncation, and switching channel re-validates tool use. A
+fourth path was executed on 2026-11-15, and it touches no memory content at all. It
+removes only what is billed on every turn while carrying no new information.
+
+Input for one conversation fell from 18{,}240 to 5{,}881 tokens, a 67.8\,\% reduction,
+with the 48 most recent verbatim turns, the persona and the memory injection all intact.
+Three observations taken within two hours of the same session give the decomposition.
+
+\begin{table}[t]
+\centering
+\caption{Per-request input across three observations of one session on 2026-11-15.}
+\label{tab:inputcuts}
+\begin{tabular}{lrrrrr}
+\toprule
+Stage & System & History & Tools & \#tools & $\approx$tokens \\
+\midrule
+before, 20:47:32 & 1{,}469 & 12{,}903 & 26{,}647 & 72 & 18{,}240 \\
+tool retrieval, 21:43 & 2{,}037 & 6{,}410 & 10{,}948 & 19 & 9{,}400 \\
+history cleaned, 22:14 & 2{,}037 & 3{,}188 & 7{,}011 & 19 & 5{,}881 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Four cuts, in order of contribution.
+
+\textbf{Tool schemas, retrieved instead of shipped.} The full registry was previously
+serialised into every prompt: 26{,}647 characters for 72 tools, while measurement showed
+1.3 tool calls per turn on average. Ninety-five percent of that description was waste in
+any given turn. Retrieval by message text, expansion by tool family and a static core
+brought the dispatch to 19 tools and 10{,}948 characters, a 65\,\% cut that moved tools
+from the largest block (65\,\%) to the second (33\,\%).
+
+\textbf{Injection no longer rides into history.} User messages used to carry, after the
+six characters actually said, a timestamp, a list of prior events and a memory retrieval
+--- all freshly assembled each turn. The framework stores \texttt{req.prompt} together
+with those injections into the session history, so the same block was re-read and
+re-billed on every subsequent turn. Stripping it at the time-injection marker
+removed 26 sites and 3{,}718 characters. The clearest single statistic is mean message
+length: 226 characters before, 66 after.
+
+\textbf{Window cap.} History is now bounded at 25 rounds / 50 messages and truncated at
+request time, with the first element forced to be a user message.
+
+\textbf{System prompt deduplication.} About a thousand characters of the system prompt
+restated, in natural language, what each tool does --- while the tool schema already
+carried the same description at higher precision. The manual was paid for twice. Only the
+discipline that the schema cannot express was kept.
+
+\paragraph{Two traps, both silent.} First, a configuration key written into the plugin
+config had no effect: the host filters plugin configuration against a declared schema and
+discards undeclared keys at load time, so the code could only ever read the default. The
+retrieval log line appeared only after the key was declared. Second, the history cleaning
+pass first tested \texttt{isinstance(content, str)} while every message in
+\texttt{req.contexts} actually carries \texttt{content} as a block list; the entire pass
+was skipped, history kept growing, and no log line was emitted. That ``fixed'' and
+``reached'' are different states, separated by configuration loading, data shape and hook
+ordering, is the same class of problem as the annotation noted in
+Section~\ref{sec:cost} that claimed the refactor could not affect cache hits.
+
+\paragraph{A cache implication, stated as inference.} The pinned 17{,}408-token hit
+reported above has a plausible root: a new timestamp and a new memory retrieval were
+appended to the last user message on every turn, so the first history element differed on
+every request and the longest common prefix could not extend past the fixed block. With
+injection stripped, the history finally holds only what was said, which is the first
+condition under which a cross-turn hit above 40\,\% becomes possible. This is a mechanism
+argument, not a measurement; if it holds, its value exceeds the 67.8\,\% reported here,
+because the cross-turn share of the 47.6\,\% cache saving has so far captured nothing of
+the history at all.
+
+\subsection{The cache, measured rather than inferred}
+
+The inference above was tested over the following days against the provider's own cache
+diagnostic fields, not against reconstructed character counts. Three restarts and one
+hundred turns give the accounting in Table~\ref{tab:cache100}.
+
+\begin{table}[t]
+\centering
+\caption{One hundred turns across three restarts, priced at 1.5 / 0.3 / 6.0 CNY per
+million input / cached input / output tokens.}
+\label{tab:cache100}
+\begin{tabular}{lrrr}
+\toprule
+ & Input & Cached & Output \\
+\midrule
+Tokens & 592{,}634 & 257{,}212 & 17{,}793 \\
+Hit share & \multicolumn{2}{c}{30.3\,\%} & --- \\
+Cost (CNY) & 0.889 & 0.077 & 0.107 \\
+\midrule
+Total & \multicolumn{3}{c}{1.073 CNY, 0.0107 per turn} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two structural interventions followed, and neither is a prompt edit. The first freezes the
+tool set for a session: retrieval selects a working set once and keeps it across turns,
+so the tool block stops moving whenever the last message moves. The second removes the
+residual from the system prompt entirely: turn-varying rules are wrapped in a marker that
+the adapter strips before every request, so the block is present for the turn that needs
+it and gone from every turn after, and the system prompt stays byte-identical. Recomputing
+the same hundred turns under a 60\,\% hit rate gives 0.794 CNY, a 26\,\% saving.
+
+The attribution reverses the intuitive reading. Aligning the diagnostic fields turn by
+turn: when the system prompt changes by a few dozen characters, the hit collapses to 768
+tokens, below the prompt's own size; when only the tool block changes while the system
+prompt stays fixed, the hit holds at 1{,}536, which is the system prompt's token count;
+when nothing changes between turns, the hit rises to 8{,}192 and 16{,}640; and an
+\emph{enlarged} tool block still hits 7{,}936, because an append at the end of a block is
+harmless to a prefix match. A block that grows costs almost nothing; a prefix that shifts
+costs everything behind it. The system prompt is the block to freeze, and the tool schema
+--- the block the earlier reasoning blamed --- is not.
+
+\paragraph{Limits.} Four, stated plainly. The observations are a single session over two
+hours, so 5{,}881 is not a steady-state figure --- the tool block alone ranged between
+7{,}011 and 10{,}948 characters depending on what was said, and that variation is
+inherent to retrieval rather than a defect. The token figures are converted from
+character counts, not read from \texttt{usage}, so they must not be subtracted from the
+billed figures above. The 25-round cap has not yet been reached in practice, so its
+truncation branch has no boundary test. And the cache figure in Table~\ref{tab:cache100}
+spans one hundred turns across three restarts, not a steady week.
+
+Two things this section cannot answer. The window ends before the refactor went live,
+so ``what does this cost today'' has no answer; citing 4.2548 CNY as current is a scope
+mismatch. And request types are unattributed: scoring, consolidation and image
+recognition dominate volume, but only a total exists, so ``background is 44\,\%'' is an
+inference from that total.
