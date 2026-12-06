@@ -41,22 +41,12 @@ def goal_drift(
         g["g_memory"] = clamp(g["g_memory"] + 0.06 * dt_hours, 0.0, 1.0)
     else:
         g["g_memory"] = clamp(g["g_memory"] - 0.008 * dt_hours, 0.05, 1.0)
-    # g_self：超过一天没有自我表达时积攒表达欲。
-    # 关键补丁：正在聊天本身就是自我表达，表达欲该被满足而不是继续攒。
-    # 原实现只在"没有自我表达"方向单调递增，且 age 的时间戳从没被更新过，
-    # 于是 g_self 恒定涨到 1.0 —— 意图包的"动机"每轮都取 max(g)=自我表达，
-    # 变成一句没有信息量的固定话。
-    if interaction_recent:
-        g["g_self"] = clamp(g["g_self"] - 0.15 * dt_hours, 0.12, 1.0)
-    else:
-        g["g_self"] = clamp(
-            g["g_self"] + 0.006 * dt_hours * min(4.0, last_self_expression_age_h / 12.0),
-            0.0, 1.0)
+    # g_self：超过一天没有自我表达时积攒表达欲
+    g["g_self"] = clamp(
+        g["g_self"] + 0.006 * dt_hours * min(4.0, last_self_expression_age_h / 12.0),
+        0.0, 1.0)
     # g_avoid：负反馈后↑，随后缓慢回落
-    # 原来是 "+0.10 每 tick"：negative_recent 窗口是 6 小时，一分钟一个 tick，
-    # 十次就顶到 1.0；回落又只有 0.01/h。于是随手一句不顺耳能让她"怕说错话"
-    # 挂好几天（实测 0.905），主动性被这个系数一路压着。改成按时间累积。
     if negative_recent:
-        g["g_avoid"] = clamp(g["g_avoid"] + 0.06 * dt_hours, 0.0, 0.85)
+        g["g_avoid"] = clamp(g["g_avoid"] + 0.10, 0.0, 1.0)
     else:
-        g["g_avoid"] = clamp(g["g_avoid"] - 0.02 * dt_hours, 0.05, 0.85)
+        g["g_avoid"] = clamp(g["g_avoid"] - 0.01 * dt_hours, 0.05, 1.0)
