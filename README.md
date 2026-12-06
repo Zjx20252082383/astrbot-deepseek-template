@@ -12,9 +12,8 @@
 ├── config/                  # 静态配置 (runtime.json, webui.json, onebot_*.json)
 ├── data/                    # 纯运行时数据 (已在 gitignore 中)
 ├── deps/                    # 外部依赖及可执行文件 (pikafish 引擎、cloudflared)
-├── docs/                    # 文档库 (原 docs + paper + 计划书)
-│   ├── paper/               #   论文 PDF + 构建源 + figures/media/arXiv
-│   └── 软创赛/              #   项目计划书 PDF + LaTeX 源
+├── docs/                    # 文档库（只放最新一版项目计划书）
+│   └── 软创赛/              #   最新一版项目计划书 PDF + LaTeX 源
 ├── ops/                     # 运维与启停
 │   ├── startup/             #   restart_bot.ps1、各 *_hidden.vbs 与 启动/在线/离线 bat
 │   ├── watchdog/            #   watchdog.ps1、模式切换、冷却时间戳、boot 日志
@@ -140,8 +139,7 @@ python src\plugins\astrbot_plugin_shihai_behavior\tools\memory_maint.py
 **`deps/` — 外部可执行件**：`pikafish/`（象棋引擎 exe + `pikafish.nnue` 48MB + `Wiki/`）、`cloudflared/`（内网穿透单文件）。
 
 **`docs/` — 文档库**
-- `paper/`：`识海_论文.pdf`（20 章）+ 构建源 `paper_build.md` / `paper_build.html` / `paper_style.css` + `figures/`、`media/`、`arXiv/`。
-- `软创赛/`：`识海项目计划书.pdf` + `tex/` LaTeX 源 + `figs/`。
+- `软创赛/`：`识海项目计划书.pdf`（最新一版）+ `tex/` LaTeX 源 + `figs/`。论文与旧版本文档已移出仓库。
 - 其余历史说明文档（README 之外的架构/实验手册等）。
 
 **`ops/` — 运维**
