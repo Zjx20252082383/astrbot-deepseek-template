@@ -135,3 +135,6 @@ sms_debug_dump.txt
 
 # 本地临时标记
 /_elev_marker.txt
+
+# 计划书源稿（含真实署名的二进制文档，不入库）
+dev/tools/_plan_src.*
