@@ -1,0 +1,81 @@
+\section{Running Cost}
+\label{sec:cost}
+
+Decay, diffusion, the urge integrator, the release permit and the injection filter are
+arithmetic; they never call a model, so cost is an external reading of how much behaviour
+has left the probabilistic path. An 11-day window contains 4{,}231 requests and 56.8588 CNY;
+dropping an abnormal first day leaves 4.2548 CNY per day at steady state. The window precedes the refactor below, so
+that figure describes the previous context structure, not the running system. Cache hits
+bill at 20\,\% of input price, so a request costs $\text{miss}+0.2\times\text{hit}$; across
+seven consecutive requests of one session effective input fell from 303{,}532 to
+158{,}943 tokens (47.6\,\%) and the mean request from 0.1041 to 0.0545 CNY. Within a turn
+tool calls hit at 98\,\%, because each call only appends a block and the prefix never
+moves. Across turns the hit rate is pinned at 40.3--40.5\,\%: four successive requests hit
+exactly 17{,}408 tokens --- the system prompt and tool schemas --- while the history hits
+nothing, because history is rewritten every turn, and prefix matching takes the longest
+common prefix from the start. Remembering and caching turn out to be the same knob.
+
+\subsection{Removing redundancy, not memory}
+
+Input for one conversation fell from 18{,}240 to 5{,}881 tokens, a 67.8\,\% reduction, with
+the 48 most recent verbatim turns, the persona and the memory injection intact. The
+decomposition comes from three observations of one session two hours apart.
+
+\begin{table}[t]
+\centering
+\caption{Per-request input across three observations of one session (2026-11-15).}
+\label{tab:inputcuts}
+\begin{tabular}{lrrrr}
+\toprule
+Stage & System & History & Tools & $\approx$tokens \\
+\midrule
+before, 20:47:32 & 1{,}469 & 12{,}903 & 26{,}647 (72 tools) & 18{,}240 \\
+tool retrieval & 2{,}037 & 6{,}410 & 10{,}948 (19 tools) & 9{,}400 \\
+history cleaned & 2{,}037 & 3{,}188 & 7{,}011 (19 tools) & 5{,}881 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three cuts, none of which removes a memory. Tool schemas were serialised into every
+prompt --- 26{,}647 characters for 72 tools against a measured 1.3 calls per turn --- so
+they are now retrieved by message text, expanding from the largest block to the second.
+Injections used to ride into history: a user message carried, after the six characters
+actually said, a timestamp, prior events and a memory retrieval, and the framework stored
+\texttt{req.prompt} with them, so the block was re-billed every turn; stripping it at the
+marker took mean message length from 226 to 66 characters. The system prompt repeated, in
+prose, what the tool schema already said at higher precision. Verbatim text having left
+the prompt, recall became a phrase-triggered injection rather than a tool the model may
+choose, since a capability that exists only as an unused tool does not exist.
+
+\subsection{A block that grows costs nothing}
+
+The attribution reverses the intuitive reading and is the transferable part. Turn by
+turn against the provider's cache diagnostic fields: a few dozen characters of change in
+the system prompt collapse the hit to 768 tokens, below the prompt's own size; changing
+only the tool block while the prompt is fixed holds the hit at 1{,}536; with nothing
+changing it rises to 8{,}192 and 16{,}640; and an \emph{enlarged} tool block still hits
+7{,}936. A block that grows costs almost nothing, a prefix that shifts costs everything
+behind it, and the block to freeze is the system prompt rather than the schema. Freezing
+the tool set per session and stripping turn-varying rules follow: one hundred turns across
+three restarts cost 1.073 CNY at a 30.3\,\% hit share, and the same turns at 60\,\% come
+to 0.794 CNY.
+
+\subsection{The cheap channel}
+
+The self-drive action of Section~\ref{sec:selfdrive} is the cheapest model call in the
+system: one compact prompt (material summary plus the action template, roughly 600 input
+tokens), one short output (under 200 tokens), no tool schemas, and no conversation history
+behind it. The offline-study tasks of Section~\ref{sec:study} share the same quota and the
+same per-call size, so the estimate covers both channels. At the observed blended rate
+that is about 0.002--0.004 CNY per action, and the
+quota caps it at four per day, so the channels add well under 0.02 CNY per day --- roughly
+0.5 CNY per month at steady state, against 4.25 CNY per day for conversation. The channel
+is therefore rationed by meaning rather than by budget: the limit of four exists because a
+person who writes four private notes before lunch is performing introspection, not living.
+
+\paragraph{Limits.} 5{,}881 is one session over two hours, not a steady state; the token
+figures are converted from character counts and must not be subtracted from billed ones;
+and request types are unattributed, so scoring, consolidation and image recognition
+dominate volume while only a total exists. What this section cannot answer is what a turn
+costs today, because the bill predates the refactor and citing it as current would be a
+scope mismatch.

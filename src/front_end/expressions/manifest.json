@@ -1,0 +1,358 @@
+{
+  "version": 2,
+  "default": "calm",
+  "source": {
+    "file": "source_sheet_labeled.png",
+    "origin": "用户提供的带英文标签的原创形象表情参考图，未重绘、未改画",
+    "size": [
+      840,
+      690
+    ],
+    "grid": {
+      "rows": 3,
+      "cols": 4
+    },
+    "note": "每格上方的英文标签为权威命名，id 直接使用标签；切图已避开标签并留 10px 余量。"
+  },
+  "expressions": [
+    {
+      "id": "calm",
+      "name": "平静",
+      "emotion": "平静、放松、安心",
+      "meaning": "闭着眼、嘴角轻轻上扬，一只手抬到脸边，整个人很松弛。",
+      "use_when": [
+        "日常回应",
+        "安抚对方",
+        "默认表情",
+        "没什么事发生时"
+      ],
+      "avoid_when": [
+        "需要强烈情绪表达时"
+      ],
+      "image": "calm.png",
+      "grid": {
+        "row": 1,
+        "col": 1
+      },
+      "label": "calm",
+      "source_region": {
+        "x": 13,
+        "y": 16,
+        "w": 183,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "confused",
+      "name": "困惑",
+      "emotion": "困惑、没听懂、犹豫",
+      "meaning": "睁大眼睛、手放在嘴边，像在问「诶？」，有点拿不准。",
+      "use_when": [
+        "没听懂",
+        "需要对方解释",
+        "遇到奇怪的事"
+      ],
+      "avoid_when": [
+        "已经明白时"
+      ],
+      "image": "confused.png",
+      "grid": {
+        "row": 1,
+        "col": 2
+      },
+      "label": "confused",
+      "source_region": {
+        "x": 227,
+        "y": 16,
+        "w": 176,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "drool",
+      "name": "馋嘴发呆",
+      "emotion": "馋、走神、呆住",
+      "meaning": "半睁着眼、嘴边挂着小口水泡，像馋到了或正在放空。",
+      "use_when": [
+        "聊吃的",
+        "嘴馋",
+        "发呆走神"
+      ],
+      "avoid_when": [
+        "严肃话题"
+      ],
+      "image": "drool.png",
+      "grid": {
+        "row": 1,
+        "col": 3
+      },
+      "label": "drool",
+      "source_region": {
+        "x": 434,
+        "y": 16,
+        "w": 181,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "excited",
+      "name": "兴奋雀跃",
+      "emotion": "兴奋、雀跃、迫不及待",
+      "meaning": "双手举高、张嘴笑，整个人像跳起来一样。",
+      "use_when": [
+        "好消息",
+        "期待的事",
+        "庆祝"
+      ],
+      "avoid_when": [
+        "对方难过"
+      ],
+      "image": "excited.png",
+      "grid": {
+        "row": 1,
+        "col": 4
+      },
+      "label": "excited",
+      "source_region": {
+        "x": 644,
+        "y": 16,
+        "w": 182,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "happy",
+      "name": "开心",
+      "emotion": "开心、轻快、满足",
+      "meaning": "闭眼张嘴笑，手自然放在身侧，是轻快的开心。",
+      "use_when": [
+        "开心回应",
+        "打招呼",
+        "日常好消息"
+      ],
+      "avoid_when": [
+        "严肃或悲伤的场合"
+      ],
+      "image": "happy.png",
+      "grid": {
+        "row": 2,
+        "col": 1
+      },
+      "label": "happy",
+      "source_region": {
+        "x": 15,
+        "y": 246,
+        "w": 179,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "love",
+      "name": "喜欢心动",
+      "emotion": "喜欢、心动、被甜到",
+      "meaning": "睁大眼睛、双手合在胸前、脸颊泛红，像被甜到了。",
+      "use_when": [
+        "被夸",
+        "亲密互动",
+        "收到关心"
+      ],
+      "avoid_when": [
+        "普通工作话题"
+      ],
+      "image": "love.png",
+      "grid": {
+        "row": 2,
+        "col": 2
+      },
+      "label": "love",
+      "source_region": {
+        "x": 228,
+        "y": 246,
+        "w": 174,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "proud",
+      "name": "得意自信",
+      "emotion": "得意、自信、等夸奖",
+      "meaning": "一只眼眯起、嘴角上扬，站得很稳，像在等夸奖。",
+      "use_when": [
+        "被夸",
+        "完成一件事",
+        "小小炫耀"
+      ],
+      "avoid_when": [
+        "道歉或认错"
+      ],
+      "image": "proud.png",
+      "grid": {
+        "row": 2,
+        "col": 3
+      },
+      "label": "proud",
+      "source_region": {
+        "x": 435,
+        "y": 246,
+        "w": 180,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "sad",
+      "name": "低落难过",
+      "emotion": "低落、难过、委屈",
+      "meaning": "眼睛半垂、嘴角向下，情绪明显低落。",
+      "use_when": [
+        "失落",
+        "被安慰",
+        "受委屈"
+      ],
+      "avoid_when": [
+        "庆祝场合"
+      ],
+      "image": "sad.png",
+      "grid": {
+        "row": 2,
+        "col": 4
+      },
+      "label": "sad",
+      "source_region": {
+        "x": 646,
+        "y": 246,
+        "w": 177,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "sleepy",
+      "name": "困倦想睡",
+      "emotion": "困、想睡、没精神",
+      "meaning": "闭眼打哈欠，手抬到嘴边，困得眼睛都睁不开。",
+      "use_when": [
+        "深夜聊天",
+        "早起",
+        "对方说困了"
+      ],
+      "avoid_when": [
+        "紧急情况",
+        "需要打起精神的正事"
+      ],
+      "image": "sleepy.png",
+      "grid": {
+        "row": 3,
+        "col": 1
+      },
+      "label": "sleepy",
+      "source_region": {
+        "x": 15,
+        "y": 476,
+        "w": 180,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "stare",
+      "name": "发呆凝视",
+      "emotion": "发呆、无语、平静",
+      "meaning": "半垂着眼、面无表情地看着前方，像被一句话噎住。",
+      "use_when": [
+        "冷场",
+        "无语",
+        "等对方继续说"
+      ],
+      "avoid_when": [
+        "需要热情回应时"
+      ],
+      "image": "stare.png",
+      "grid": {
+        "row": 3,
+        "col": 2
+      },
+      "label": "stare",
+      "source_region": {
+        "x": 225,
+        "y": 476,
+        "w": 180,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "sulk",
+      "name": "闹别扭",
+      "emotion": "不悦、吃醋、闹小脾气",
+      "meaning": "皱眉、鼓着脸、双手抱在胸前，明显在闹小脾气。",
+      "use_when": [
+        "被冷落",
+        "吃醋",
+        "撒娇式抱怨"
+      ],
+      "avoid_when": [
+        "真正的冲突",
+        "需要认真道歉"
+      ],
+      "image": "sulk.png",
+      "grid": {
+        "row": 3,
+        "col": 3
+      },
+      "label": "sulk",
+      "source_region": {
+        "x": 431,
+        "y": 476,
+        "w": 187,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    },
+    {
+      "id": "surprised",
+      "name": "惊讶",
+      "emotion": "惊讶、被吓到、慌张",
+      "meaning": "眼睛睁圆、张嘴、双手抬起，旁边还有一滴汗，像突然被点名。",
+      "use_when": [
+        "突然的消息",
+        "意外",
+        "被抓包"
+      ],
+      "avoid_when": [
+        "平淡日常"
+      ],
+      "image": "surprised.png",
+      "grid": {
+        "row": 3,
+        "col": 4
+      },
+      "label": "surprised",
+      "source_region": {
+        "x": 645,
+        "y": 476,
+        "w": 179,
+        "h": 214
+      },
+      "confidence": "high",
+      "note": ""
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 # 本仓库只放代码与文档，不放运行态。公开仓库，提交前请 git status 看一眼。
+# 2026-12-04 目录重构：源码在 src/，运维在 ops/，开发工具在 dev/，文档在 docs/，外部可执行件在 deps/。
 
 # Python
 __pycache__/
@@ -12,14 +13,15 @@ __pycache__/
 /config/
 
 # 插件运行时产物
-plugins/**/voice_cache/
-plugins/**/stickers/
+/src/plugins/**/voice_cache/
+/src/plugins/**/stickers/
+/src/plugins/**/data/cmd_config.json
 *.db
 *.sqlite
 *.sqlite3
 
 # 前端遥测与本地录制数据
-front_end/assets/history.jsonl
+/src/front_end/assets/history.jsonl
 
 # 本地备份与临时件
 *.bak
@@ -34,17 +36,34 @@ Thumbs.db
 desktop.ini
 
 # watchdog 运行态产物（冷却标记、模式与启动日志）
-watchdog/cool_*.txt
-watchdog/mode.txt
-watchdog/*.log
+/ops/watchdog/cool_*.txt
+/ops/watchdog/mode.txt
+/ops/watchdog/*.log
+/ops/watchdog/bot_qid.txt
+/ops/watchdog/qq_bgpath.txt
 
-# QQ 客户端运行时（二进制与本地会话，不入仓）
-/snowluma/node.exe
-/snowluma/index.mjs
-/snowluma/native/
-/snowluma/client/
-/snowluma/logs/
-/snowluma/data/
+# 外部可执行件（体积大、可重新下载）
+/deps/
+
+# 兼容联接（mklink /J）在 git 里会被当成真目录，重复暴露 src 下的同一批文件，整目录忽略
+/front_end/
+/snowluma/
+/watchdog/*.log
+
+# 客户端二进制（Electron 打包产物与自带运行时，不入仓）
+/src/clients/snowluma/node.exe
+/src/clients/snowluma/index.mjs
+/src/clients/snowluma/native/
+/src/clients/snowluma/client/
+/src/clients/snowluma/logs/
+/src/clients/snowluma/data/
+/src/clients/snowluma/config/
+/src/clients/snowluma/package.json
+/src/clients/snowluma/launcher.bat
+/src/clients/snowluma/release.json
+/src/clients/snowluma/check-node-version.cjs
+/src/clients/flutter_client/build/
+/src/clients/flutter_client/.dart_tool/
 
 # 本地专用区（历史归档、实验基线与工具）
 /archive/
@@ -58,30 +77,20 @@ watchdog/*.log
 .astrbot
 astrbot.lock
 
-# 前端服务日志
-front_end/*.log
+# 前端服务日志与配置
+/src/front_end/*.log
+/src/front_end/serve_config.json
+/src/front_end/*.apk
+/src/front_end/chat_history.json
+/src/front_end/_*.wav
+/src/front_end/logs/
+/src/front_end/*.png
 
-# 前端服务配置（含 access token，只提交 example 模板；本地复制 example 后自行填 token）
-/front_end/serve_config.json
-
-# Flutter 构建产物（release 包 ~47 MB，不入库；需要时本地 flutter build 再生成）
-front_end/*.apk
-
-# 插件运行态配置（data/t2i_templates/*.html 是插件自带模板，属源码，故不整目录忽略）
-plugins/**/data/cmd_config.json
-
-# 临时补丁（已 apply 进代码，留档只会造成"哪份是准的"混淆）
-tools/*.patch
-
-# 本地费用账单（含用量明细，非项目源码）
-tools/*.xlsx
-
-# snowluma 运行体（第三方 node 启动器与配置，不是本项目源码）
-/snowluma/config/
-/snowluma/package.json
-/snowluma/launcher.bat
-/snowluma/release.json
-/snowluma/check-node-version.cjs
+# 临时补丁与本地费用账单
+/dev/tools/*.patch
+/dev/tools/*.xlsx
+/dev/tools/*.log
+/dev/tools/_render/
 
 # 真实实验数据（含真实对话、关系状态与 QQ 号，禁止入库）
 /实验数据/
@@ -91,28 +100,38 @@ tools/*.xlsx
 sms_debug_dump.txt
 
 # 人格提示词（真实文本只放本机；仓库里是模板 + 本地覆盖文件）
-/front_end/persona.local.txt
+/src/front_end/persona.local.txt
 /data/config/shihai_persona.local.json
 *.local.json
 *.local.txt
-
-# 本机身份（机器人小号，供 watchdog 启动 QQ）
-/watchdog/bot_qid.txt
 
 # 个人账单与临时审计记录（含个人消费/身份信息）
 /账单_*.csv
 /audit_*.md
 
+# 对外发布物（228MB 单文件，走 release 附件，不进 git）
+/releases/*.apk
+# 抖音探针截图
+/ops/douyin_post/_*.png
 
-# 前端临时录制与截图（本机产物）
-/front_end/chat_history.json
-/front_end/_*.wav
-/front_end/logs/
-/front_end/*.png
 
-# 工具目录的本机二进制与日志
-/tools/cloudflared.exe
-/tools/tunnel.log
+# 内嵌第三方仓库（自带 .git，随插件目录一起拷入，不入索引）
+/src/plugins/astrbot_plugin_ai_cover/
 
-# watchdog 记录的 QQ 启动路径（本机绝对路径）
-/watchdog/qq_bgpath.txt
+
+# 本地 demo runtime（内含 API key，不入库）
+/qqbot_runtime/
+
+# 桌面宠物本地记录与个人配置（含真实聊天与 owner 号）
+/src/clients/desktop_pet/chat_log.jsonl
+/src/clients/desktop_pet/pet_config.json
+/src/clients/desktop_pet/.cache/
+
+# 语音归档（含真实语音样本）
+/src/plugins/**/voice_archive/
+
+# 发布包走 release 附件，不进 git
+/releases/*.zip
+
+# 本地临时标记
+/_elev_marker.txt

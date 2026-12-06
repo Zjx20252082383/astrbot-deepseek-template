@@ -1,0 +1,160 @@
+\section{State Space and Time Scales}
+\label{sec:state}
+
+\subsection{Six components}
+
+The internal state has six components. Fast components carry ``how I feel and what I
+remember right now''; slow components carry ``who I am over months''; urge and goal
+carry ``whether to act, and towards what''.
+
+\begin{equation}
+\mathbf{z}(t)=\big[\,\mathbf{e}(t)\in\mathbb{R}^{6},\;
+\mathbf{a}(v,t)\in\mathbb{R}^{|V|},\;
+\boldsymbol{\theta}(t)\in\mathbb{R}^{d},\;
+\boldsymbol{\psi}\in\mathbb{R}^{5},\;
+u(t)\in\mathbb{R},\;
+\mathbf{g}(t)\in\mathbb{R}^{4}\,\big]
+\label{eq:state}
+\end{equation}
+
+\begin{table}[t]
+\centering
+\caption{State components, ranges and characteristic time scales.
+Times are order-of-magnitude, not fitted values.}
+\label{tab:state}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.75cm}%
+>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.0cm}%
+>{\raggedright\arraybackslash}p{3.7cm}@{}}
+\toprule
+Component & Meaning & Range & Time scale \\
+\midrule
+$\mathbf{e}(t)$ & six emotions: happy, sad, angry, fear, love, surprise & $[0,1]^6$ & hour \\
+$\mathbf{a}(v,t)$ & activation of graph node $v$ & $[0,1]$ per node & hour--day \\
+$\boldsymbol{\theta}(t)$ & slow parameters: thresholds, decay, edge priors & reals & day--week \\
+$\boldsymbol{\psi}$ & big-five personality $(O,C,E,A,N)$ & $[0,1]^5$ & month (design); fixed prior in this release \\
+$u(t)$ & urge intensity & $[0,3]$ & hour \\
+$\mathbf{g}(t)$ & goals: relationship, memory, self, avoidance & $[0,1]^4$ & day--week \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Principal symbols, collected in one place. Every symbol below is defined
+where it first appears; this table is for reference.}
+\label{tab:notation}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Symbol & Meaning & Defined in \\
+\midrule
+$\mathbf{e}$, $\tau_i$ & six-dimensional affect state; relaxation time of dimension $i$
+& Eq.~\ref{eq:emotion} \\
+$\kappa$, $\eta$, $W$ & external gain; cross-excitation weight; $6\times6$ coupling
+matrix & Eq.~\ref{eq:emotion} \\
+$\mathbf{a}(v,t)$ & activation of memory node $v$ & Eq.~\ref{eq:sint} \\
+$\lambda$, $S$ & bucket base decay rate; dimensionless strength multiplier
+& Eqs.~\ref{eq:retention}, \ref{eq:lambda} \\
+$u$, $\theta_{\mathrm{fire}}$ & urge accumulator and release threshold
+& Eqs.~\ref{eq:urge}, \ref{eq:threshold} \\
+$\boldsymbol{\theta}$ & four slow parameters (thresholds and gain)
+& Eq.~\ref{eq:theta} \\
+$\boldsymbol{\psi}$ & five-factor personality vector $(O,C,E,A,N)$
+& Eq.~\ref{eq:state} \\
+$\rho$ & ceiling of the inhibit regime, $\rho=0.5$ & Section~6, conscientiousness \\
+$R$ & relationship strength on $[0.15,1]$ & Eq.~\ref{eq:rel-update} \\
+$K$ & retrieval budget over facts and events & Eq.~\ref{eq:oc-retrieval} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Four time scales, five loops}
+
+Fast states update every turn, slow states daily or weekly, and personality drifts
+monthly. Separating the scales has a specific consequence: a single conversation
+cannot drag personality, and long-term feedback cannot be drowned by one emotional
+episode. Figure~\ref{fig:timescales} places the six components on a logarithmic time
+axis; Figure~\ref{fig:arch} shows the module topology.
+
+The loops are:
+\begin{itemize}
+\item L1, memory $\to$ emotion: recalled nodes inject an internal stimulus $s_{\mathrm{int}}$;
+\item L2, emotion $\to$ memory: dominant affect modulates the node decay rate;
+\item L3, emotion $+$ memory $\to$ urge: both enter the accumulation rate multiplicatively;
+\item L4, urge $\to$ release gate $\to$ behaviour: crossing a threshold is necessary but
+not sufficient;
+\item L5a, behaviour $\to$ $\boldsymbol{\theta}$: outcomes adjust slow parameters on a
+day-to-month horizon (implemented);
+\item L5b, behaviour $\to$ $\boldsymbol{\psi}$: the same loop for personality (design
+target, not implemented --- $\boldsymbol{\psi}$ is a fixed prior in the current release).
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\linewidth]{fig_state_timescales.png}
+\caption{Characteristic time scale of each state component on a logarithmic axis. The
+six components span roughly three orders of magnitude, from the hour-scale urge to the
+month-scale personality vector; this separation is what allows fast and slow updates to
+coexist without interference.}
+\label{fig:timescales}
+\end{figure}
+
+\subsection{What $\boldsymbol{\theta}$ actually contains}
+
+Equation~\ref{eq:state} leaves $d$ unspecified. It is four:
+\begin{equation}
+\boldsymbol{\theta}(t)=\big[\theta_{\mathrm{fire}},\theta_{\mathrm{send}},
+\theta_{\mathrm{eff}},\theta_{\mathrm{tantrum}}\big],
+\label{eq:theta}
+\end{equation}
+initialised at $[2.10,0.60,1.00,0.60]$ and clamped. Two of the four are read by the
+decision path: $\theta_{\mathrm{fire}}$ is the release threshold and
+$\theta_{\mathrm{eff}}$ a gain applied to external stimulation. $\theta_{\mathrm{send}}$
+and $\theta_{\mathrm{tantrum}}$ are written and shown on the console but consulted
+nowhere --- a search of the deployed tree finds them only in the writer and the display
+code. We report this because the same audit found the same pathology in the personality
+table (Section~\ref{sec:oc-modulation}): an interface that displays a number implies the
+number does something, and in two of four cases it does not.
+
+L5 is a signal table, not the gradient update $-\eta\,\partial\mathcal{L}/\partial
+\boldsymbol{\theta}$ that an earlier draft named. Five rules drive $\theta$:
+
+\begin{table}[h]
+\centering
+\caption{The five outcome signals that adjust $\boldsymbol{\theta}$. Thresholds:
+floor $1.2$, ceiling $3.5$, per-streak step $0.2$, recovery $0.10$ per unanswered
+window.}
+\label{tab:theta}
+\small
+\begin{tabular}{@{}p{0.9cm}p{4.4cm}p{5.2cm}@{}}
+\toprule
+\# & Signal & Effect \\
+\midrule
+1 & a reply within 5\,min of a proactive message & $\theta_{\mathrm{fire}}\mathrel{-}=0.05$ \\
+2 & silence for 2\,h & $\theta_{\mathrm{fire}}\mathrel{+}=0.10$; streak gate $\mathrel{+}=0.2$ \\
+3 & explicit appreciation (``thanks'', ``nice'') & $\theta_{\mathrm{eff}}\mathrel{+}=0.05$ \\
+4 & minimal acknowledgement (``mm'', ``ok'') & $\theta_{\mathrm{tantrum}}\mathrel{-}=0.05$ \\
+5 & explicit withdrawal (``stop messaging me'') & suppression for 6\,h; $u\leftarrow0.3u$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A differentiable update was considered and rejected: no loss function in this system is
+differentiable end to end, and a fabricated gradient would have been less checkable than a
+rule table a reader can verify line by line.
+
+\subsection{Dimensions and numerical stability}
+
+Emotion uses hours as the time unit, and every relaxation constant satisfies
+$\tau_i>0.5$\,h, so the explicit Euler update obeys $|1-1/\tau_i|<1$ and cannot
+oscillate numerically. The urge $u(t)$ is an accumulator: its bound of $3.0$ is a bound
+on \emph{magnitude}, not on rate of change, and the release threshold $2.10$ carries the
+same unit. Tasks use absolute timestamps, so scheduling does not drift across midnight
+or across a reboot.
+
+A note on the form of the decay used in Section~\ref{sec:memory}: the discrete
+expression $(1-\lambda_v\Delta t)$ is replaced in both simulation and implementation by
+the exact exponential $\exp(-\lambda_v\Delta t)$. The linear form drifts systematically
+when the step size changes, so the same parameters produce a different curve at a
+different $\Delta t$.

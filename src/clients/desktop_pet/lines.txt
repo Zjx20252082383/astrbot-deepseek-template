@@ -1,0 +1,33 @@
+# 大肥鱼台词库：格式「表情|台词」，一行一句，# 开头为注释。
+# 可选表情（括号里是中文名）：
+# calm(平静) happy(开心) love(喜欢) sulk(嘟嘴) sleepy(困) confused(茫然)
+# surprised(惊讶) stare(盯) proud(得意) excited(兴奋) drool(馋) sad(失落)
+calm|鑫鑫，我在呢。
+calm|打洲呢？我就在旁边看着，不吵你。
+stare|这一把稳住，别急着往前冲。
+confused|别站在空地上开镜，先找掩体。
+surprised|血不多了就先撤，命比装备值钱。
+stare|听见脚步没？左边，小心点。
+sulk|抱团别散，落单就是送。
+happy|摸鱼可以，别把正事忘了。
+drool|要不先吃饭？饿着打不动。
+calm|渴了吧，喝口水。
+love|你认真的样子还挺好看的。
+calm|我先把话憋着，你专心打。
+proud|打完这局跟我说说，刚才那波怎么想的。
+calm|输了就输了，别上头再来一局。
+excited|赢了记得回来嘚瑟一下。
+confused|这局看着有点悬，稳一点。
+proud|你手速是真的快。
+sleepy|要是累了我陪你歇会儿。
+calm|我不说话，就站着陪你。
+confused|别忘了待会儿还有事。
+happy|今天状态不错嘛。
+love|有我在，输赢都算小事。
+sleepy|别一直盯着屏幕，眨眨眼。
+drool|要不先吃饭？饿着打不动。
+calm|你先打，我记着你刚才说的话。
+happy|我在，别慌。
+excited|冲！这波能赢。
+sad|输了也别闷着，跟我说两句。
+proud|刚才那枪漂亮。

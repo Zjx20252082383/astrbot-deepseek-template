@@ -1,0 +1,5 @@
+{"role": "user", "text": "帮我看下这个报错", "ts": 1795453023.0433326, "source": "dshgo"}
+{"role": "assistant", "text": "是 numpy 版本不对，升到 2.x 就好", "ts": 1795453023.0535455, "source": "dshgo"}
+{"role": "assistant", "text": "mcp 桥第一次连通测试", "ts": 1795453087.1754553, "source": "dshgo"}
+{"role": "assistant", "text": "小满·手机端连通测试", "ts": 1795493905.2718318, "source": "dshgo"}
+{"role": "user", "text": "手机端第一次写入，时间 2026-11-24", "ts": 1795524112.1140146, "source": "dshgo"}

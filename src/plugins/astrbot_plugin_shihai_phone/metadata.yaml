@@ -1,0 +1,5 @@
+name: astrbot_plugin_shihai_phone
+desc: 让小满在鑫鑫的手机上点、滑、返回、开应用（指令经 serve.py 的 6191 队列转给手机端悬浮球执行）
+version: 0.1.0
+author: 鑫鑫
+repo: ""

@@ -1,0 +1,20 @@
+{
+  "owner_qid": {
+    "type": "string",
+    "description": "只有这个 QQ 号能敲 /手机 指令（留空则谁都能敲）",
+    "default": "10000001",
+    "hint": "填鑫鑫的 QQ 号；群聊里别人敲也不会动你的手机"
+  },
+  "base_url": {
+    "type": "string",
+    "description": "识海控制台的地址（指令队列在这上面，默认本机 6191）",
+    "default": "http://127.0.0.1:6191",
+    "hint": "一般不用改；只有 serve.py 换端口时才要动"
+  },
+  "wait_seconds": {
+    "type": "float",
+    "description": "等手机执行完的最长秒数",
+    "default": 45,
+    "hint": "手机 2 秒一轮来拉指令，正常 3 秒内就有回执；调太小会误报超时"
+  }
+}

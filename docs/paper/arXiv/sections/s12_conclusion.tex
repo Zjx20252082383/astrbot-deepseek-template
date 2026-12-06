@@ -1,0 +1,42 @@
+\section{Conclusion}
+\label{sec:conclusion}
+
+The claim of this paper is narrow and testable: a companion system's problem is
+representation, not fluency. Once motivation, affect, memory and task state exist as
+time-indexed variables with explicit dynamics, three things follow that a prompt-level
+system cannot offer. Behaviour becomes attributable, because every spontaneous action
+carries an anchor. Affect becomes continuous, because it relaxes rather than resets.
+Adjustment becomes local, because fast and slow states live on separated time scales and
+changing one does not corrupt the other.
+
+The implementation is correspondingly unglamorous: six plugins, a data contract,
+deterministic updates that never call a model, and a two-stage gate between urge and
+speech. It passes 16 of 16 numerical checks and drives the behavioural fault rate to
+zero over a 10{,}000-decision replay, against 1.54 for the additive-urge baseline; a
+model-external residual of 0.065 sits outside that comparison. What remains open is not
+a defect in the dynamics but a question one self
+cannot answer: what several listeners jointly want.
+
+The most recent addition is a second channel whose products are not messages. Idle
+activity is rationed by a time window and a quota and never sent, and five offline-study
+tasks read the fact bank, the verbatim archive and the agent's own ledger, then commit
+what they produced back into the same stores. That is the narrow sense in which this
+system can be said to learn: not by growing a longer prompt, but by changing what the next
+retrieval will find ---- and, because every write is attributable, by leaving a record of
+having done so.
+
+Three directions follow. The first is multi-party disclosure: attribution is already
+structural (\texttt{owner} layer plus \texttt{scope} per fact), so the open problem is
+how a single self should resolve contradictory demands when several people speak in
+one thread. The second is the trait modulation specified in
+Section~\ref{sec:oc-modulation}: all seven landings across the five traits are built, and
+calibrated constants are still missing, so closing that gap by gain rather than by
+dimension is the version of the fix that does not require rebuilding the stability region;
+the relationship module needs a first real deployment before its readings mean anything
+outside simulation (\S\ref{sec:rel}). The third is empirical: a counterfactual comparison
+between the dynamic kernel and a prompt-only baseline on the same conversation stream,
+measuring not whether replies are fluent but whether the system's stated reasons for acting
+match what a human observer would infer. Twenty participants over two weeks, paired within
+subject and counterbalanced across arms, is the smallest design that can separate the two
+explanations; we state it as a protocol rather than a result because no such study has been
+run.
