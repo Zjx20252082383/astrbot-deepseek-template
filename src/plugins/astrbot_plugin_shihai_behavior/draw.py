@@ -49,7 +49,7 @@ DEFAULT_MODEL = "qwen-image-2.1-turbo"
 # 【已停用 2026-11-16】表情读图改走本地 qwen2.5vl:3b（见 _describe_sticker_local），
 # 下面三个常量保留只为了回滚时少改一处，当前没有任何调用点。
 VL_CHAT_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
-VL_MODEL = "qwen3-vl-plus"
+VL_MODEL = "qwen-vl-plus"
 VL_PROMPT = (
     "这是抖音评论区里的一张图片表情。请用中文简要给出："
     "1)画面里有什么（角色、动作、场景）；2)图上的文字（没有就写“无”）；"

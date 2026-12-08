@@ -42,6 +42,7 @@ class UrgeEngine:
         quiet_start: int = 1,
         quiet_end: int = 8,
         urge_ceiling: float = 3.0,
+        urge_floor: float = 0.8,
         active_hours: tuple[int, int] = (8, 24),
         psi_ref: Optional[Dict[str, float]] = None,
     ):
@@ -51,6 +52,10 @@ class UrgeEngine:
         self.quiet_start = int(clamp(float(quiet_start), 0, 23))
         self.quiet_end = int(clamp(float(quiet_end), 0, 23))
         self.urge_ceiling = clamp(float(urge_ceiling), 1.0, 10.0)
+        # 2026-12-07 实测：冷战分支把 u 一路减到 0，越没人理越难受、越难受越不开口，
+        # 形成死锁（12-02 之后连续五天没有任何主动开口，state 里 urge 恒为 0）。
+        # 现在冷战只压增速、并留一个 floor，情绪退潮后 u 能直接从这里续上。
+        self.urge_floor = clamp(float(urge_floor), 0.0, self.urge_ceiling)
         self.active_hours = active_hours
         self.psi_ref = psi_ref if psi_ref is not None else {}
 
@@ -94,15 +99,26 @@ class UrgeEngine:
         """推进 du/dt 一个 tick。suppressed=True（"别老找我"生效期）时 u 只降不涨。"""
         if suppressed:
             return clamp(u - 0.1 * dt_hours, 0.0, self.urge_ceiling)
-        # 冷战：负性情绪压过正向时她没心情说话。与 suppressed 的区别在于由头——
-        # 那个是"对方让我别老找他"，这个是"我自己不高兴"，所以不进反退而不是冻结。
+        # 冷战：负性情绪压过正向时她没心情多说话。与 suppressed 的区别在于由头——
+        # 那个是"对方让我别老找他"，这个是"我自己不高兴"。
         # 阈值 0.02 是情绪场的实测量级（happy 平静基线 0.010，love 0.030），
-        # 不是 0-1 的直觉值。等情绪退潮后 u 会自然重新爬升。
+        # 不是 0-1 的直觉值。
+        # 2026-12-07 改：原来这里是 u -= 0.15·dt，也就是"越不高兴越不说话"，
+        # 实操上会死锁——一旦 u 被减到 0，情绪再好也要从头攒满一整程。
+        # 现在改为：不倒退，按半速继续累积，且不低于 urge_floor。
+        # 行为语义没变（不振作的时候开口意愿明显更低），只是不再归零。
         pos = float(e.get("love", 0.0)) + float(e.get("happy", 0.0))
         neg = (float(e.get("sad", 0.0)) + float(e.get("angry", 0.0))
                + float(e.get("fear", 0.0)))
         if neg >= 0.02 and neg > pos:
-            return clamp(u - 0.15 * dt_hours, 0.0, self.urge_ceiling)
+            fit = self.timing_fit(hour)
+            if fit <= 0.0:
+                return clamp(max(u, self.urge_floor), 0.0, self.urge_ceiling)
+            e_scale = clamp(float(self.psi_ref.get("E", 0.6)), 0.0, 1.0)
+            base = self.base_rate * (0.5 + 0.5 * e_scale) * 0.5
+            du = base * self.interest(e, recent_max_a) * fit * self.mood_state(e) * dt_hours
+            u0 = max(u, self.urge_floor)
+            return clamp(u0 + du, 0.0, self.urge_ceiling)
         fit = self.timing_fit(hour)
         if fit <= 0.0:
             return u  # 安静时段冻结（不清零，醒来接着攒）

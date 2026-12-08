@@ -12,8 +12,8 @@
 ├── config/                  # 静态配置 (runtime.json, webui.json, onebot_*.json)
 ├── data/                    # 纯运行时数据 (已在 gitignore 中)
 ├── deps/                    # 外部依赖及可执行文件 (pikafish 引擎、cloudflared)
-├── docs/                    # 文档库（只放最新一版项目计划书）
-│   └── 软创赛/              #   最新一版项目计划书 PDF + LaTeX 源
+├── docs/                    # 交付文档：只放最新一版项目计划书
+│   └── 识海项目计划书.pdf   #   32 页唯一交付件；源稿在 dev/plan_src
 ├── ops/                     # 运维与启停
 │   ├── startup/             #   restart_bot.ps1、各 *_hidden.vbs 与 启动/在线/离线 bat
 │   ├── watchdog/            #   watchdog.ps1、模式切换、冷却时间戳、boot 日志
@@ -25,10 +25,13 @@
 │   │   └── astrbot_plugin_shihai_behavior/
 │   ├── front_end/           #   serve.py、chess_service.py、观测台网页、APK、assets
 │   └── clients/             #   flutter_client / snowluma / desktop_pet
+├── demo/                    # 独立可跑的对话 Demo（自带插件与部署脚本，不依赖主系统）
+├── tools/                   # 兼容入口：voice_archive_merge.py 转发 dev/tools 真身
 └── dev/                     # 开发者工具
     ├── tests/               #   单元测试与回归自测
     ├── sim/                 #   仿真脚本
-    └── tools/               #   开发辅助脚本
+    ├── tools/               #   开发辅助脚本（voice_archive_merge、build_*、_probe_*）
+    └── plan_src/            #   计划书构建源（tex/、figs/），交付件在 docs/
 ```
 
 ## 二、为什么还留着三个 junction
@@ -138,9 +141,9 @@ python src\plugins\astrbot_plugin_shihai_behavior\tools\memory_maint.py
 
 **`deps/` — 外部可执行件**：`pikafish/`（象棋引擎 exe + `pikafish.nnue` 48MB + `Wiki/`）、`cloudflared/`（内网穿透单文件）。
 
-**`docs/` — 文档库**
-- `软创赛/`：`识海项目计划书.pdf`（最新一版）+ `tex/` LaTeX 源 + `figs/`。论文与旧版本文档已移出仓库。
-- 其余历史说明文档（README 之外的架构/实验手册等）。
+**`docs/` — 交付文档**
+- 只放一件：`识海项目计划书.pdf`（32 页最新版）。不放源稿、不放旧版本，历史交 git。
+- LaTeX 源与图源在 `dev/plan_src/`（构建用，不是交付物）。
 
 **`ops/` — 运维**
 - `startup/`：`restart_bot.ps1`（唯一重启入口）、`astrbot_service_hidden.vbs` + `astrbot_start.bat`、`serve_service_hidden.vbs` + `serve_start.bat`、`snowluma_service_hidden.vbs` + `snowluma_start.bat`、`启动机器人.bat` / `在线模式.bat` / `离线模式.bat`。
@@ -170,4 +173,4 @@ python src\plugins\astrbot_plugin_shihai_behavior\tools\memory_maint.py
 - `sim/`：`shihai_sim.py` 主脚本、`relational_check.py`，输出在 `out*/`。
 - `tools/`：正式自测 `selfcheck.py` 与一次性诊断脚本（`_patch_*` 改代码、`_probe_*` 探针、`build_*` 构建）；不属于运行链。
 
-**根目录其他**：`QQBot/`（QQ 侧示例插件与部署脚本）、`releases/`（对外发布物 `dsh-go-1.3.0-arm64.apk` 228MB + `SHA256SUMS`）、`logs/`（snowluma 日滚日志）、`_elev_marker.txt`、`astrbot.lock`、`.astrbot`。
+**根目录其他**：`demo/`（QQ 侧示例插件与部署脚本）、`tools/`（单文件兼容壳）、`releases/`（对外发布物 `dsh-go-1.3.0-arm64.apk` 228MB + `SHA256SUMS`）、`logs/`（snowluma 日滚日志）、`_elev_marker.txt`、`astrbot.lock`、`.astrbot`。

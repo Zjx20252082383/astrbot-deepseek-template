@@ -138,3 +138,7 @@ sms_debug_dump.txt
 
 # 计划书源稿（含真实署名的二进制文档，不入库）
 dev/tools/_plan_src.*
+
+# 目录整理补充（2026-12-08）
+/ops/douyin_post/_browse/
+*_backup*.zip
