@@ -25,7 +25,6 @@
 │   │   └── astrbot_plugin_shihai_behavior/
 │   ├── front_end/           #   serve.py、chess_service.py、观测台网页、APK、assets
 │   └── clients/             #   flutter_client / snowluma / desktop_pet
-├── demo/                    # 独立可跑的对话 Demo（自带插件与部署脚本，不依赖主系统）
 ├── tools/                   # 兼容入口：voice_archive_merge.py 转发 dev/tools 真身
 └── dev/                     # 开发者工具
     ├── tests/               #   单元测试与回归自测
@@ -173,4 +172,4 @@ python src\plugins\astrbot_plugin_shihai_behavior\tools\memory_maint.py
 - `sim/`：`shihai_sim.py` 主脚本、`relational_check.py`，输出在 `out*/`。
 - `tools/`：正式自测 `selfcheck.py` 与一次性诊断脚本（`_patch_*` 改代码、`_probe_*` 探针、`build_*` 构建）；不属于运行链。
 
-**根目录其他**：`demo/`（QQ 侧示例插件与部署脚本）、`tools/`（单文件兼容壳）、`releases/`（对外发布物 `dsh-go-1.3.0-arm64.apk` 228MB + `SHA256SUMS`）、`logs/`（snowluma 日滚日志）、`_elev_marker.txt`、`astrbot.lock`、`.astrbot`。
+**根目录其他**：`tools/`（单文件兼容壳）、`releases/`（对外发布物 `dsh-go-1.3.0-arm64.apk` 228MB + `SHA256SUMS`）、`logs/`（snowluma 日滚日志）、`_elev_marker.txt`、`astrbot.lock`、`.astrbot`。

@@ -1,7 +1,0 @@
-name: astrbot_plugin_shihai_demo
-display_name: 识海对话 Demo
-desc: 基于识海心智核（情绪 ODE + 人格 + 图谱记忆），让状态参与文字对话；支持主动开口、提醒待办与只读观测台。零硬编码账号，按 OpenID 隔离用户。
-version: "0.3.0"
-author: 识海项目组
-repo: https://github.com/Zjx20252082383/astrbot-deepseek-template
-astrbot_version: ">=4.0,<5"
