@@ -1,0 +1,7 @@
+{
+  "watches": [
+    {"id": "t1", "kind": "flight", "from": "大连", "to": "郑州", "date": "2026-12-20", "enabled": true}
+  ],
+  "updated": "2026-12-09T17:40:00+08:00",
+  "note": "机票关注项的权威副本，放在 ticket-feed 分支；云端喂价任务按此逐条查价，插件侧 ticket_watch.json 仅本地留存。"
+}
