@@ -566,9 +566,11 @@ class MindEngine:
             "intent_id": f"intent:{int(now * 1000)}",
             "reason": reason,
             "self_view": (
-                f"我在 {time.strftime('%H:%M', time.localtime(now))} 决定主动向鑫鑫靠近，"
-                f"因为{reason}；念头强度 u={self.state.urge:.2f}，"
-                f"已越过有效阈值"
+                # 2026-12-11：原来是「我在 09:49 决定主动向鑫鑫靠近……u=2.27，
+                # 已越过有效阈值」。他问"你为什么这么做"，她就照着这段答"我自愿"。
+                # 换成当时那一下的体验，不报强度、不说"决定"。
+                f"这会儿心里挂着{'%s'}，越想越坐不住，想跟他说一句"
+                % reason.replace("对方", "他")
             ),
             "recent_talks": self.graph.recent_events(now),  # 最近聊过（时序锚）
             "anchors": [

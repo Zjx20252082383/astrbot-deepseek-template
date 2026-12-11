@@ -527,7 +527,23 @@ class SelfStudy:
         files = [p for p in root.glob("*.txt") if p.is_file()]
         name = f"solo_{time.strftime('%Y%m%d_%H%M')}.txt"
         ops = (f"沙盒里现有 {len(files)} 个 txt；你打算新建 {name}，"
-               f"写两行：第一行日期，第二行 40~70 字的日记。")
+               f"写两行：第一行日期，第二行 40~70 字，写今天真发生的一件具体小事"
+               f"（一个动作、一个画面、一句听到的话），不要总结情绪、不要写成日记模板。")
+        # 2026-12-11：原料只有"她自己的聊天记录"时，这类自主任务就变成把对话
+        # 换个说法再存一遍。把今天的实况（课表、待办、账本）递给她当原料。
+        try:
+            from . import novelty as novelty_mod  # noqa: PLC0415
+            _nv = novelty_mod.Novelty(
+                self.data_dir, plugin_dir=Path(__file__).resolve().parent.parent)
+            _pool = _nv.pool()
+            if _pool:
+                ops += ("\n今天真在发生的事（挑一件写，别写聊天里说过的话）：\n"
+                        + "\n".join(f"- {x}" for x in _pool[:4]))
+            _forbid = _nv.forbid("study")
+            if _forbid:
+                ops += _forbid
+        except Exception:  # noqa: BLE001 - 素材取不到就按原样发
+            pass
         prompt = str(task["ask"]).replace("{ops}", ops)
         text = await self._ask(provider, prompt)
         why = self._passes(text)
@@ -560,6 +576,13 @@ class SelfStudy:
         now = time.time()
         self._finish(task, text, dv, now,
                      {"file": name, "chars": size, "wrote": "file"})
+        try:
+            from . import novelty as novelty_mod  # noqa: PLC0415
+            novelty_mod.Novelty(
+                self.data_dir, plugin_dir=Path(__file__).resolve().parent.parent
+            ).mark("study", text[:50])
+        except Exception:  # noqa: BLE001
+            pass
         return True
 
     async def _dialogue(self, provider: Any, task: Dict[str, Any],

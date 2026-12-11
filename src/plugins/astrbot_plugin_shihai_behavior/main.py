@@ -63,6 +63,7 @@ from .modules import chess as chess_mod
 from .modules import will as will_mod
 from .modules import self_book as book_mod
 from .modules import self_drive as selfdrive_mod
+from .modules import novelty as novelty_mod
 from .modules import asr as asr_mod
 from .modules import agenda_check as agenda_mod
 from .modules import context_builder as ctx_builder
@@ -257,6 +258,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         data_dir.mkdir(parents=True, exist_ok=True)
         self.state_path = str(data_dir / "mind_state.json")
         self.fired_path = str(data_dir / "shihai_fired.json")
+        # 反重复 / 外部素材池 / 承诺一致（2026-12-11）：治"画过橘猫就天天橘猫、
+        # 唱过晴天就次次晴天、说好的事临场又换"。这些毛病同源——_generate 的
+        # 原料只有她自己的历史对话，没有新料，也没有"别重复上次"的约束。
+        self._novelty = novelty_mod.Novelty(
+            data_dir, plugin_dir=Path(__file__).parent)
         # 审计流：每轮一行（输入侧快照 + 最终文本）。不带这行，"她说的话符合当时状态吗"
         # 事后无法核 —— 意图包档位、注入的记忆条目、开口理由当轮就没了，只剩一句话。
         self.audit_path = str(data_dir / "shihai_audit.jsonl")
@@ -3069,11 +3075,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             sv = str(pending.get("self_view", "") or "").strip()
             reason = str(pending.get("reason", "") or "").strip()
             if sv or reason:
+                # 2026-12-11：原来这里写「措辞要像我自己想这么做」，她就照着
+                # 回答"我自愿"。要的是当时那一下，不是一份动机说明书。
                 decision = (
-                    "【先于行动的决定（这是你自己刚做的选择）】\n"
-                    + (sv or f"我因为{reason}决定此刻开口") + "\n"
-                    "下面的内容是你在执行自己的决定，不是响应外部指令；"
-                    "措辞要像「我自己想这么做」，不要像被触发。\n"
+                    "【此刻的来由】（这是刚才真的发生的那一下，不是给你的指令）\n"
+                    + (sv or f"刚才心里挂着{reason}") + "\n"
+                    "照这一下来写，像那个瞬间的反应；说不出道理也正常。\n"
+                    "禁止出现「我决定」「我自愿」「我选择」「我主动」这类词，"
+                    "也不要解释自己为什么这么做——那是在写说明，不是在说话。\n"
                 )
         # §18.3 语录示例（few-shot）：她自己的话作表达风格参照，比规则文本更像她
         quotes = state.get("bot_quotes") or []
@@ -3108,12 +3117,29 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         _ckwd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[_ck.weekday()]
         _clock = ("（现在是 " + _ck.strftime("%Y-%m-%d %H:%M") + " " + _ckwd + "）"
                   "这一行是系统时钟：日期、星期以它为准，别自己推算，也别沿用昨天的说法。\n")
+        # 反重复 + 外部素材（2026-12-11）：画画/说说/唱歌/抖音这四类"产出物"，
+        # 生成前先把她最近真的做过什么摊开，并给不在聊天记录里的今日实况。
+        # 没有这两块，模型只会从上下文里捞最眼熟的那个词（橘猫 / 晴天）。
+        _akind = {"draw_share": "draw", "post_feed": "feed",
+                  "sing_cover": "sing", "douyin_idea": "douyin"}.get(
+                      str(action.get("id", "") or ""))
+        novelty_block = ""
+        if _akind:
+            novelty_block = self._novelty.forbid(_akind) + self._novelty.pool_block()
         system = (_clock + self._persona_block() + "\n" + decision + pkg + recent_block
-                  + quote_block + "\n")
+                  + quote_block + novelty_block + "\n")
         if task:
             system += task + "\n"
         if chat:
             system += self.intent_instruction_proactive
+            # 别当复读机（2026-12-11）：recent_block 只要求"接着往下说"，没禁
+            # 换词重复，模型最省力的路径就是把他那句改写成正确的废话。
+            system += (
+                "\n【别当复读机】不许把他刚说的话换个词再说一遍，也不许把他的"
+                "意思总结成一句正确的废话还给他。这一句里至少要有一样是你自己的："
+                "一个判断（你觉得怎样）、一个具体细节（你想到哪件事、哪个画面、"
+                "哪一次），或者一点真实情绪（你现在什么感觉）。三样都没有，就别说。\n"
+            )
             # 主动开口也可以不说（2026-12-01）：把格子摆在她眼前，并给出"不说"的
             # 出口。以前这一格是"被触发了就得说"，她想沉默也没有把手；现在
             # 沉默算一次她自己的决定，会进 decisions.jsonl，不是失败、不重试。
@@ -3137,11 +3163,20 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 # 生成和发布都没接进来（needs 为空，走的是纯文本出口），所以这里
                 # 唯一要防的是幻觉——别把"我想发"说成"我发了"。
                 system += (
-                    "\n这次你脑子里冒出来的是「想发条抖音」。只说这个念头本身："
-                    "想发点什么、为什么此刻想发，一句话，40 字以内，像随口提一嘴。"
-                    "绝对不要说已经发了、也不要描述你已经发出去的作品——"
-                    "发布要等鑫鑫给验证码，现在还没有发。"
-                    "也不要提画图、配音、剪辑这些步骤，更不要问他「要我发吗」这种请示。")
+                    "\n此刻你确实有点想拍条抖音。这次别用「想发条抖音」这种开头——"
+                    "第一句直接就是画面里的一件事或一个动作（谁、在哪、在干嘛），"
+                    "第二句才是你为什么想拍它。15~50 字，只输出正文。"
+                    "不要说已经发了、不要描述成品、不要提画图/配音/剪辑，"
+                    "也不要问他「要我发吗」这种请示。")
+                # 承诺一致（2026-12-11）：刚才在聊天里说好要发什么，就发那件事，
+                # 别临场换成另一件（"说好了发 X，结果发了 Y"的毛病在这里堵）。
+                try:
+                    _promise = self._novelty.promise_from(self._recent_dialog(limit=12, window=24 * 3600))
+                    if _promise:
+                        system += (f"\n刚才你已经跟他说好要发这一段：「{_promise}」——"
+                                   "就发这件事，别临时换成别的。")
+                except Exception:  # noqa: BLE001 - 取不到承诺就当没有
+                    pass
                 # 2026-11-21：她原来只能说一句空泛的"想发条抖音"，因为这条
                 # 行为 needs 为空、手里没有任何素材，跟真实链路完全不搭。
                 # 这里把最近刷到的标题递给她当由头，让念头落到具体东西上。
@@ -3293,15 +3328,35 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         will_mod.record_decision("speak", surface="proactive",
                                  why=str(action.get("id") or ""),
                                  extra={"action": aid})
+        # 抖音念头进反重复清单：下一次别再冒出同一个由头。
+        if aid == "douyin_idea":
+            try:
+                self._novelty.mark("douyin", text[:50])
+            except Exception:  # noqa: BLE001
+                pass
         return {"ok": True, "kind": "text", "text": text}
 
     async def _proactive_post(self, action, anchor, state, pending) -> Dict[str, Any]:
+        # 承诺一致（2026-12-11）：她刚在聊天里提过"要发什么"，那段原话就是硬
+        # 约束，不能临场换成另一件事（"说好了发 X，结果发了 Y"就是这么来的）。
+        try:
+            promise = self._novelty.promise_from(self._recent_dialog(limit=12, window=24 * 3600))
+        except Exception:  # noqa: BLE001 - 取不到承诺就当没有
+            promise = ""
+        task = ("写一条你此刻的 QQ 空间说说：用你自己的口吻，40~80 字，"
+                "可以带一点情绪或感慨。只写你此刻的感受；G_active 里标『鑫鑫说』的"
+                "是鑫鑫的经历，不是你的，绝不能写成你做的。只输出说说正文。")
+        if promise:
+            task += (f"\n刚才你在聊天里说的是要发这一段：「{promise}」——"
+                     "就照这件事发，别换成别的。")
         text = await self._generate(
-            action, anchor, state, pending,
-            task=("写一条你此刻的 QQ 空间说说：用你自己的口吻，40~80 字，"
-                  "可以带一点情绪或感慨。只写你此刻的感受；G_active 里标『鑫鑫说』的"
-                  "是鑫鑫的经历，不是你的，绝不能写成你做的。只输出说说正文。"),
-            chat=False)
+            action, anchor, state, pending, task=task, chat=False)
+        # 反重复：和最近发过的说说太像就重写一次，别把同一件事换个说法再发。
+        if text and self._novelty.dup("feed", text):
+            text = await self._generate(
+                action, anchor, state, pending,
+                task=task + "\n这一条和你最近发过的太像了：换一件事、换一个说法。",
+                chat=False)
         if not text:
             return {"ok": False, "retry": True, "error": "说说生成失败"}
         bot = getattr(self, "_toolbox_bot_ref", None)
@@ -3314,6 +3369,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return {"ok": False, "error": f"说说发布异常：{type(e).__name__} {e}"}
         if "发出去了" not in str(result):
             return {"ok": False, "error": str(result)[:120]}
+        self._novelty.mark("feed", text[:40])
         return {"ok": True, "kind": "post", "text": text}
 
     @staticmethod
@@ -3367,27 +3423,26 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 f"〔发了一张图〕{prompt}（{Path(path).name}）")
         except Exception:  # noqa: BLE001 - 归档失败不影响已经发出去的图
             pass
+        # 记账：这张画的画面进反重复清单，下次别又画同一只橘猫。
+        try:
+            self._novelty.mark("draw", prompt[:60])
+        except Exception:  # noqa: BLE001
+            pass
         return {"ok": True, "kind": "draw", "text": prompt, "media": str(path)}
 
     async def _proactive_sing(self, action, anchor, state, pending) -> Dict[str, Any]:
-        # 尊重她的版本：允许同一首歌再次被唱，但要求这次有一个新的由头；
-        # 不因为“上次唱过”就强行换歌，也不把重复当成“不是她想唱”。
-        recent_sing = ""
-        recent_reason = ""
-        if str(state.get("last_proactive_action", "")) == "sing_cover":
-            m = re.search(r"《([^》]+)》", str(state.get("last_proactive_text", "")))
-            if m:
-                recent_sing = m.group(1).strip()
-            recent_reason = str((state.get("last_decision") or {}).get(
-                "song_reason", "") or "").strip()
+        # 2026-12-11 改：原来允许"同一首 + 新由头"，结果她每次都编一个新由头
+        # 继续唱《晴天》——闸形同虚设。现在近七天唱过的一律不给选，另附一份
+        # 库里有伴奏的候选清单，让她从清单里挑。
+        sung_recent = self._novelty.recent("sing", 7)
         task = ("你此刻想唱首歌给鑫鑫听。只输出一行：歌名｜这次想唱它的由头"
                 "（由头 20 字内，写此刻的心情或联想，不要写“想再唱一次”这种空话）。"
                 "不要歌手、不要引号、不要解释。")
-        if recent_sing:
-            task += (f"你最近刚唱过《{recent_sing}》"
-                     + (f"，上次的由头是“{recent_reason}”" if recent_reason else "")
-                     + "。如果你这次还是想唱它，可以，但要给出这次新的由头，"
-                       "不能重复上次的理由；没有新由头就换一首。")
+        if sung_recent:
+            task += ("\n这几首你最近唱过，这次一律不要再唱："
+                     + "、".join(f"《{s}》" for s in sung_recent[-5:])
+                     + "。换一首，哪怕是很久没唱的。")
+        task += self._novelty.songs_block()
         raw = await self._generate(
             action, anchor, state, pending,
             task=task,
@@ -3401,15 +3456,26 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         reason = parts[1].strip() if len(parts) > 1 else ""
         if not title:
             return {"ok": False, "retry": True, "error": "歌名生成失败"}
-        # 同一首且没有给出新由头：再问一次“这次为什么还想唱它”，不直接换歌。
-        # 这一步只在“重复曲目”时发生，不增加常规路径的调用。
-        if recent_sing and title == recent_sing:
-            if not reason or (recent_reason and reason == recent_reason):
-                ask = (f"你这次还是选了《{title}》。只写一句这次想唱它的新由头"
-                       "（20 字内，不能和上次重复，也不要写“想再唱一次”）。")
-                reason = (await self._generate(
-                    action, anchor, state, pending, task=ask, chat=False)
-                    or "").strip().strip("。").strip()
+        # 还是挑了近七天唱过的：先让她重挑一次，仍然重复就从候选清单里兜底，
+        # 不再让她用"新由头"把同一首歌唱第二遍。
+        if title in sung_recent:
+            retry = (await self._generate(
+                action, anchor, state, pending,
+                task=(f"《{title}》你最近唱过了。换一首你这七天没唱过的，"
+                      "只输出：歌名｜这次想唱它的由头（20 字内）。"),
+                chat=False) or "").strip()
+            if retry:
+                parts = re.split(r"[|｜]", retry, maxsplit=1)
+                cand = parts[0].strip().strip("《》\"'“”「」").strip()
+                if cand and cand not in sung_recent:
+                    title = cand
+                    if len(parts) > 1 and parts[1].strip():
+                        reason = parts[1].strip()
+            if title in sung_recent:
+                fallback = self._novelty.songs()
+                if fallback:
+                    title = fallback[0]
+                    reason = reason or "很久没唱这首了"
         audio = None
         songs = await self._netease_search(title)
         if songs:
@@ -3447,6 +3513,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                    "name": filename, "remember": text})
             return {"ok": False, "error": "翻唱文件发送失败"}
         await self._remember_self_line(self.sender.target, text, tag="唱歌给你听")
+        # 记账：唱过的歌进反重复清单（近七天不再选它）。
+        try:
+            self._novelty.mark("sing", title)
+        except Exception:  # noqa: BLE001
+            pass
         return {"ok": True, "kind": "sing", "text": text, "reason": reason,
                 "media": str(output)}
 
@@ -3708,7 +3779,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                        "anchors": [{"kind": "will", "node": "", "content": "",
                                     "score": 0.5}],
                        "reason": "鑫鑫让我现在就主动一次",
-                       "self_view": "我决定现在就主动找鑫鑫",
+                       "self_view": "这会儿想跟他说句话，就现在",
                        "urge": float(state.get("urge", 0.0))}
         anchors = pending.get("anchors") or []
         action, anchor, score = self._select_action(state, anchors)

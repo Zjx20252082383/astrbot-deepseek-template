@@ -355,7 +355,11 @@ class SelfDrive:
         per_day = max(0, int(self._cfg("per_day", 4) or 4))
         if per_day <= 0 or int(self._st.get("today_n") or 0) >= per_day:
             return
-        gap_min = max(30, int(self._cfg("min_interval_min", 90) or 90))
+        # 2026-12-11：固定 90 分钟会让她像排班——34 个间隔里 24 个落在 85~95 分钟。
+        # 改成区间随机，今天几次之间不再等距。
+        _lo = max(30, int(self._cfg("min_interval_min", 90) or 90))
+        _hi = max(_lo, int(self._cfg("min_interval_max", _lo) or _lo))
+        gap_min = random.randint(_lo, _hi)
         if now - float(self._st.get("last_at") or 0.0) < gap_min * 60:
             return
         if not self._in_window(now):
