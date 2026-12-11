@@ -119,9 +119,26 @@ class ProactiveSender:
         # 最近对话的取用回调：主动开口前要知道刚才在聊什么，否则说出来的话
         # 一定是脱节的。签名 () -> list[dict]，元素含 role/content/ts。
         self.recent_reader = None
+        # 通道解析回调：签名 () -> str（unified_msg_origin）。空串则退回静态目标。
+        # 由 main 在构造后挂上 modules/channels.py 的 primary_target。
+        self.target_resolver = None
 
     @property
     def target(self) -> str:
+        """主动开口发到哪：先问通道登记表，再退回静态的 QQ 私聊。
+
+        2026-12-09 起主通道换成网页聊天（webchat），QQ 是附加渠道。
+        这里保留静态目标只为兜底——登记表里一个通道都没有时（冷启动、
+        还没人说过话），原来那条 QQ 私聊路径仍然是最可能到达的。
+        """
+        resolver = getattr(self, "target_resolver", None)
+        if callable(resolver):
+            try:
+                got = str(resolver() or "").strip()
+                if got:
+                    return got
+            except Exception:  # noqa: BLE001 - 解析失败不许拦住开口
+                pass
         return f"{self.platform_id}:FriendMessage:{self.owner_qid}"
 
     async def generate(self, provider, system: str,
@@ -147,9 +164,9 @@ class ProactiveSender:
                         break
         return (text or "").strip().strip('"“”').strip()
 
-    async def _send_chain(self, chain: MessageChain) -> bool:
+    async def _send_chain(self, chain: MessageChain, target: str = "") -> bool:
         try:
-            ok = await self.context.send_message(self.target, chain)
+            ok = await self.context.send_message(target or self.target, chain)
             if ok is False:
                 raise RuntimeError("send_message 返回 False")
             self.last_send_error = ""
@@ -162,7 +179,7 @@ class ProactiveSender:
             return False
 
     async def send(self, text: str, gap_range=(0.8, 1.5), single: bool = False,
-                   kind: str = "") -> bool:
+                   kind: str = "", target: str = "") -> bool:
         """投递文本：拆成多个短气泡逐条发，气泡间随机停顿。
 
         single=True 时整条一次性发出，不拆泡——晨间简报这类"一条正式通知"
@@ -181,7 +198,8 @@ class ProactiveSender:
             if i > 0:
                 # 像真人逐句发，也避免一口气刷屏被风控
                 await asyncio.sleep(random.uniform(*gap_range))
-            ok = await self._send_chain(MessageChain(chain=[Plain(text=bubble)]))
+            ok = await self._send_chain(
+                MessageChain(chain=[Plain(text=bubble)]), target=target)
             ok_all = ok_all and ok
             if ok:
                 await self._archive(bubble, kind)
@@ -220,3 +238,7 @@ class ProactiveSender:
                 MessageChain(chain=[Record.fromFileSystem(str(path))]))
         return await self._send_chain(
             MessageChain(chain=[File(name=name or "cover.mp3", file=str(path))]))
+
+    async def send_chain(self, chain, target: str = "") -> bool:
+        """投递一条已拼好的消息链：没有 event 的后台作业走这个口子。"""
+        return await self._send_chain(chain, target=target)

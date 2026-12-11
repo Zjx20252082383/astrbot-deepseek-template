@@ -1074,12 +1074,6 @@
     "default": "",
     "hint": "网易云无版权的歌会自动换QQ音乐源下载。粘贴网页版 y.qq.com 登录后的整串 cookie（需含 qm_keyst 与 uin）；普通账号可下'可完整试听'的歌，绿针权限更大。留空则匿名（仅免费歌可下）。"
   },
-  "mood_remark_enabled": {
-    "description": "识海心境提示",
-    "type": "bool",
-    "default": true,
-    "hint": "论文§13.2：表达受情绪场驱动。翻唱成功后读识海心智核（astrbot_plugin_shihai）的状态，给模型一句心境提示，让这首歌'此刻意味着什么'随 love/happy/sad 变化。识海插件未安装时自动无感跳过。"
-  },
   "api_key": {
     "description": "百炼 API Key（留空则自动从主配置 aliyun_bailian_source 读取）",
     "type": "string",
@@ -1242,5 +1236,19 @@
         "hint": "留空=data/plugin_data/shihai/sandbox；只会在这里建 txt，不碰桌面"
       }
     }
+  },
+  "primary_channel": {
+    "description": "主通道（主动消息优先发到这里）",
+    "type": "string",
+    "hint": "默认 webchat：网页聊天为主，QQ 退为附加渠道；设成 aiocqhttp 则回到以 QQ 为主。",
+    "options": [
+      "webchat",
+      "aiocqhttp"
+    ],
+    "labels": [
+      "网页聊天",
+      "QQ 私聊"
+    ],
+    "default": "webchat"
   }
 }

@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -15,11 +16,13 @@ from urllib.parse import unquote
 
 import aiohttp
 from astrbot.api import AstrBotConfig, logger
-from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import File, Plain, Record, Reply
 from astrbot.api.star import Context, Star, register
 from quart import request as web_request
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+
+from .modules import cover_jobs
 
 DEFAULT_FORM_VALUES = {
     "index_rate": 0.75,
@@ -90,9 +93,12 @@ class CoverMixin:
         self.download_dir.mkdir(parents=True, exist_ok=True)
         # 最近收到的音频（时间戳, 路径, 文件名）：支持"先发音频再说翻唱"的跨消息记忆
         self._recent_audio: list[tuple[float, str, str]] = []
-        # 防重复：同一音源 15 分钟内只发一次（发送成功才记录）
-        self._last_cover_key: str | None = None
-        self._last_cover_at: float = 0.0
+        # 后台翻唱作业：任务句柄留强引用，避免被 GC 回收；同时给台账里上一轮
+        # 没跑完的作业收尾——进程重启后它们已经没有归宿，不能一直装成"进行中"。
+        self._cover_tasks: set[asyncio.Task] = set()
+        stale = cover_jobs.mark_interrupted()
+        if stale:
+            logger.info(f"[ai_cover] 上一轮有 {stale} 个翻唱作业因重启中断")
         self.context.register_web_api(
             f"/{PLUGIN_NAME}/cache",
             self.page_cache_status,
@@ -434,24 +440,19 @@ class CoverMixin:
         except Exception as error:  # noqa: BLE001 - adapters may raise platform errors
             yield event.plain_result(str(error))
             return
+        title = Path(original_name).stem or "这首"
+        copy_path = self.download_dir / (
+            f"upload_{uuid.uuid4().hex}{Path(audio_path).suffix or '.mp3'}")
         try:
-            st = os.stat(audio_path)
-            source_key = f"{model}|{Path(original_name).name}|{st.st_size}"
-        except OSError:
-            source_key = None
-        # 只发语音/文件，不发过程文字
-        ok, message = await self._make_and_send_cover(
-            event,
-            audio_path,
-            original_name,
-            model,
-            vocal_transpose,
-            instrumental_transpose,
-            speed,
-            source_key,
-        )
-        if not ok:
-            yield event.plain_result(message)
+            await asyncio.to_thread(shutil.copyfile, audio_path, str(copy_path))
+        except OSError as error:
+            yield event.plain_result(f"翻唱失败：音频没法保存下来（{error}）")
+            return
+        self._cover_start(title=title, model=model, vt=vocal_transpose, it=instrumental_transpose,
+                          speed=speed, target=self._cover_target(event),
+                          audio_path=str(copy_path), original_name=original_name,
+                          force_file=force_file)
+        yield event.plain_result(self._cover_kickoff(title))
 
     # ─── 本地曲库（自己丢进来的原曲/伴奏）─────────────────
     #
@@ -686,121 +687,9 @@ class CoverMixin:
             missing_artist = missing_artist or word
         return None, missing_artist
 
-    async def _make_and_send_cover(
-        self,
-        event: AstrMessageEvent,
-        audio_path: str,
-        original_name: str,
-        model_name: str,
-        vocal_transpose: int,
-        instrumental_transpose: int,
-        speed: float,
-        source_key: str | None,
-        source_label: str = "",
-    ) -> tuple[bool, str]:
-        """公共翻唱流程：防重复 → 制作 → 语音发送（失败回退 MP3 文件）。
-
-        不发任何过程文字，成功时只发一条语音/文件。返回 (是否成功, 给调用方的说明)。
-        source_label：伴奏来源的"歌名 - 歌手"标注，让用户知道用的是谁的版本。
-        """
-        if (
-            source_key
-            and source_key == self._last_cover_key
-            and time.time() - self._last_cover_at < 900
-        ):
-            return True, "刚刚已经发过了，别再让我唱啦。"
-        try:
-            await asyncio.to_thread(self._cleanup_outputs_sync)
-            output, actual_model, _index, _cache_hit, self_report = await self._request_cover(
-                audio_path,
-                original_name,
-                model_name,
-                vocal_transpose,
-                instrumental_transpose,
-                self._configured_gain("vocal_gain", DEFAULT_VOCAL_GAIN),
-                self._configured_gain("instrumental_gain", DEFAULT_INSTRUMENTAL_GAIN),
-                speed,
-            )
-        except asyncio.TimeoutError:
-            return False, f"AI 翻唱超时（{self.timeout_seconds} 秒），请检查 RVC 服务。"
-        except Exception as error:  # noqa: BLE001 - LLM tool boundary
-            return False, f"AI 翻唱失败：{error}"
-
-        sent = False
-        if bool(self.config.get("send_as_record", False)):
-            record_chain = [OriginalFormatRecord.fromFileSystem(output)]
-            for attempt in range(2):
-                try:
-                    await event.send(event.chain_result(record_chain))
-                    sent = True
-                    break
-                except Exception as send_error:  # noqa: BLE001
-                    logger.warning(
-                        f"[ai_cover] 语音发送失败(第{attempt + 1}次): "
-                        f"{type(send_error).__name__} {send_error}"
-                    )
-                    await asyncio.sleep(2)
-        if not sent:
-            file_chain = [
-                File(
-                    name=_cover_filename(actual_model, original_name),
-                    file=str(output),
-                )
-            ]
-            for attempt in range(2):
-                try:
-                    await event.send(event.chain_result(file_chain))
-                    sent = True
-                    break
-                except Exception as send_error:  # noqa: BLE001
-                    logger.warning(
-                        f"[ai_cover] 文件发送失败(第{attempt + 1}次): "
-                        f"{type(send_error).__name__} {send_error}"
-                    )
-                    await asyncio.sleep(2)
-        if not sent:
-            return False, "翻唱做好了，但发送失败了，请稍后再试一次。"
-        if source_key:
-            self._last_cover_key = source_key
-            self._last_cover_at = time.time()
-        version_note = f"，伴奏版本：{source_label}" if source_label else ""
-        mood_note = self._mood_remark()
-        report_note = f"自评（客观量测）：{self_report}。" if self_report else ""
-        return True, (f"翻唱MP3已发出（{actual_model}音色{version_note}）。{mood_note}"
-                      f"{report_note}"
-                      f"已发送过一次，不要重复调用本工具。")
-
-    def _mood_remark(self) -> str:
-        """识海心境耦合（论文§13.2：RVC 翻唱受 love/happy 驱动）。
-
-        读识海心智核的状态文件，翻唱成功后给 LLM 一句心境提示，
-        让"这首歌此刻对我意味着什么"由动力学状态决定。
-        """
-        if not bool(self.config.get("mood_remark_enabled", True)):
-            return ""
-        try:
-            from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
-            path = os.path.join(str(get_astrbot_plugin_data_path()),
-                                "shihai", "mind_state.json")
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            e = data.get("e", {})
-            love = float(e.get("love", 0.0))
-            happy = float(e.get("happy", 0.0))
-            sad = float(e.get("sad", 0.0))
-            if love >= 0.5:
-                return "心境提示：此刻对鑫鑫依恋很浓，这首唱得格外走心，回复里可以自然带一句此刻的感受。"
-            if happy >= 0.5:
-                return "心境提示：此刻很开心，回复可以雀跃一点。"
-            if sad >= 0.5:
-                return "心境提示：此刻有点低落，这首歌像在替自己说话，回复可以安静一点。"
-        except Exception:  # noqa: BLE001 - 心境只是锦上添花，读不到就跳过
-            pass
-        return ""
-
     @filter.llm_tool("cover_tune")
     async def cover_tune(self, event: AstrMessageEvent, key: str, value: str):
-        """调整AI翻唱插件的参数（调参接口，改完立即生效并保存到配置）。可调参数：default_model(默认翻唱音色模型名)、index_rate(RVC特征索引占比,0~1)、vocal_gain(人声音量倍率,0~2)、instrumental_gain(伴奏音量倍率,0~2)、send_as_record(true=发语音/false=发MP3文件)、output_retention_hours(结果保留小时数,1~168)、mood_remark_enabled(识海心境提示开关true/false)。鑫鑫说"唱歌声音大一点""换个默认音色""下次发文件别发语音"这类要求时用。
+        """调整AI翻唱插件的参数（调参接口，改完立即生效并保存到配置）。可调参数：default_model(默认翻唱音色模型名)、index_rate(RVC特征索引占比,0~1)、vocal_gain(人声音量倍率,0~2)、instrumental_gain(伴奏音量倍率,0~2)、send_as_record(true=发语音/false=发MP3文件)、output_retention_hours(结果保留小时数,1~168)。鑫鑫说"唱歌声音大一点""换个默认音色""下次发文件别发语音"这类要求时用。
 
         Args:
             key (str): 参数名
@@ -825,12 +714,12 @@ class CoverMixin:
                 val = max(1, min(168, int(float(str(value).strip()))))
             except (TypeError, ValueError):
                 return f"参数值 {value!r} 不是数字。"
-        elif key in ("send_as_record", "mood_remark_enabled"):
+        elif key == "send_as_record":
             val = str(value).strip().lower() in ("1", "true", "yes", "on")
         else:
             return (f"没有叫 {key} 的参数。可调：default_model、index_rate、"
                     "vocal_gain、instrumental_gain、send_as_record、"
-                    "output_retention_hours、mood_remark_enabled。")
+                    "output_retention_hours。")
         old = self.config.get(key)
         self.config[key] = val
         try:
@@ -855,6 +744,214 @@ class CoverMixin:
                     logger.info("[ai_cover] 第一首选不上，改用候选：%s", cand.get("name"))
                 return cand, got, missing_artist
         return None, None, missing_artist
+
+    # ─── 后台翻唱作业 ─────────────────────────────────────
+    #
+    # 翻唱要下载 + 人声分离 + RVC 转换，一次 3~5 分钟。原先整条链挂在一轮回复的
+    # 协程上：鑫鑫几十秒就来一条新消息，框架按设计取消上一轮，转换跑到一半就被
+    # 掐断，于是她只能嘴上说"我去翻"，成品永远发不出来。现在改成进程级独立任务：
+    # 工具一调就落台账、当场回一句"开唱了"，任务自己跑完、自己把成品发出去。
+
+    def _cover_target(self, event: AstrMessageEvent) -> str:
+        """成品发回哪：优先这条消息来的会话，取不到退回主通道目标。"""
+        try:
+            umo = str(getattr(event, "unified_msg_origin", "") or "").strip()
+        except Exception:  # noqa: BLE001
+            umo = ""
+        return umo or str(getattr(self.sender, "target", "") or "")
+
+    def _cover_async(self, coro) -> None:
+        """把协程挂成独立任务：调用方不等它，也不随这一轮被取消。"""
+        task = asyncio.create_task(coro)
+        self._cover_tasks.add(task)
+
+        def _done(finished: asyncio.Task) -> None:
+            self._cover_tasks.discard(finished)
+            if finished.cancelled():
+                return
+            error = finished.exception()
+            if error:
+                logger.warning(
+                    f"[ai_cover] 后台翻唱异常: {type(error).__name__} {error}")
+
+        task.add_done_callback(_done)
+
+    def _cover_busy(self, title: str) -> bool:
+        """同一首歌已经在做时不再开第二个作业。"""
+        key = re.sub(r"\s+", "", str(title or "")).lower()
+        for running in cover_jobs.running_titles():
+            if re.sub(r"\s+", "", running).lower() == key:
+                return True
+        return False
+
+    def _cover_kickoff(self, title: str) -> str:
+        """开唱时立刻回的那一句：说的是"我去做"，不是"做好了"。"""
+        return (f"行，《{title}》我这就去弄，弄好直接发你，不用催。"
+                "已经开做，不要重复调用本工具。")
+
+    def _cover_start(self, *, title: str, model: str, vt: int, it: int,
+                     speed: float, target: str, song_query: str = "",
+                     audio_path: str = "", original_name: str = "",
+                     source_label: str = "", force_file: bool = False) -> dict:
+        """登记一次翻唱作业并立刻开跑，不等结果。"""
+        job = cover_jobs.create(
+            kind="song" if song_query else "audio",
+            title=title, model=model, target=target,
+            audio=audio_path, query=song_query)
+        self._cover_async(self._cover_job_run(job, {
+            "title": title, "model": model, "vt": vt, "it": it,
+            "speed": speed, "target": target, "song_query": song_query,
+            "audio_path": audio_path, "original_name": original_name,
+            "source_label": source_label, "force_file": force_file,
+        }))
+        return job
+
+    async def _cover_job_run(self, job: dict, params: dict) -> None:
+        """作业本体：找源 → 转换 → 发送，全程自己收口，不依赖任何 event。"""
+        job_id = str(job.get("id") or "")
+        title = str(params["title"] or "这首歌")
+        target = str(params["target"] or "")
+        audio_path = str(params.get("audio_path") or "")
+        original_name = str(params.get("original_name") or "source.mp3")
+        try:
+            if params.get("song_query"):
+                cover_jobs.update(job_id, state="searching")
+                audio_path, original_name, _label, fail = (
+                    await self._resolve_song_source(str(params["song_query"])))
+                if not audio_path:
+                    cover_jobs.update(job_id, state="failed", note=fail)
+                    await self._cover_say(target, fail)
+                    return
+            cover_jobs.update(job_id, state="rendering")
+            output, actual_model, _index, _cache, report = await self._render_cover(
+                audio_path, original_name, params["model"], params["vt"],
+                params["it"], params["speed"])
+        except asyncio.CancelledError:
+            cover_jobs.update(job_id, state="interrupted", note="任务被取消")
+            raise
+        except asyncio.TimeoutError:
+            text = f"《{title}》这次超时了，RVC 那边一直没回，等会儿我再试。"
+            cover_jobs.update(job_id, state="failed", note="转换超时")
+            await self._cover_say(target, text)
+            return
+        except Exception as error:  # noqa: BLE001 - 后台任务必须自己报错收口
+            logger.warning(f"[ai_cover] 翻唱作业失败: {type(error).__name__} {error}")
+            cover_jobs.update(job_id, state="failed", note=str(error))
+            await self._cover_say(target, f"《{title}》没翻成：{error}")
+            return
+
+        cover_jobs.update(job_id, state="sending")
+        filename = _cover_filename(actual_model, original_name)
+        caption = f"《{title}》唱好了，给你。"
+        as_record = bool(params.get("force_file") is False
+                         and self.config.get("send_as_record", False))
+        if not await self._cover_deliver(output, filename, target, caption, as_record):
+            cover_jobs.update(job_id, state="failed", note="成品发送失败")
+            return
+        cover_jobs.update(job_id, state="sent", note=caption)
+        self._log_cover_action(f"我给鑫鑫唱了一首《{title}》")
+        if report:
+            logger.info(f"[ai_cover] 翻唱自评：{report}")
+
+    async def _resolve_song_source(self, song_name: str):
+        """按歌名找音源：网易云 → QQ 音乐 → 本地曲库。
+
+        返回 (音频路径, 原始文件名, 伴奏标注, 失败说明)；成功时失败说明为空。
+        """
+        def _artists_of(item: dict) -> str:
+            return "/".join(a.get("name", "") for a in (item.get("artists") or []))
+
+        missing_artist = ""
+        artists = ""
+        title = song_name
+        searched_any = False
+        downloaded = None
+        song = None
+        songs = await self._netease_search(song_name)
+        if songs:
+            searched_any = True
+            song, downloaded, missing_artist = await self._netease_take(songs, song_name)
+            if song is not None:
+                artists = _artists_of(song)
+                title = (f"{song.get('name', '未知')} - {artists}" if artists
+                         else song.get("name", "未知"))
+        if not downloaded:
+            songs = await self._qq_search(song_name)
+            if songs:
+                searched_any = True
+                song, _ = self._match_candidate(songs, song_name)
+                if song is None:
+                    song = songs[0]
+                artists = _artists_of(song)
+                title = (
+                    f"{song.get('name', '未知')} - {artists}（QQ音乐源）"
+                    if artists
+                    else f"{song.get('name', '未知')}（QQ音乐源）"
+                )
+                downloaded = await self._qq_download(song.get("id"), song.get("name") or "song")
+        if not downloaded:
+            local = self._local_song(song_name)
+            if local:
+                downloaded = local
+                searched_any = True
+                title = f"{Path(local[1]).stem}（本地曲库）"
+                artists = ""
+                song = {"name": Path(local[1]).stem}
+        if not downloaded:
+            if not searched_any:
+                return "", "", "", f"没搜到《{song_name}》，换个歌名或者加上歌手名试试。"
+            words = [w for w in song_name.split() if len(w) >= 2]
+            if missing_artist and len(words) > 1:
+                return "", "", "", (
+                    f"没找到 {missing_artist} 演唱的正版《{song_name.split()[0]}》——"
+                    "网易云和QQ音乐都没有可用音源，这个曲源很可能全是VIP锁或翻唱版。"
+                    "换一首有版权的歌，或者你直接把音频文件发给我，我照样能用你的音色翻唱。")
+            return "", "", "", (
+                f"《{title}》暂时没有可用的音频源（版权限制），换一首试试吧。"
+                "也可以换这首歌的其他歌手版本，但事后必须告诉用户用的是谁的版本。")
+        return (str(downloaded[0]), str(downloaded[1]),
+                f"《{song.get('name', '未知')}》-{artists or '未知歌手'}", "")
+
+    async def _render_cover(self, audio_path: str, original_name: str, model: str,
+                            vt: int, it: int, speed: float):
+        """清理旧产物 → 交给 RVC 服务 → 拿回成品。"""
+        await asyncio.to_thread(self._cleanup_outputs_sync)
+        return await self._request_cover(
+            audio_path, original_name, model, vt, it,
+            self._configured_gain("vocal_gain", DEFAULT_VOCAL_GAIN),
+            self._configured_gain("instrumental_gain", DEFAULT_INSTRUMENTAL_GAIN),
+            speed)
+
+    async def _cover_deliver(self, output: Path, filename: str, target: str,
+                             caption: str, as_record: bool) -> bool:
+        """把成品投递出去：先发音频/文件，再补一句结果。"""
+        if as_record:
+            chain = MessageChain(chain=[OriginalFormatRecord.fromFileSystem(output)])
+        else:
+            chain = MessageChain(chain=[File(name=filename, file=str(output))])
+        ok = await self.sender.send_chain(chain, target=target)
+        if not ok:
+            if self._worth_replay():
+                self._outbox_push({"kind": "record", "media": str(output),
+                                   "name": filename, "remember": caption})
+            await self._cover_say(target, "歌弄好了，但没发出去，我过会儿再补给你。")
+            return False
+        try:
+            await self._remember_self_line(target, caption, tag="翻唱")
+        except Exception as error:  # noqa: BLE001 - 入史失败不影响已经发出去的歌
+            logger.warning(f"[ai_cover] 翻唱入史失败: {type(error).__name__} {error}")
+        await self._cover_say(target, caption)
+        return True
+
+    async def _cover_say(self, target: str, text: str) -> bool:
+        """作业里的单句汇报：整条一次发出，不拆泡。"""
+        if not text:
+            return False
+        try:
+            return await self.sender.send(text, single=True, target=target)
+        except Exception as error:  # noqa: BLE001
+            logger.warning(f"[ai_cover] 翻唱回话失败: {type(error).__name__} {error}")
+            return False
 
     @filter.llm_tool()
     async def cover_song_by_name(
@@ -886,77 +983,18 @@ class CoverMixin:
         if not song_name:
             return "没说歌名呀，告诉我唱哪首。"
         model_name = model.strip() or self._configured_model()
-
-        # 从搜索词里识别"歌手名"：只有它出现在某些候选的歌手字段里才算数。
-        # 目的：曲库里有大量山寨/翻唱号（如冒名 "Jay"），优先选歌手名命中的正版候选。
-        def _artists_of(s: dict) -> str:
-            return "/".join(a.get("name", "") for a in (s.get("artists") or []))
-
-        # 主源：网易云。搜不到或下载失败（缺版权，如抖音热歌/周杰伦）时换 QQ 音乐备源。
-        missing_artist = ""
-        song = None
-        artists = ""
-        title = song_name
-        searched_any = False
-        downloaded = None
-        songs = await self._netease_search(song_name)
-        if songs:
-            searched_any = True
-            song, downloaded, missing_artist = await self._netease_take(songs, song_name)
-            if song is not None:
-                artists = _artists_of(song)
-                title = f"{song.get('name', '未知')} - {artists}" if artists else song.get("name", "未知")
-        if not downloaded:
-            songs = await self._qq_search(song_name)
-            if songs:
-                searched_any = True
-                song, _ = self._match_candidate(songs, song_name)
-                if song is None:
-                    song = songs[0]
-                artists = _artists_of(song)
-                title = (
-                    f"{song.get('name', '未知')} - {artists}（QQ音乐源）"
-                    if artists
-                    else f"{song.get('name', '未知')}（QQ音乐源）"
-                )
-                downloaded = await self._qq_download(song.get("id"), song.get("name") or "song")
-        if not downloaded:
-            # 本地曲库兜底：放在"没版权"这条死路之前，丢过文件就一定能唱
-            local = self._local_song(song_name)
-            if local:
-                downloaded = local
-                searched_any = True
-                title = f"{Path(local[1]).stem}（本地曲库）"
-                artists = ""
-                song = {"name": Path(local[1]).stem}
-        if not searched_any:
-            return f"没搜到《{song_name}》，换个歌名或者加上歌手名试试。"
-        if not downloaded:
-            words = [w for w in song_name.split() if len(w) >= 2]
-            if missing_artist and len(words) > 1:
-                return (
-                    f"没找到 {missing_artist} 演唱的正版《{song_name.split()[0]}》——"
-                    "网易云和QQ音乐都没有可用音源，这个曲源很可能全是VIP锁或翻唱版。"
-                    "换一首有版权的歌，或者你直接把音频文件发给我，我照样能用你的音色翻唱。"
-                )
-            return (
-                f"《{title}》暂时没有可用的音频源（版权限制），换一首试试吧。"
-                "你也可以换这首歌的其他歌手版本重试，但事后必须告诉用户用的是谁的版本。"
-            )
-        audio_path, original_name = downloaded
-        try:
-            st = os.stat(audio_path)
-            source_key = f"{model_name}|{Path(original_name).name}|{st.st_size}"
-        except OSError:
-            source_key = None
-        _ok, message = await self._make_and_send_cover(
-            event, audio_path, original_name, model_name, vt, it, sp, source_key,
-            source_label=f"《{song.get('name', '未知')}》-{artists or '未知歌手'}",
-        )
-        if _ok:
-            # §7.5 bot 侧时序锚：翻唱成功写入行动日志（core 消费成记忆）
-            self._log_cover_action(f"我给鑫鑫唱了一首《{song.get('name', '未知')}》")
-        return message
+        if not -24 <= vt <= 24:
+            return "人声变调要写 -24 到 24 之间的整数。"
+        if not -24 <= it <= 24:
+            return "BGM 变调要写 -24 到 24 之间的整数。"
+        if not math.isfinite(sp) or not MIN_SPEED <= sp <= MAX_SPEED:
+            return f"变速要写 {MIN_SPEED:g} 到 {MAX_SPEED:g} 之间的数字，1 是原速。"
+        if self._cover_busy(song_name):
+            return f"《{song_name}》我已经在弄了，弄好直接发你，不要重复调用本工具。"
+        self._cover_start(
+            title=song_name, model=model_name, vt=vt, it=it, speed=sp,
+            target=self._cover_target(event), song_query=song_name)
+        return self._cover_kickoff(song_name)
 
     def _log_cover_action(self, text: str) -> None:
         """把翻唱动作追加给识海核心（core 每 tick 消费成图谱 bot 节点）。"""
@@ -1084,16 +1122,23 @@ class CoverMixin:
             audio_path, original_name = await self._find_audio(event)
         except Exception as error:  # noqa: BLE001 - LLM tool boundary
             return f"没有找到要翻唱的音频：{error}"
+        if not -24 <= vt <= 24 or not -24 <= it <= 24:
+            return "变调要写 -24 到 24 之间的整数。"
+        if not math.isfinite(sp) or not MIN_SPEED <= sp <= MAX_SPEED:
+            return f"变速要写 {MIN_SPEED:g} 到 {MAX_SPEED:g} 之间的数字，1 是原速。"
         model_name = model.strip() or self._configured_model()
+        title = Path(original_name).stem or "这首"
+        # 事件结束（甚至被取消）之后原始音频可能被清理，先拷一份进下载目录再开做
+        copy_path = self.download_dir / (
+            f"upload_{uuid.uuid4().hex}{Path(audio_path).suffix or '.mp3'}")
         try:
-            st = os.stat(audio_path)
-            source_key = f"{model_name}|{Path(original_name).name}|{st.st_size}"
-        except OSError:
-            source_key = None
-        _ok, message = await self._make_and_send_cover(
-            event, audio_path, original_name, model_name, vt, it, sp, source_key
-        )
-        return message
+            await asyncio.to_thread(shutil.copyfile, audio_path, str(copy_path))
+        except OSError as error:
+            return f"翻唱失败：音频没法保存下来（{error}）"
+        self._cover_start(title=title, model=model_name, vt=vt, it=it, speed=sp,
+                          target=self._cover_target(event), audio_path=str(copy_path),
+                          original_name=original_name)
+        return self._cover_kickoff(title)
 
     @filter.command("翻唱")
     async def cover(

@@ -58,6 +58,7 @@ from .modules import social_context as social_mod
 from .modules import utterance_mode as utterance_mod
 from .modules import douyin_patrol as patrol_mod
 from .modules import douyin_watch as watch_mod
+from .modules import channels as channels_mod
 from .modules import chess as chess_mod
 from .modules import will as will_mod
 from .modules import self_book as book_mod
@@ -66,6 +67,7 @@ from .modules import asr as asr_mod
 from .modules import agenda_check as agenda_mod
 from .modules import context_builder as ctx_builder
 from .modules import app_push as app_push_mod
+from .modules import reconnect_greet as reconnect_mod
 from .modules.toolbox import _SelfBotEvent
 from .suite import ToolboxSuiteBase
 
@@ -282,6 +284,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         self.platform_id = str(self.config.get("platform_id", "qq"))
         self.bot_qid = str(self.config.get("bot_qid", ""))
         self.sender = ProactiveSender(context, self.owner_qid, self.platform_id)
+        # 通道登记（2026-12-09）：主通道网页聊天，QQ 退为附加渠道。
+        # 主动消息不再固定发 QQ —— 谁从哪个端口说话，就记哪个端口的会话，
+        # 攒满念头时优先发回主通道。登记文件 channels.json 只记 umo，不记内容。
+        self.channels = channels_mod.ChannelRegistry(
+            data_dir / "channels.json",
+            primary=str(self.config.get("primary_channel", "webchat")),
+            owner_qid=self.owner_qid)
+        self.sender.target_resolver = self.channels.primary_target
         self.task_engine = TaskEngine(
             data_dir,
             send_text=self.sender.send,
@@ -917,6 +927,149 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             logger.info("[识海行为] 补发成功（kind=%s，迟 %d 秒）",
                         kind, int(now - float(it.get("ts", 0) or 0)))
         self._outbox_save(keep)
+
+    # ---------- QQ 重连后的补偿性开口（2026-12-09） ----------
+
+    def _reconnect_state_file(self) -> Optional[Path]:
+        try:
+            d = Path(get_astrbot_plugin_data_path()) / STATE_DIR_NAME
+            d.mkdir(parents=True, exist_ok=True)
+            return d / reconnect_mod.STATE_FILE
+        except Exception:  # noqa: BLE001 - 落盘不可用就退化成不开口
+            return None
+
+    def _qq_target(self) -> str:
+        """QQ 私聊的投递地址：重连补偿必须发到 QQ，不走主通道。"""
+        return f"{self.platform_id}:FriendMessage:{self.owner_qid}"
+
+    def _snowluma_log_dir(self) -> Optional[Path]:
+        """SnowLuma 运行日志目录（仓库 logs/），收信健康判据从这里读。
+
+        插件只知道自己的 data 目录，仓库根在它上一层：先按 data 的父目录找
+        `logs`，退一步再找 data 下的 `logs`；都没有就返回 None，探针退回只看 WS。
+        """
+        try:
+            base = Path(get_astrbot_plugin_data_path())
+        except Exception:  # noqa: BLE001
+            return None
+        for cand in (base.parent / "logs", base / "logs"):
+            try:
+                if cand.is_dir():
+                    return cand
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+
+    async def _check_reconnect_greet(self, state: Dict[str, Any]) -> None:
+        """协议端断而复通、且已 12h 没出话时，结合情境主动开口一次。
+
+        为什么不用"发一条试一下"当探针：断线时 call_action 会抛
+        ApiNotAvailable，等于每次心跳都往墙上撞一次。这里直接读 aiocqhttp
+        反向 WS 的连接登记表，纯本地判断，不产生任何 API 流量。
+        """
+        path = self._reconnect_state_file()
+        st = reconnect_mod.load(path)
+        now = time.time()
+        if now - float(st.get("probed_at", 0) or 0) < reconnect_mod.PROBE_EVERY:
+            return
+        up = reconnect_mod.link_state(self.platform_client(),
+                                      self._snowluma_log_dir())
+        if up is None:
+            return  # 判不了就别猜：宁可这轮不说
+        st["probed_at"] = now
+        prev = st.get("down")
+        st["down"] = (not up)
+        # 冷启动的第一次探测只登记基线；只在"上一次不通、这一次通了"才认重连
+        if prev is None or not up or not prev:
+            reconnect_mod.save(path, st)
+            return
+        if reconnect_mod.in_quiet(now):
+            logger.info("[识海行为] QQ 重连了，但现在是夜间，先不出声")
+            reconnect_mod.save(path, st)
+            return
+        if now - float(st.get("greeted_at", 0) or 0) < reconnect_mod.COOLDOWN:
+            reconnect_mod.save(path, st)
+            return
+        try:
+            # budget() 两个参数都是必需的；surface 只影响"今天沉默几次"，
+            # since_last_speak 是全账本口径，跟 surface 无关。
+            gap = float(will_mod.budget(surface="reactive", is_group=False)
+                        ["since_last_speak"])
+        except Exception as e:  # noqa: BLE001 - 账本读不出就按"很久没说话"处理
+            logger.warning("[识海行为] 取沉默时长失败，按很久处理: %s %s",
+                           type(e).__name__, e)
+            gap = 1e9
+        if gap < reconnect_mod.GAP_HOURS * 3600:
+            logger.info("[识海行为] QQ 重连了，但 %.1f 小时前刚说过话，不用补口",
+                        gap / 3600)
+            reconnect_mod.save(path, st)
+            return
+        if await self._reconnect_speak(state, gap, now):
+            st["greeted_at"] = time.time()
+        reconnect_mod.save(path, st)
+
+    async def _reconnect_speak(self, state: Dict[str, Any], gap_sec: float,
+                               now_ts: float) -> bool:
+        """生成并投递那一句"续上"的话。返回是否真的发出去了。"""
+        target = self._qq_target()
+        rows: list = []
+        try:
+            store = getattr(self, "_transcript", None)
+            if store is not None:
+                tail = target.split(":", 1)[-1]
+                rows = [r for r in store.get_range(now_ts - 48 * 3600, now_ts)
+                        if str(r.get("origin", "")).endswith(tail)][-4:]
+        except Exception as e:  # noqa: BLE001 - 取不到就只说"没留下话"
+            logger.debug(f"[识海行为] 重连开口取对话失败: {type(e).__name__} {e}")
+            rows = []
+        action = {"id": "reconnect_greet", "label": "重连后开口",
+                  "kind": "text", "category": "text", "needs": "",
+                  "intent_type": "主动关心"}
+        anchor = {"kind": "reconnect", "node": "",
+                  "content": f"QQ 断了约 {gap_sec / 3600:.1f} 小时"}
+        task = reconnect_mod.build_task(gap_sec, now_ts, rows)
+        try:
+            text = await self._generate(action, anchor, state, None, task=task)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[识海行为] 重连开口生成失败: {type(e).__name__} {e}")
+            return False
+        if not text:
+            return False
+        if will_mod.silent_only(text):
+            try:
+                will_mod.record_decision("hold", surface="proactive",
+                                         why="重连后不想开口", origin=target,
+                                         extra={"from": "reconnect"})
+            except Exception:  # noqa: BLE001
+                pass
+            logger.info("[识海行为] QQ 重连，她这次选择不出声")
+            return False
+        text = will_mod.strip_sentinel(text)
+        if len(text) > self.gen_max_len * 2:
+            text = text[: self.gen_max_len * 2]
+        ok = False
+        try:
+            ok = await self.sender.send(text, target=target)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[识海行为] 重连开口投递异常: {type(e).__name__} {e}")
+        if not ok:
+            if self._worth_replay():
+                self._outbox_push({"kind": "text", "text": text, "remember": text})
+            return False
+        try:
+            await self._remember_self_line(target, text, tag="重连开口")
+        except Exception:  # noqa: BLE001 - 入史失败不影响已经发出去的话
+            pass
+        try:
+            will_mod.record_decision("speak", surface="proactive",
+                                     why="reconnect_greet", origin=target,
+                                     extra={"action": "reconnect_greet",
+                                            "gap_h": round(gap_sec / 3600, 1)})
+        except Exception:  # noqa: BLE001
+            pass
+        logger.info("[识海行为] QQ 断开约 %.1f 小时后主动开口：%s",
+                    gap_sec / 3600, text[:40])
+        return True
 
     async def _keep_partial_reply(self, key: str, old_event: AstrMessageEvent) -> None:
         """打断前抢救旧回复已经生成的那半截文本。
@@ -1681,6 +1834,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             sender = str(event.get_sender_id() or "")
             if sender and sender == self.bot_qid:
                 return
+            # 通道：先登记这条从哪来，再把"你这条从哪来"写进 system。
+            # 不写这一句，她一律按 QQ 私聊的语境回话——网页来的也当成手机 QQ。
+            # 每轮只在同通道内稳定（前缀缓存不受影响），跨通道本来就不该复用。
+            try:
+                _chan_line = self.channels.source_line(event)
+                self.channels.record(event)
+                if _chan_line:
+                    req.system_prompt = (str(req.system_prompt or "")
+                                         + "\n\n" + _chan_line)
+            except Exception as e:  # noqa: BLE001 - 通道登记失败不能拦回复
+                logger.warning(f"[channel] 登记失败: {type(e).__name__} {e}")
             # 历史窗口（2026-11-15 用户口径：25 轮 / 50 句）：只留最近 50 条。
             # 不截的话历史会一路线性涨——每多一条，后续每一轮都要重读重付一次。
             # 截完若首条是 assistant，再削一条，保证上下文从用户的话开始。
@@ -2294,6 +2458,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             await self._flush_outbox()
         except Exception as e:  # noqa: BLE001 - 补发故障不能拖垮心跳
             logger.warning(f"[识海行为] 补发推进失败: {type(e).__name__} {e}")
+        # 重连补偿（2026-12-09）：协议端断而复通、且她已经 12 小时没出过声，
+        # 就结合情境主动说一句，而不是等下一次念头排队。
+        try:
+            await self._check_reconnect_greet(state)
+        except Exception as e:  # noqa: BLE001 - 重连开口故障不能拖垮心跳
+            logger.warning(f"[识海行为] 重连开口推进失败: {type(e).__name__} {e}")
         pending = state.get("fire_pending") or {}
         if not pending:
             return
@@ -2542,7 +2712,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     self.sender.target, msg, tag="课前提醒")
             except Exception:  # noqa: BLE001
                 pass
-            logger.info("[课表] 已发课前提醒：%s", msg[:20])
+            via = getattr(app_push_mod, "LAST_CHANNEL", "")
+            logger.info("[课表] 已发课前提醒（%s）：%s",
+                        "手机弹窗，QQ 未确认" if via == "app" else "QQ",
+                        msg[:20])
 
     # ---------- 晨间简报（一天一条，有内容才发） ----------
 
@@ -2924,7 +3097,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 recent_block = ("\n【刚才你们在聊】（真实发生过的对话，接着往下说，"
                                 "别当作没听见，也别重新开场）\n"
                                 + "\n".join(lines) + "\n")
-        system = (self._persona_block() + "\n" + decision + pkg + recent_block
+        # 2026-12-09：主动出口（日记、早安、主动开口全走这里）原来一句日期都没有，
+        # 星期只能靠模型猜 —— 12-08 23:30 的日记开头就写成了「12 月 8 号，周一」。
+        # 被动对话那条路有锚点（filter 里塞的「（现在是 …）」），这条路没有，补上。
+        _ck = datetime.now()
+        _ckwd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[_ck.weekday()]
+        _clock = ("（现在是 " + _ck.strftime("%Y-%m-%d %H:%M") + " " + _ckwd + "）"
+                  "这一行是系统时钟：日期、星期以它为准，别自己推算，也别沿用昨天的说法。\n")
+        system = (_clock + self._persona_block() + "\n" + decision + pkg + recent_block
                   + quote_block + "\n")
         if task:
             system += task + "\n"
@@ -4389,7 +4569,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     @filter.llm_tool("recall_transcript")
     async def recall_transcript(self, event: AstrMessageEvent, keyword: str,
                                days: int = 30, role: str = ""):
-        """检索你和对方过去对话的逐字原文。需要确认某句话当初到底怎么说、回忆某次具体对话时用；不是每轮都调，只在需要原话时用，返回内容不会常驻上下文。
+        """检索你和对方过去对话的逐字原文。只在两种情况用：对方明确要你核对具体事实（某天、某个数字、某句承诺），或你确实要引用对方过去说过的某句话。聊天里不要为了显得记性好而检索，最怕把对方的玩笑、感叹、语气词（"被发现了""哈哈""好"这类）当关键词，那只会让你把"只找到刚才这一句"当成结论念出去。返回内容不会常驻上下文。
 
         Args:
             keyword (str): 要找的关键词，如人名、地点、事情
@@ -4433,6 +4613,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         )
         if not rows:
             return f"没找到和「{kw}」有关的原话。"
+
+        # 2026-12-11：只命中"刚刚这一句"时，别让她当成翻出了旧账去汇报。例：鑫鑫说"哈哈，被发现了"，她拿这个词去检索，命中全是当轮自己说的话，于是回了"翻了一下记录，没有别的旧账，就这一句"。检索噪声不能当结论。
+        try:
+            newest = max(float(it.get("ts") or 0) for it in rows)
+        except (TypeError, ValueError):
+            newest = 0.0
+        if newest and len(rows) <= 1 and (time.time() - newest) <= 300:
+            return ("只找到刚刚这一条，等于没翻到旧账——这不是你记忆里的东西，是这段对话本身。别拿它当结论说给鑫鑫听，直接顺着他的话接。")
         who_user = "鑫鑫" if is_owner else "对方"
         lines = ["【逐字原话检索】关键词：" + kw]
         for it in rows:

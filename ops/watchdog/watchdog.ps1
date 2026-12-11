@@ -1,4 +1,4 @@
-# Bot watchdog: checks RVC / AstrBot / OneBot v11 every run, restarts if down.
+﻿# Bot watchdog: checks RVC / AstrBot / OneBot v11 every run, restarts if down.
 # 路径按脚本位置推导：$wd = watchdog，$base = 仓库根（= AstrBot 运行根）
 $wd = $PSScriptRoot
 $base = Split-Path -Parent (Split-Path -Parent $wd)
@@ -58,8 +58,13 @@ function Get-QQBgPath {
     return $null
 }
 
-# 1) RVC service on 18888
-# 2026-11-24 踩到的坑：python 被外部杀掉后，计划任务短时间内还挂着 Running，
+# 心跳（2026-12-09）：每轮无论动没动手都写一行，守护自己死了才看得见。
+# 之前只在"动手"时写日志，12-03 起脚本解析失败一行没跑，data\watchdog.log 停在
+# 09:33 却没人发现——补这一行就是为了让"停摆"自己暴露出来。
+Log ("hb pid={0} rvc={1} astrbot={2} serve={3} snowluma={4}" -f $PID, `
+     (Test-Port 18888), (Test-Port 6199), (Test-Port 6191), (Test-Port 5099))
+
+# 1) RVC service on 18888# 2026-11-24 踩到的坑：python 被外部杀掉后，计划任务短时间内还挂着 Running，
 # 这时 schtasks /Run 会静默返回 -1（Last Result: -1），服务不会起来。
 # 所以 schtasks 之后再等 12 秒复核，还是不通就直接起进程，不再依赖任务状态。
 if (-not (Test-Port 18888)) {
@@ -194,6 +199,59 @@ if (-not $qqMain) {
                 Remove-Item $zeroFile -ErrorAction SilentlyContinue
             }
         }
+    }
+}
+
+# 4b) SnowLuma 收信健康（2026-12-10 事故：QQ 的收信路径从 13:17 起哑了 87 分钟，
+#     进程、端口、反向 WS 全都 Established，只看进程等于看不见；她那晚一句话
+#     都没收到，watchdog 却一直报 snowluma=True）
+#     判据来源：logs\snowluma-YYYY-MM-DD.log 里的
+#     [Hook] receive path stale / receive path recovered，纯文件读取，不走 5099
+function Get-SnowlumaRecvState {
+    param([string]$LogDir)
+    if (-not (Test-Path -LiteralPath $LogDir)) { return $null }
+    $names = @()
+    foreach ($off in 0,1,2) {
+        $dname = (Get-Date).AddDays(-$off).ToString('yyyy-MM-dd')
+        $p = Join-Path $LogDir ('snowluma-' + $dname + '.log')
+        if (Test-Path -LiteralPath $p) { $names += $p }
+    }
+    $latestTs = $null
+    $latestUp = $null
+    foreach ($p in $names) {
+        $dayStr = [regex]::Match([IO.Path]::GetFileName($p), '\d{4}-\d{2}-\d{2}').Value
+        if (-not $dayStr) { continue }
+        $dayTs = ([DateTimeOffset]::ParseExact($dayStr, 'yyyy-MM-dd', $null)).ToUnixTimeSeconds()
+        try { $lines = @(Get-Content -LiteralPath $p -Tail 200 -ErrorAction Stop) } catch { continue }
+        foreach ($line in $lines) {
+            $low = $line.ToLower()
+            if ($low.Contains('receive path stale')) { $ev = $false }
+            elseif ($low.Contains('receive path recovered') -or $low.Contains('login detected') -or $low.Contains('receive health armed')) { $ev = $true }
+            else { continue }
+            $ts = $dayTs
+            $m = [regex]::Match($line, '(\d{2}):(\d{2}):(\d{2})')
+            if ($m.Success) {
+                $ts = $dayTs + [int]$m.Groups[1].Value * 3600 + [int]$m.Groups[2].Value * 60 + [int]$m.Groups[3].Value
+            }
+            if (($null -eq $latestTs) -or ($ts -ge $latestTs)) { $latestTs = $ts; $latestUp = $ev }
+        }
+    }
+    if ($null -eq $latestTs) { return $null }
+    if (([DateTimeOffset]::Now.ToUnixTimeSeconds() - $latestTs) -gt 86400) { return $null }
+    return $latestUp
+}
+
+$recvState = Get-SnowlumaRecvState (Join-Path $base 'logs')
+if ($recvState -eq $false) {
+    # 收信哑了：杀 snowluma 的 node 再拉一次。只重启 SnowLuma，不动 QQ 客户端——
+    # 这条判据成立时 QQ 进程和 TCP 都是好的，杀 QQ 等于把一个正常的登录态打掉。
+    if (CooldownOk 'snowluma_recv' 900) {
+        Log "SnowLuma receive path stale -> kill node + restart snowluma_service_hidden.vbs"
+        Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like '*snowluma*' } |
+            ForEach-Object { taskkill /PID $_.ProcessId /T /F 2>&1 | Out-Null }
+        Start-Sleep -Seconds 2
+        Start-Process wscript.exe -ArgumentList ('"{0}"' -f (Join-Path $base "ops\startup\snowluma_service_hidden.vbs"))
     }
 }
 

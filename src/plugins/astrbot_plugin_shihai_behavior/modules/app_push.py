@@ -31,6 +31,10 @@ PROJ = REPO
 APP_CHAT_FILE = REPO / "src" / "front_end" / "chat_history.json"
 NOTICE_URL = os.environ.get("SHIHAI_NOTICE_URL", "http://127.0.0.1:6191/api/notice")
 
+# 2026-12-09：最近一次汇报实际走了哪条通道（"app"=手机弹窗，"qq"=QQ 兜底）。
+# 原来 report() 只回 bool，"已发" 到底是发到手机还是 QQ 看不出来，QQ 断了也没人知道。
+LAST_CHANNEL = ""
+
 
 def _post_notice(title: str, body: str, expr: str = "") -> bool:
     data = json.dumps(
@@ -101,12 +105,17 @@ async def report(title: str, body: str, *, expr: str = "",
     if append:
         append_app_chat({"role": "assistant", "text": body, "expr": expr,
                          "via": "app", "kind": "report"})
+    global LAST_CHANNEL
     ok = await push_notice(title, body, expr)
     if ok:
+        LAST_CHANNEL = "app"
         return True
     if fallback is None:
         return False
     try:
-        return bool(await fallback())
+        got = bool(await fallback())
+        if got:
+            LAST_CHANNEL = "qq"
+        return got
     except Exception:  # noqa: BLE001 - 兜底失败也不再抛
         return False

@@ -1498,11 +1498,25 @@ class DafeiyuCoreMixin:
                 logger.info(
                     "write_diary 短时重复调用，拦截（距上次 %.0f 秒）", now_ts - last)
                 return "刚刚已经记过一篇啦，同一件事不重复写。"
-            fname = datetime.now().strftime("%Y-%m-%d") + ".md"
-            ts = datetime.now().strftime("%H:%M")
+            now = datetime.now()
+            fname = now.strftime("%Y-%m-%d") + ".md"
+            ts = now.strftime("%H:%M")
+            # 2026-12-09：正文开头的「几月几号、周几」是模型自己写的，没人喂它真实
+            # 日期（12-08 那篇写成「12 月 8 号，周一」，12-08 其实是周二）。这里按
+            # 系统时钟把开头那半句直接改正；本来没有日期开头的，就补一句。
+            _wd = "一二三四五六日"[now.weekday()]
+            _canon = f"{now.month} 月 {now.day} 号，周{_wd}"
+            _head = re.match(
+                r"\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?\s*[，,、]?\s*(?:周|星期|礼拜)?"
+                r"[一二三四五六日天]?\s*[。，,、]?", content or "")
+            if _head:
+                content = _canon + "。" + (content or "")[_head.end():]
+            else:
+                content = _canon + "。" + (content or "").lstrip()
             path = os.path.join(self._diary_dir(), fname)
             with open(path, "a", encoding="utf-8") as f:
                 f.write(f"\n## {ts}\n{content}\n")
+
             self._last_diary_write_at = time.time()
             logger.info(f"大肥鱼写了日记: {fname}")
             return "日记写好啦，收进小本本里了。"
