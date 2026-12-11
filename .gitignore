@@ -142,3 +142,8 @@ dev/tools/_plan_src.*
 # 目录整理补充（2026-12-08）
 /ops/douyin_post/_browse/
 *_backup*.zip
+
+# 客户端/前端运行态（移出版本库，本机文件保留）
+/src/clients/desktop_pet/logs.txt
+/src/front_end/_expr_now.json
+/src/clients/*/build_err.txt
