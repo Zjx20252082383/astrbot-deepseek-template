@@ -1,175 +1,105 @@
-# 识海（ShiHai）
+# 识海 ShiHai
 
-一个跑在自己电脑上的「小满」：AstrBot 插件承载人格、记忆与行为，RVC 负责翻唱，手机端 `serve.py` 把手伸到安卓上。这份 README 只讲**目录与架构**，其余说明文档在 `docs/` 里。
+一个常驻在个人电脑上的智能体「小满」：她在 QQ 里和你说话，记得你说过的原话，会自己决定什么时候该出声，也能把歌唱好、把手机屏幕看上、把一天做过的事交代清楚。
 
-2026-12-04 做过一次目录重构：源码统一收进 `src/`，运维收进 `ops/`，文档收进 `docs/`，开发工具收进 `dev/`，外部可执行件收进 `deps/`。旧路径（`scripts/`、`tools/`、`tests/`、`sim/`、`paper/`、`engines/`、`watchdog/`）已不存在。
+识海不是一个「接了大模型的聊天窗口」。它是一套让人格、记忆、意愿和表达在**长期运行**中保持一致的工程实现：人格不是提示词，而是可被审计的状态；记忆不是摘要，而是可回查的原话；主动不是定时器，而是有账可查的意愿与承诺。
 
-## 一、七层结构
+## 一、它和「套壳聊天机器人」差在哪
+
+1. **主动性有账本**。不是等消息才醒。意愿格记录「想做什么」、承诺账簿记录「答应过什么、什么时候到期」、内驱力给出此刻的倾向；到点该说话时她自己开口，而不是被动等一条输入。每一次主动发言都在决策日志里留下 `why`。
+2. **原话可回查**。摘要会丢措辞，所以对话逐字入库（SQLite FTS5，可按人/会话/时间/角色检索），配一个原话检索工具。她答「你上次说的是……」时有原文支撑，检索结果本身带「没列出的不要补编」的约束。检索命中不了时，工具会明确告诉她「等于没翻到」，不许把噪声当结论。
+3. **表达有边界**。每一轮输出都过表达归界审计（越界断言、人格冒充、隐私外泄都会被记一条），隐私门区分 owner 与其他人；断线、卡顿、收信哑掉都有探针，且判据看的是「收信是否真的在走」，不是「进程还在不在」。
+
+## 二、能力一览（每条都可现场演示）
+
+| 能力 | 说明 |
+| --- | --- |
+| QQ 日常对话 | 文本 / 语音（TTS→Silk）/ 表情 / 引用回复；按语义拆成多条气泡，不是一次性长文 |
+| 主动开口 | 承诺到期、断线恢复、久未联系、夜间静默；可主动选择「不说」（`[[SILENT]]`） |
+| 翻唱 | 点歌 → 取音源 → 人声分离 → RVC 变声 → 混音 → 回传成品音频；作为后台任务跑，不会因为下一条消息进来而被取消 |
+| 语音合成 | 多音色，按情绪与场景选语气 |
+| 抖音 | 发布、巡查评论区、记录自己刷过什么并写成当天流水 |
+| 手机端 | 读屏、点按、取状态（安卓无障碍服务 + 指令队列 + 回传） |
+| 象棋 | 内置引擎对局，手机端有棋局页 |
+| 观测台 | 情绪曲线、关系状态、决策流水、记忆检索的可视化网页 |
+
+## 三、系统结构
 
 ```
-├── .gitignore
-├── README.md
-├── config/                  # 静态配置 (runtime.json, webui.json, onebot_*.json)
-├── data/                    # 纯运行时数据 (已在 gitignore 中)
-├── deps/                    # 外部依赖及可执行文件 (pikafish 引擎、cloudflared)
-├── docs/                    # 交付文档：只放最新一版项目计划书
-│   └── 识海项目计划书.pdf   #   32 页唯一交付件；源稿在 dev/plan_src
-├── ops/                     # 运维与启停
-│   ├── startup/             #   restart_bot.ps1、各 *_hidden.vbs 与 启动/在线/离线 bat
-│   ├── watchdog/            #   watchdog.ps1、模式切换、冷却时间戳、boot 日志
-│   ├── maintenance/         #   账单分析、缓存探针、token_budget、网络修复
-│   ├── douyin_post/         #   抖音发布/巡查/浏览
-│   └── local_vlm/           #   本地读图
-├── src/                     # 所有源码
-│   ├── plugins/             #   主插件与同伴插件（真身）
-│   │   └── astrbot_plugin_shihai_behavior/
-│   ├── front_end/           #   serve.py、chess_service.py、观测台网页、APK、assets
-│   └── clients/             #   flutter_client / snowluma / desktop_pet
-├── tools/                   # 兼容入口：voice_archive_merge.py 转发 dev/tools 真身
-└── dev/                     # 开发者工具
-    ├── tests/               #   单元测试与回归自测
-    ├── sim/                 #   仿真脚本
-    ├── tools/               #   开发辅助脚本（voice_archive_merge、build_*、_probe_*）
-    └── plan_src/            #   计划书构建源（tex/、figs/），交付件在 docs/
+QQ 客户端 ──(收信/发信)── SnowLuma 协议端 :3000/:3001/:5099
+                                │ 反向 WebSocket
+                                ▼
+        AstrBot  :6199(aiocqhttp) / :6185(WebUI)  ← 插件宿主
+                                │
+                astrbot_plugin_shihai_behavior（主插件）
+                   ├─ behavior/   生成·发送·意图·策略·调度
+                   ├─ modules/    记忆·意愿·内驱·承诺·隐私·工具网关
+                   └─ tools/      自测与维护
+                                │
+        ┌───────────────┬───────┴────────┬──────────────┐
+   serve.py:6191     RVC :18888      桌面宠物        抖音 Playwright
+   手机端/观测台      翻唱引擎         桌面窗口        发布与巡查
 ```
 
-## 二、为什么还留着三个 junction
-
-AstrBot 自己写死了「插件必须在 `data/plugins`」，几处老代码也还认 `front_end`、`snowluma` 这种老名字。为了让它照常跑，根目录保留三个目录联接（`mklink /J`），都指向 `src/` 下的真身：
-
-| 联接 | 指向 | 谁在用 |
+| 进程 | 职责 | 端口 |
 | --- | --- | --- |
-| `data/plugins` | `src/plugins` | AstrBot 插件加载器（硬编码） |
-| `front_end` | `src/front_end` | 少量老脚本的历史路径 |
-| `snowluma` | `src/clients/snowluma` | 仍在跑的 node 进程 |
+| AstrBot | 消息收发与插件宿主 | 6199 / 6185 |
+| SnowLuma | QQ 协议端（Electron） | 3000 / 3001 / 5099 |
+| serve.py | 手机端接口与观测台数据 | 6191 |
+| RVC 服务 | 翻唱变声 | 18888 |
 
-**改代码只改 `src/` 下的真身**，改 junction 那一侧等于改真身（同一个目录）。
+## 四、四层机制
 
-## 三、路径锚点（改布局前先看这段）
+**情绪层**：六维情绪状态向量（维度定义与参数见 `docs/识海项目计划书.pdf`），由微分方程驱动演化，带峰值、衰减与回落；情绪只影响语气与措辞，不直接改写事实。
 
-重构后不能再靠 `parents[N]` 数层数，新增了两个锚点：
+**记忆层**：三层结构——事实（`fact.json`）、情景（事件快照 + 归档）、逐字原文（`transcript.db`，FTS5）。上下文按「相关 + 时序」注入，超长会话做窗口洗净，避免把三个月前的语气当现在的语气。
 
-- `src/front_end/serve.py`：`ROOT = _find_root(BASE)`，往上找同时有 `config/` 与 `data/` 的那一层；`DATA_ROOT`、`CONFIG_FILE`、`LOG_FILE`、`RELEASES_DIR` 全由它推出。
-- `src/plugins/astrbot_plugin_shihai_behavior/_paths.py`：`REPO / DATA / PLUGIN_DATA / FRONT_END`。根级文件 `from ._paths import REPO`，`modules/`、`tools/` 里 `from .._paths import REPO`。
+**意愿层**：意愿格（只由她自己填写、必留痕）、本子（想做什么/什么时候再开口的事件流）、内驱力账本、承诺账簿（到期由心跳发起）。
 
-以后目录再动，只改这两处，别再散落写 `Path(__file__).resolve().parents[3]`。
+**表达层**：表达归界审计、语气与气泡拆分、场景/受众门、夜间静默、`[[SILENT]]` 沉默出口。
 
-## 四、运行时与进程（端口）
+## 五、稳定性与成本
 
-| 进程 | 启动方式 | 端口 |
-| --- | --- | --- |
-| AstrBot | 计划任务 `BotAstrBot` → `wscript ops\startup\astrbot_service_hidden.vbs`（cwd=仓库根） | 6199 aiocqhttp / 6185 WebUI |
-| serve.py | `pythonw serve.py`（cwd=`src\front_end`） | 6191 |
-| 遥测录制 | watchdog 拉起 `遥测录制.py`（cwd=`src\front_end`） | 写 `data/telemetry/` |
-| RVC | `E:\AI\rvc-ai-cover\tools\ai_cover_service.py` | 18888 |
-| Ollama | `ollama serve` | 11434 |
-| snowluma | `src\clients\snowluma\node.exe src\clients\snowluma\index.mjs` | 3000 / 3001 / 5099 |
+- **健康检查**：守护进程每 3 分钟检查 RVC / AstrBot / serve / SnowLuma 四项；QQ 侧不止看进程，还看「到服务器的连接数」与「收信路径是否真的在走」（读运行日志里的收信健康事件），哑了只重启协议端，不动 QQ 登录态。
+- **重启单一入口**：所有改动攒批后走同一个脚本，启动后立即跑自检（适配器连接、记忆链路、插件加载、堆栈异常），坏在当场而不是坏在聊天里。
+- **成本控制**：按峰谷计费窗口调度 + 前缀缓存 + 工具按需装载（工具集从上百个收窄到二十余个，单轮 schema 从约 38k 字符降到约 9k）。
 
-计划任务 `BotWatchdog` 每 3 分钟跑 `wscript ops\watchdog\watchdog_hidden.vbs`，检查 RVC / AstrBot / serve / snowluma，掉了按冷却时间拉起来。
+## 六、规模（2026-12-11 实测）
 
-日志：`data/logs/astrbot.log`（主）、`data/watchdog.log`（守护）、`ops/watchdog/astrbot_boot.log` 与 `snowluma_boot.log`（启动 stdout）、`src/front_end/logs/vision_local.log`（读图）。
+- 逐字对话档 **6057 条**，覆盖 **25 个会话**，时间跨度 2026-10-30 至今；
+- 决策日志 **124 条**（每条含 surface / decision / why）；
+- 表达归界审计 **2174 条**；
+- 全部运行在本机，未使用云端常驻服务。
 
-## 五、插件分工（`src/plugins/`）
+## 七、目录
 
-- `astrbot_plugin_shihai_behavior` — 主体：人格、记忆、行为、工具网关（`main.py` + `modules/` + `behavior/` + `suite.py`）。
-- `astrbot_plugin_shihai` — 记忆库与图结构。`shihai_psyche` — 心理状态。`shihai_guard` — 表达归界。
-- `shihai_sms` — 短信待办。`shihai_phone` — 手机能力（`phone_control` / `phone_status`）。
-- `shihai_tools` — 通用工具。`ai_cover` + `clonetts` — 翻唱与音色。`desk_bridge` — 桌宠桥。`autobackup` — 定时备份。
-
-主插件内部：`modules/` 放单一职责模块（`will` 意愿格、`self_book` 本子、`self_drive` 内驱力、`douyin_watch` 抖音、`cover` 翻唱、`tool_registry` 工具名唯一真相源、`tool_gateway` 转发），`behavior/` 放生成与发送，`tools/` 放自测脚本。
-
-## 六、她的数据（`data/plugin_data/`）
-
-- `shihai/book.jsonl` — 本子：她自己写的「想做什么、什么时候再开口」事件流（add / surface / close / offer），回放即状态。
-- `shihai/will.json` — 意愿格（只由她填、必留痕）。`shihai/self_ledger.jsonl` — 内驱力账本（含 `wish_id`）。
-- `shihai/douyin_watch.json` — 抖音流水（`rounds` / `notes` / 汇报日）。`shihai/cover_library/` — 本地曲库。
-- `astrbot_plugin_qq_toolbox/memory_v2/` — 记忆真身：`fact.json`、`event_snapshot.json`、`event_archive.json`、`transcript.db`。
-- 聊天记录与记忆库不进清理范围：`src/front_end/assets/history.jsonl`、`data/10000001/`、`src/clients/snowluma/data/`。
-
-## 七、三条硬规则
-
-1. **只有 `data/plugins/`（= `src/plugins/`）是真身**：改动要重启才生效；重启前必须经鑫鑫同意，改动攒一批只重启一次。
-2. **备份不落仓库**：临时 `.bak_*`、旧版本、构建产物用完即删；要回溯就去 git 历史，仓库里不再堆归档副本。
-3. **命名不带版本号**：一个东西一个名字（`识海悬浮客户端.apk`、`识海项目计划书.pdf`），历史版本交给 git。
-
-## 八、常用命令
-
-```powershell
-# 重启机器人（唯一入口；会跑四项启动自检）
-pwsh -File ops\startup\restart_bot.ps1
-
-# 只重启手机端
-Start-Process pythonw.exe -ArgumentList serve.py -WorkingDirectory src\front_end -WindowStyle Hidden
-
-# 插件级自测（工作目录设在插件根）
-cd src\plugins\astrbot_plugin_shihai_behavior
-$env:PYTHONIOENCODING="utf-8"; python tools\gateway_selftest.py
-
-# 仓库级回归
-cd dev\tests; python test_temporal.py
-
-# 记忆库维护
-python src\plugins\astrbot_plugin_shihai_behavior\tools\memory_maint.py
+```
+config/     静态配置模板（模型、适配器、UI）
+data/       运行时数据（日志、记忆库、会话库；不入库）
+docs/       交付文档
+ops/        运维：startup（启动/重启）、watchdog（健康检查）、maintenance（成本与诊断）
+src/
+  plugins/  主插件与同伴插件（人格、记忆、心理状态、表达归界、翻唱、手机）
+  front_end/ serve.py、观测台网页、安卓客户端
+  clients/   SnowLuma、Flutter 客户端、桌面宠物
+dev/        开发期测试与仿真
 ```
 
-## 九、账号（占位符）
+## 八、跑起来
 
-仓库里所有 QQ 号与群号都是**占位符**，真实值只存在于本机 `data/`（已 gitignore），不入库。
+1. 环境：Windows 10/11、Python 3.11、Node（SnowLuma 自带可执行件）。
+2. 配置：把 `config/` 下的模板复制成实际配置，填入你自己的账号。
+3. 启动：先起协议端与 AstrBot，再起 `src/front_end/serve.py`；依次验证 6199（适配器连接）、3001（协议端）、6191（手机端）。
+4. 仓库内所有账号均为占位符（`10000001` owner / `10000002` bot / `900000001` 群），真实号只存在于本机 `data/`，不进版本库。
 
-| 占位 | 含义 |
-|---|---|
-| `10000001` | owner（机器人的主人） |
-| `10000002` | bot 自己 |
-| `10000003` / `10000004` | 另外两个测试号 |
-| `900000001` ~ `900000003` | 三个实验群 |
+## 九、边界
 
-要跑起来：复制 `data/config/` 的模板为实际配置，把自己的号填进去即可；代码里不会再有任何真实号段。
+- **不代下单、不支付、不改签**：涉及交易的动作一律只做信息查询与提醒。
+- **不登录他人账号**：所有平台登录态只保存在本机，且不入库。
+- **隐私分层**：owner 与他人走不同披露策略；转述他人内容时去专名、保轮廓。
+- **人格文本不入库**：真实人格文件只在本机，仓库里是模板。
 
-## 十、目录逐层说明
+## 十、文档
 
-**`config/` — 静态配置**：`runtime.json`（模型/工具集）、`onebot_10000001.json` 与 `onebot_10000002.json`（两个号的适配器）、`webui.json`、`ui.json`、`notifications.json`。
-
-**`data/` — 纯运行时**（AstrBot 真正读写的地方，已 gitignore）
-- `plugins/` 是到 `src/plugins` 的联接；`plugins_offline/`、`skills/` 是空壳。
-- `plugin_data/` 她的一切（见第六节）；`10000001/`、`10000002/` 两个 QQ 号的会话库。
-- `douyin_web_profile/` 抖音网页登录态（Playwright profile，353MB，删了要重新扫码）。
-- `douyin_media/` 抓回来的图文视频；`voice_dataset/` RVC 训练音频（210MB）。
-- `dist/` WebUI 前端静态文件（dashboard 用，运行时必需）；`knowledge_base/`、`t2i_templates/`、`webchat/`、`temp/`、`logs/`、`telemetry/`。
-- 单文件：`data_v4.db`（主库）、`cmd_config.json`、`plugins.json`、`mcp_server.json`、`sys-face-catalog.json`。
-- `astrbot_backup_*.zip` 4 个（约 23MB）：`autobackup` 插件产物。
-
-**`deps/` — 外部可执行件**：`pikafish/`（象棋引擎 exe + `pikafish.nnue` 48MB + `Wiki/`）、`cloudflared/`（内网穿透单文件）。
-
-**`docs/` — 交付文档**
-- 只放一件：`识海项目计划书.pdf`（32 页最新版）。不放源稿、不放旧版本，历史交 git。
-- LaTeX 源与图源在 `dev/plan_src/`（构建用，不是交付物）。
-
-**`ops/` — 运维**
-- `startup/`：`restart_bot.ps1`（唯一重启入口）、`astrbot_service_hidden.vbs` + `astrbot_start.bat`、`serve_service_hidden.vbs` + `serve_start.bat`、`snowluma_service_hidden.vbs` + `snowluma_start.bat`、`启动机器人.bat` / `在线模式.bat` / `离线模式.bat`。
-- `watchdog/`：`watchdog.ps1` + `watchdog_hidden.vbs`、`mode.ps1` / `mode.txt`（在线/离线）、冷却时间戳 `cool_*.txt`、`bot_qid.txt`、`qq_bgpath.txt`、boot 日志。
-- `maintenance/`：`bill_*.py`（账单）、`cache_diag_probe*.py`（缓存探针）、`token_budget/`（成本）、`网络修复/`、论文构建与检查脚本。
-- `douyin_post/`：抖音发布、巡查、消费端浏览（Playwright，profile 在 `data/douyin_web_profile/`）。
-- `local_vlm/`：本地读图 `look.py`（rapidocr 抄字为主，VLM 依赖 Ollama）。
-
-**`src/plugins/astrbot_plugin_shihai_behavior/`（主插件）**
-- 入口与 mixin：`_paths.py`（路径锚点）、`main.py`、`dafeiyu_core.py`、`cover.py`、`draw.py`、`suite.py`、`persona_loader.py`、`sanitize.py`、`exit_gate.py`、`audience_gate.py`、`scene_registry.py`、`scene_resolve.py`。
-- `behavior/`：`generator.py`（生成与发送 `ProactiveSender`）、`actions.py`、`intent.py`、`policy.py`、`schedule.py`、`tasks.py`、`evolution.py`。
-- `modules/` 38 个单一职责模块：记忆（`memory.py` 事实/情景两层 + `transcript_store.py`、`context_builder.py`）、意愿与自驱（`will.py`、`self_book.py`、`self_drive.py`、`selfstate.py`）、抖音（`douyin_watch.py`、`douyin_patrol.py`）、工具网关（`tool_registry.py`、`tool_gateway.py`、`tool_families.py`、`tool_retriever.py`）、门与场景（`modes.py`、`quiet_hours.py`、`privacy_gate.py`、`relational.py`、`commitments.py`）、能力接入（`voice.py`、`asr*.py`、`app_push.py`、`chess.py`）。
-- `tools/`：插件自带自测与 `memory_maint.py`；`temporal/`：时间槽与冻结间隔；`voice_archive/`、`voice_cache/`、`stickers/`、`views/`。
-
-**`src/front_end/` — 入口**
-- `serve.py` 手机端 HTTP 服务（6191：读图、看屏、翻唱转发、指令队列、棋局、观测台数据）；`chess_service.py` 象棋对局（引擎走 `deps/pikafish`）。
-- 网页：`chat.html`、`记忆星云.html`、`识海心智观测台.html`；`遥测录制.py` 写 `data/telemetry/`。
-- `识海悬浮客户端.apk` 可安装的安卓端（21.3MB arm64）；`assets/`（历史 jsonl 等）、`expressions/`、`_vision_uploads/`。
-
-**`src/clients/` — 客户端**
-- `flutter_client/`：安卓端 Flutter 源码（`lib/chess_page.dart`、`main.dart` 第三档「棋局」）。
-- `snowluma/`：Electron 客户端（`index.mjs`、自带 `node.exe`、`client/`、`native/`、`config/`、`data/` 29MB 会话数据）。
-- `desktop_pet/`：桌宠外壳（`pet.py` tk 窗口 + 气泡、`assets/` 7MB、`启动桌宠.bat`）。
-
-**`dev/` — 开发者工具**
-- `tests/`：`test_temporal*.py`、`test_commitment_dual_stamp.py`、`test_gold_temporal.py` 等回归。
-- `sim/`：`shihai_sim.py` 主脚本、`relational_check.py`，输出在 `out*/`。
-- `tools/`：正式自测 `selfcheck.py` 与一次性诊断脚本（`_patch_*` 改代码、`_probe_*` 探针、`build_*` 构建）；不属于运行链。
-
-**根目录其他**：`tools/`（单文件兼容壳）、`releases/`（对外发布物 `dsh-go-1.3.0-arm64.apk` 228MB + `SHA256SUMS`）、`logs/`（snowluma 日滚日志）、`_elev_marker.txt`、`astrbot.lock`、`.astrbot`。
+- `docs/识海项目计划书.pdf` — 设计与评测的完整说明。
+- 代码即文档：每个模块文件头写明它为什么存在、边界在哪。
