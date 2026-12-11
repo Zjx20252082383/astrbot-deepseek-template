@@ -1584,7 +1584,8 @@ class DrawMixin:
 
     def _screen_lines(self, it: dict) -> list:
         """一屏的完整描述：标题+id 成对列，识图只作补充，没滚动要明说。"""
-        lines = [f"第 {it.get('round')} 屏（{it.get('name')}）"]
+        # 2026-12-11：原来是「第 1 屏（feed_1）」，序号+截图名是台账口径，去掉。
+        lines = ["这一屏："]
         lines.extend(self._cards_block(it))
         if it.get("look"):
             lines.append("  画面补充：" + self._digest_look(it["look"]))
@@ -1697,12 +1698,14 @@ class DrawMixin:
         except Exception:  # noqa: BLE001
             return "刷出来了但结果解析不了。"
 
-        lines = [f"刷了 {len(items)} 屏（来源：【推荐流】，平台推给我的，"
-                 "不是我自己搜出来的）："]
+        lines = ["这是我刚在推荐页看到的（平台推给我的，不是我自己搜的）："]
         for it in items:
             lines.extend(self._screen_lines(it))
-        lines.append("（来源记清楚：这轮是「刷推荐页」看到的。以后跟鑫鑫提起时，"
-                     "要说「刷到的」，别说「搜到的」。）")
+        # 2026-12-11：不要"刷了 N 屏/有没有读"的报账。材料给完就得说感受，
+        # 否则他看到的永远是"我看了几条"这种审计。
+        lines.append("（别报「看了几屏」「有没有读」。挑一条说清楚：哪个画面或哪句话"
+                     "戳到你了、你当时什么感觉、为什么是它。都不戳就直说没意思。以后"
+                     "跟鑫鑫提起时说「刷到的」，别说「搜到的」。）")
         self._seen_append("feed", "", items)
         return "\n".join(lines)
 
@@ -1755,12 +1758,14 @@ class DrawMixin:
         except Exception:  # noqa: BLE001
             return "搜出来了但结果解析不了。"
 
-        lines = [f"搜「{keyword}」，翻了 {len(items)} 屏（来源：【搜索结果页】，"
-                 "关键词就是这一个词；页面里会夹带算法推荐，夹带的那几条不等于我搜到的）："]
+        lines = [f"我搜了「{keyword}」，搜索结果页上是这些："]
         for it in items:
             lines.extend(self._screen_lines(it))
-        lines.append("（来源记清楚：这轮是「搜的」，关键词是「%s」。以后跟鑫鑫提起时，"
-                     "要说「搜到的」，别说「推荐给我的」。）" % keyword)
+        # 搜完不是交台账：为什么搜、哪条跟想的不一样、看完什么感觉（2026-12-11）。
+        lines.append(("（别报「翻了几屏」「有没有读」。先说清我为什么搜这个词，"
+                      "再说哪一条跟我想的不一样、或者正好说中我担心的那点，"
+                      "看完心里什么感觉。以后提起时说「搜到的」，"
+                      "关键词是「%s」。）" % keyword))
         self._seen_append("search", keyword, items)
         return "\n".join(lines)
 

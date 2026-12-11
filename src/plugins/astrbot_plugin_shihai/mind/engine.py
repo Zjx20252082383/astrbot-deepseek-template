@@ -568,9 +568,12 @@ class MindEngine:
             "self_view": (
                 # 2026-12-11：原来是「我在 09:49 决定主动向鑫鑫靠近……u=2.27，
                 # 已越过有效阈值」。他问"你为什么这么做"，她就照着这段答"我自愿"。
-                # 换成当时那一下的体验，不报强度、不说"决定"。
-                f"这会儿心里挂着{'%s'}，越想越坐不住，想跟他说一句"
-                % reason.replace("对方", "他")
+                # 换成当时那一下的体验：不报强度、不说"决定"，理由直接做句子主干。
+                "这会儿"
+                + (lambda r: (r[2:] if r.startswith("此刻") else r))(
+                    reason.replace("对方", "他").replace("它", "他")
+                          .strip().rstrip("。"))
+                + "，越想越坐不住，想跟他说一句"
             ),
             "recent_talks": self.graph.recent_events(now),  # 最近聊过（时序锚）
             "anchors": [

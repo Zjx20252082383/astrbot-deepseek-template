@@ -3126,6 +3126,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         novelty_block = ""
         if _akind:
             novelty_block = self._novelty.forbid(_akind) + self._novelty.pool_block()
+        # 2026-12-11：聊天这条路原来一条现实锚点都没有，她只能拿对话里的词复读。
+        # 课表卡在时间上才给（上课前 45 分钟内 / 课上 / 刚下课 20 分钟），
+        # 对不上就不提，避免她每句都硬塞一句"你今天有课吧"。
+        _nowc = ""
+        try:
+            _nowc = self._novelty.now_class()
+        except Exception:  # noqa: BLE001 - 课表读不到就当没有
+            _nowc = ""
+        if _nowc:
+            novelty_block += ("\n（此刻的现实：" + _nowc
+                              + "。话头正好对得上就顺口问一句，对不上别提。）\n")
         system = (_clock + self._persona_block() + "\n" + decision + pkg + recent_block
                   + quote_block + novelty_block + "\n")
         if task:
@@ -4764,24 +4775,30 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return f"读抖音记录失败：{e}"
         if not rows:
             return f"「{day or '今天'}」没有抖音记录——我那天没刷也没搜。"
-        act_word = {"none": "没说话", "comment": "在下面留了句话",
-                    "ask_doubao": "@了豆包问一句", "ask_truth": "填了求证但没发"}
-        lines = [f"【我自己的抖音流水】{day or '今天'}，共 {len(rows)} 轮"]
+        # 2026-12-11 改：原来是「【我自己的抖音流水】共 N 轮 / 14:00 刷推荐页，
+        # 看到《X》，没说话」——他嫌这就是报账。现在按人话写：为什么打开、
+        # 看到什么、当时那句是什么；没发言不记，发言了才提一句。
+        lines = [f"【我那天在抖音看到的】{day or '今天'}"]
         for r in rows:
+            th = str(r.get("thought") or "").strip()
+            kw = str(r.get("keyword") or "").strip()
+            kw_why = str(r.get("kw_why") or "").strip().strip("。")
             head = str(r.get("time") or "--:--") + " "
             if r.get("kind") == "search":
-                head += f"搜「{r.get('keyword') or '（没记下词）'}」"
+                head += f"搜「{kw or '（没记下词）'}」"
+                if kw_why:
+                    head += "，因为" + kw_why
             else:
-                head += "刷推荐页"
+                head += "刷了会儿推荐页"
             title = (r.get("titles") or [""])[0]
             if title:
-                head += f"，看到《{str(title)[:30]}》"
-            if r.get("act") in act_word:
-                head += "，" + act_word[r["act"]]
-            if r.get("thought"):
-                head += "；我想：" + str(r["thought"])
+                head += f"，翻到《{str(title)[:30]}》"
+            if r.get("act") in ("comment", "ask_doubao", "ask_truth"):
+                head += "，顺手在下面说了句「%s」" % str(r.get("text") or "")[:20]
+            if th:
+                head += "；当时我想：" + th
             lines.append(head)
-        lines.append("（这些是状态里的原始事实，可以直接引用，不用替我改写。）")
+        lines.append("（这是原始记录，别照着念成清单。他问的是感受，就说当时那句和为什么。）")
         return "\n".join(lines)
 
     @filter.llm_tool("remember_commitment")

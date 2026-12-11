@@ -208,6 +208,10 @@ class SelfStudy:
         except Exception:  # noqa: BLE001 - 没有就当作没刷过
             return []
         now = time.time()
+        # 2026-12-11：光有标题就是一份"我看过什么"的清单，她回头看也只能写出
+        # 复述。把同一轮记下的那句感受（rounds[].thought）配回去，学的时候
+        # 才有"当时我是怎么想的"这条线。
+        thought_rows = [r for r in (st.get("rounds") or []) if isinstance(r, dict)]
         out = []
         for it in (st.get("items") or [])[-6:]:
             if not isinstance(it, dict):
@@ -218,8 +222,20 @@ class SelfStudy:
             titles = [str(t).strip() for t in (it.get("titles") or []) if str(t).strip()]
             if not titles:
                 continue
-            out.append({"at": at, "kind": str(it.get("kind") or "feed"),
-                        "titles": titles[:4]})
+            row = {"at": at, "kind": str(it.get("kind") or "feed"),
+                   "titles": titles[:4], "thought": ""}
+            best = None
+            for r in thought_rows:
+                th = str(r.get("thought") or "").strip()
+                if not th:
+                    continue
+                d = abs(int(r.get("at") or 0) - at)
+                if d <= 1200 and (best is None or d < best[0]):
+                    best = (d, th, str(r.get("kw_why") or "").strip())
+            if best:
+                row["thought"] = best[1][:70]
+                row["kw_why"] = best[2][:30]
+            out.append(row)
         return out
 
     def _browse_block(self) -> str:
@@ -242,6 +258,10 @@ class SelfStudy:
                     short.append(head)
             lines.append("- %s｜来源：%s｜%s" % (when, src, "；".join(short[:3]))
                          if short else "- %s｜来源：%s" % (when, src))
+            th = str(r.get("thought") or "").strip()
+            if th:
+                why = str(r.get("kw_why") or "").strip()
+                lines[-1] += ("（当场那句：" + (f"「{why}」→" if why else "") + th + "）")
         return "\n".join(lines)
 
     def _pick_term(self) -> Optional[Tuple[str, str]]:

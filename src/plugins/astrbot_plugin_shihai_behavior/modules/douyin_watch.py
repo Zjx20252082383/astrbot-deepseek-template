@@ -333,6 +333,7 @@ class DouyinWatch:
         st.setdefault("rounds", []).append({
             "at": int(time.time()), "kind": kind,
             "keyword": str(material.get("keyword") or ""),
+            "kw_why": str(material.get("kw_why") or ""),
             "titles": [str(t)[:60] for t in
                        ((material.get("screen") or {}).get("titles") or [])][:4],
             "act": "", "text": "", "reason": "",
@@ -433,14 +434,15 @@ class DouyinWatch:
             self._maybe_pause()
 
     async def _gather(self, kind: str) -> Optional[dict]:
-        """先刷/搜拿列表，再挑一条点进去。返回 {screen, peek, keyword}。"""
+        """先刷/搜拿列表，再挑一条点进去。返回 {screen, peek, keyword, kw_why}。"""
         keyword = ""
+        kw_why = ""
         if kind == "search":
-            keyword = await self._gen_keyword()
+            keyword, kw_why = await self._gen_keyword()
             if not keyword:
                 logger.info("[douyin-watch] 没想出搜什么，这轮跳过")
                 return None
-            logger.info("[douyin-watch] 今天搜：%s", keyword)
+            logger.info("[douyin-watch] 今天搜：%s（因为%s）", keyword, kw_why or "没说出由头")
 
         if kind == "search":
             rc, out = await self._run_browse(
@@ -462,7 +464,8 @@ class DouyinWatch:
             return None
         ids = [str(x) for x in (sc.get("ids") or []) if str(x).isdigit()]
         if not ids:
-            return {"screen": self._screen_entry(sc), "peek": None, "keyword": keyword}
+            return {"screen": self._screen_entry(sc), "peek": None,
+                    "keyword": keyword, "kw_why": kw_why}
 
         vid = random.choice(ids)
         rc2, out2 = await self._run_browse(
@@ -472,9 +475,11 @@ class DouyinWatch:
             logger.warning("[douyin-watch] peek %s 失败 rc=%s 尾部=%s",
                            vid, rc2, out2.strip()[-160:])
             # 列表还是拿到了，留着当"最近看到"用
-            return {"screen": self._screen_entry(sc), "peek": None, "keyword": keyword}
+            return {"screen": self._screen_entry(sc), "peek": None,
+                    "keyword": keyword, "kw_why": kw_why}
 
-        return {"screen": self._screen_entry(sc), "peek": peek, "keyword": keyword}
+        return {"screen": self._screen_entry(sc), "peek": peek,
+                "keyword": keyword, "kw_why": kw_why}
 
     @staticmethod
     def _screen_entry(sc: dict) -> dict:
@@ -493,17 +498,20 @@ class DouyinWatch:
 
     # ---------- 搜什么 ----------
 
-    async def _gen_keyword(self) -> str:
-        """读当下的情绪状态和最近记忆，让模型自己想一个 ≤8 字的搜索词。
+    async def _gen_keyword(self) -> tuple:
+        """读当下的情绪状态和最近记忆，让模型自己想一个 ≤8 字的搜索词，附带想搜它的由头。
 
         为什么不用写死的词库（鑫鑫 2026-11-19 的判断）：写死的词库学到的永远
         是"我觉得什么好"，不是"她好奇什么"。这里只给状态和记忆，让她自己产生
         想看的东西 —— 词库是长出来的，不是配出来的。
+
+        2026-12-11 加由头：他嫌"搜抖音只会报搜了几个词、看到几条"，没有想法。
+        搜之前的那个念头必须先说出来，不然事后只能编。
         """
         try:
             provider = pick_provider(self.context, self.bg_provider_id, "douyin-watch")
             if not provider:
-                return ""
+                return "", ""
             mind = {}
             try:
                 mind = json.loads(MIND_FILE.read_text(encoding="utf-8"))
@@ -526,14 +534,15 @@ class DouyinWatch:
             prompt = (
                 "你现在闲着，想打开抖音看点东西。\n"
                 f"{hint}\n\n"
-                "想一个你现在真的想搜的词。要求：≤8 个字，像人随手输进搜索框的那种，"
-                "不要带解释、不要带标点、不要是「教程/科普」这种空泛词。\n"
-                "只输出这个词本身。"
+                "只输出一行，格式：搜索词｜我为什么现在想搜它\n"
+                "搜索词 ≤8 字，像人随手输进搜索框的那种，不要空泛词（教程/科普/推荐）。\n"
+                "由头 ≤20 字，写一个具体的念头或刚冒出来的疑问，不要写「想了解一下」这种空话。\n"
+                "不要解释格式，不要第二行。"
             )
             resp = await provider.text_chat(
                 prompt=prompt,
-                system_prompt=("你是一个有自己兴趣的个体。只回答一个搜索词，"
-                               "不超过 8 个字，不要任何多余的字。"))
+                system_prompt=("你是一个有自己兴趣的个体。只输出「词｜由头」这一行，"
+                               "不要任何多余的字。"))
             txt = ""
             v = getattr(resp, "completion_text", None)
             if v:
@@ -543,12 +552,14 @@ class DouyinWatch:
                 if chain is not None and hasattr(chain, "get_plain_text"):
                     txt = chain.get_plain_text()
             txt = (txt or "").strip().strip('"“”「」').split("\n")[0].strip()
-            txt = re.sub(r"[，。！？、,.!?]", "", txt)
+            parts = re.split(r"[|｜]", txt, maxsplit=1)
+            word = re.sub(r"[，。！？、,.!?]", "", parts[0].strip())[:8]
+            why = parts[1].strip().strip("。")[:20] if len(parts) > 1 else ""
             log_len("douyin-watch-words", txt)
-            return txt[:8]
+            return word, why
         except Exception as e:  # noqa: BLE001
             logger.warning("[douyin-watch] 想搜词失败: %s", e)
-            return ""
+            return "", ""
 
     # ---------- 看的时候心里想什么 ----------
 
@@ -569,14 +580,26 @@ class DouyinWatch:
             if not titles:
                 return ""
             kw = str(material.get("keyword") or "").strip()
-            head = (f"你刚在抖音搜「{kw}」，屏幕上这些视频：" if kw
-                    else "你刚刷了抖音推荐页，屏幕上这些视频：")
+            kw_why = str(material.get("kw_why") or "").strip()
+            if kw:
+                head = (f"你刚因为「{kw_why or '想看看这个'}」搜了「{kw}」，"
+                        "屏幕上这些视频：")
+                ask = ("看完之后，说说两件事：一，现在什么感觉（失望/被逗到/没意思/"
+                       "有点慌，说一个真有的）；二，哪一条跟你搜之前想的不一样，"
+                       "或者正好说中了你担心的那点。\n"
+                       "40~70 字，第一人称，像随手记在备忘录里。\n"
+                       "不要报「看了几条」「有没有读懂」，不要复述视频内容，"
+                       "不要客套。只输出这两句，用逗号连起来，不要分行。")
+            else:
+                head = "你刚刷了抖音推荐页，屏幕上这些视频："
+                ask = ("看完之后，挑一条说：哪个画面或哪句话戳到你了，你当时什么感觉，"
+                       "为什么是它。\n"
+                       "≤40 字，第一人称，像随手记在备忘录里；一条都不戳就只输出「-」，别硬凑。\n"
+                       "不要报「看了几条」「有没有读懂」，不要复述视频内容，不要客套。"
+                       "只输出那一句，或「-」。")
             prompt = (
                 head + "\n" + "\n".join("- " + _trim_title(t) for t in titles) + "\n\n"
-                "看完之后，你心里有没有一句话想留下？可以是对内容的看法、被戳到的感受、"
-                "或者突然想到的事，不一定要去评论区说。\n"
-                "有就写一句（≤40 字，第一人称，像随手记在备忘录里）；没有感觉就只输出「-」。\n"
-                "不要客套、不要复述视频内容、不要解释理由。只输出那一句，或「-」。"
+                + ask
             )
             resp = await provider.text_chat(
                 prompt=prompt,
@@ -590,11 +613,20 @@ class DouyinWatch:
                 chain = getattr(resp, "result_chain", None)
                 if chain is not None and hasattr(chain, "get_plain_text"):
                     txt = chain.get_plain_text()
-            txt = (txt or "").strip().split("\n")[0].strip().strip('"“”「」 ')
+            # 搜的时候要求两句（感觉 + 哪条对不上），刷的时候一句就够；
+            # 模型偶尔仍会分行，把前两行用逗号接起来，别只留第一行把"理由"丢了。
+            raw = (txt or "").strip().strip('"“”「」 ')
+            lns = [x.strip().strip('"“”「」 ').strip("，,")
+                   for x in raw.split("\n") if x.strip()]
+            if kw:
+                head_txt = "，".join([x for x in lns[:2] if x])
+            else:
+                head_txt = lns[0] if lns else ""
+            txt = head_txt.strip().rstrip("。；;，,")
             if not txt or txt in ("-", "—", "无"):
                 return ""
             log_len("douyin-watch-thought", txt)
-            return txt[:40]
+            return txt[:70 if kw else 40]
         except Exception as e:  # noqa: BLE001
             logger.warning("[douyin-watch] 记感想失败: %s", e)
             return ""
@@ -705,7 +737,18 @@ class DouyinWatch:
                      "ask_truth": "@求真核了一句"}.get(act, act)
             head = "刚刷到" if not keyword else "刚搜「%s」" % keyword
             title = str(peek.get("title") or peek.get("desc") or "")[:60]
-            msg = "%s一条：%s\n我%s：%s" % (head, title, label, text)
+            # 带上刚才那一轮记下的感受：只发"我留了条评论"像在交作业，
+            # 先说心里那句，再说手做了什么（2026-12-11）。
+            thought = ""
+            try:
+                thought = str((self._load_state().get("rounds") or [{}])[-1]
+                              .get("thought") or "").strip()
+            except Exception:  # noqa: BLE001
+                pass
+            msg = "%s一条：%s" % (head, title)
+            if thought:
+                msg += "\n心里那句：" + thought
+            msg += "\n我%s：%s" % (label, text)
             await self.sender.send(msg, single=True)
         except Exception as e:  # noqa: BLE001
             logger.warning("[douyin-watch] 分享失败: %s", e)
@@ -764,31 +807,38 @@ class DouyinWatch:
             logger.info("[douyin-watch] 今日汇报已发：%d 条 / %d 轮", sent, len(rows))
 
     def _round_line(self, r: dict) -> str:
-        """把一轮压成一句自足的话：主语 + 时间 + 做了什么 + 看到什么（≤100 字）。"""
+        """把一轮压成一句自足的话：几点、为什么打开、看到什么、心里那句。
+
+        2026-12-11 改：原来这条是「我 12:00 刷了推荐页，看到《X》，没说话」——
+        纯审计。他嫌这种报账（"重要的是她的想法与感受"）。现在：
+        · 感受（thought）是主体，放在最后，前面只给一个能立住的背景；
+        · 「没说话」这类账全砍掉，只有真留了评论才提一句；
+        · 搜的那轮要带上搜它的由头（因为___），这也是他点名要的。
+        """
         try:
             at = datetime.fromtimestamp(int(r.get("at") or 0)).strftime("%H:%M")
         except (TypeError, ValueError):
             at = "--:--"
         titles = [str(t).strip() for t in (r.get("titles") or []) if str(t).strip()]
         first = _trim_title(titles[0]) if titles else ""
-        if str(r.get("kind")) == "search":
-            head = "我 %s 搜了「%s」" % (at, str(r.get("keyword") or "").strip() or "（没记下词）")
-            body = "，刷到%s" % (f"《{first}》" if first else "（标题没认出来）")
-        else:
-            head = "我 %s 刷了推荐页" % at
-            body = "，看到%s" % (f"《{first}》" if first else "（标题没认出来）")
-        act = str(r.get("act") or "")
-        tail = {"none": "，没说话",
-                "comment": "，在下面留了句话",
-                "ask_doubao": "，@了豆包问一句",
-                "ask_truth": "，填了求证但没发"}.get(act, "")
+        kw = str(r.get("keyword") or "").strip()
+        kw_why = str(r.get("kw_why") or "").strip().strip("。")
         thought = str(r.get("thought") or "").strip()
-        line = head + body + tail
-        if thought:
-            cand = line + "，心里想：" + thought
-            if len(cand) <= 100:
-                line = cand
-        return line[:100]
+        act = str(r.get("act") or "")
+        text = str(r.get("text") or "").strip()
+
+        line = ("我 %s 搜了「%s」" % (at, kw) if kw else "我 %s 刷了会儿推荐页" % at)
+        if kw and kw_why:
+            line += "，因为" + kw_why
+        if first:
+            line += "，翻到《%s》" % first
+        line += ("。心里那句：" + thought) if thought else "。没什么特别的。"
+        if act in ("comment", "ask_doubao", "ask_truth"):
+            verb = {"comment": "在下面留了句",
+                    "ask_doubao": "@豆包问了句",
+                    "ask_truth": "填了句求证"}.get(act, "说了句")
+            line += "，顺手" + verb + ("「%s」" % text[:24] if text else "")
+        return line[:140]
 
 
     def _maybe_pause(self) -> None:
@@ -834,8 +884,10 @@ def my_day(day: str = "", limit: int = 20) -> list:
             "time": stamp.strftime("%H:%M"),
             "kind": str(r.get("kind") or ""),
             "keyword": str(r.get("keyword") or ""),
+            "kw_why": str(r.get("kw_why") or ""),
             "titles": [str(t) for t in (r.get("titles") or [])][:3],
             "act": str(r.get("act") or ""),
+            "text": str(r.get("text") or ""),
             "thought": str(r.get("thought") or ""),
         })
     return out[-max(1, min(int(limit or 20), 60)):]

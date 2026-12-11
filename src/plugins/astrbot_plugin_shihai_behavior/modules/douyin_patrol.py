@@ -230,7 +230,9 @@ class DouyinPatrol:
         return rows
 
     def _format_report(self, rows: list[dict]) -> str:
-        lines = [f"这段在评论区说了 {len(rows)} 句："]
+        # 2026-12-11：原来开头是「这段在评论区说了 N 句：」，读着像工作日志。
+        # 去掉计数，让话本身先出来。
+        lines = ["这是我这段时间在评论区留下的几句："]
         for r in rows[:REPORT_APP_MAX]:
             t = datetime.fromtimestamp(r["ts"]).strftime("%H:%M")
             if r["where"] == "own":

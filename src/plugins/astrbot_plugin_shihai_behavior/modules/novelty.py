@@ -268,3 +268,28 @@ class Novelty:
             if any(k in body for k in keys):
                 return body
         return ""
+
+    # ---------------- 此刻的现实 ----------------
+
+    def now_class(self, before: int = 45, after: int = 20) -> str:
+        """此刻正在上、或马上要上的那节课；对不上就返回空。
+
+        为什么只在这点窗口里给：他嫌她"什么时候都在做同样的事"。课表这条
+        素材只有卡在时间上才有意义——上课前四十五分钟内问一句"今天这节难不难"
+        像人，半夜三点提课表就像神经。对不上就不给，别让她硬塞。
+        """
+        now = time.localtime()
+        cur = now.tm_hour * 60 + now.tm_min
+        for row in self.today_classes():
+            m = re.match(r"(\d{2}):(\d{2})-(\d{2}):(\d{2})", row)
+            if not m:
+                continue
+            s = int(m.group(1)) * 60 + int(m.group(2))
+            e = int(m.group(3)) * 60 + int(m.group(4))
+            if s <= cur <= e:
+                return row + "（这会儿正在上）"
+            if 0 < s - cur <= before:
+                return row + f"（还有 {s - cur} 分钟开始）"
+            if 0 <= cur - e <= after:
+                return row + "（刚下课不久）"
+        return ""
