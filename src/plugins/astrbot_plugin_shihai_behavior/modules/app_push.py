@@ -94,28 +94,34 @@ def append_app_chat(item: dict, limit: int = 400) -> None:
 
 
 async def report(title: str, body: str, *, expr: str = "",
-                 fallback=None, append: bool = True) -> bool:
-    """汇报的标准出口：先推弹窗 + 记 App 聊天，推不动再按 fallback 兜底。
+                 fallback=None, append: bool = True,
+                 both: bool = False) -> bool:
+    """汇报的标准出口：先推弹窗 + 记 App 聊天，再按 fallback 决定要不要走 QQ。
 
     fallback 给的是一个 awaitable callable，比如
         lambda: self.sender.send(body, single=True)
     append=False 用在调用方自己已经写过 App 聊天记录（比如抖音巡逻的
     _write_app_chat）的场合，免得同一段文本在聊天页里出现两遍。
+    both=True 是 2026-12-11 加的晨间简报专用口径：手机弹窗和 QQ 私聊都要发，
+    不再"推得动就不走 QQ"。App 聊天记录仍然只写一次，不重复记账。
     """
     if append:
         append_app_chat({"role": "assistant", "text": body, "expr": expr,
                          "via": "app", "kind": "report"})
     global LAST_CHANNEL
-    ok = await push_notice(title, body, expr)
-    if ok:
+    app_ok = await push_notice(title, body, expr)
+    qq_ok = False
+    if fallback is not None and (both or not app_ok):
+        try:
+            qq_ok = bool(await fallback())
+        except Exception:  # noqa: BLE001 - 兜底失败也不再抛
+            qq_ok = False
+    if app_ok and qq_ok:
+        LAST_CHANNEL = "app+qq"
+    elif app_ok:
         LAST_CHANNEL = "app"
-        return True
-    if fallback is None:
-        return False
-    try:
-        got = bool(await fallback())
-        if got:
-            LAST_CHANNEL = "qq"
-        return got
-    except Exception:  # noqa: BLE001 - 兜底失败也不再抛
-        return False
+    elif qq_ok:
+        LAST_CHANNEL = "qq"
+    else:
+        LAST_CHANNEL = ""
+    return app_ok or qq_ok

@@ -292,14 +292,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             primary=str(self.config.get("primary_channel", "webchat")),
             owner_qid=self.owner_qid)
         self.sender.target_resolver = self.channels.primary_target
-        self.task_engine = TaskEngine(
-            data_dir,
-            send_text=self.sender.send,
-            sms_records_path=Path(get_astrbot_plugin_data_path()) / "shihai_sms" / "sms_records.json")
+        # 课表实例先建：快递待办的"几点下课去取"要算今天的最后一节课
+        # （2026-12-11 起不再读 task_context.json 里那个写死的 16:45）
         self._schedule = ScheduleStore(
             json_path=Path(__file__).parent / "schedule.json",
             fired_path=data_dir / "schedule_fired.json",
             watcher_interval=self.watcher_interval)
+        self.task_engine = TaskEngine(
+            data_dir,
+            send_text=self.sender.send,
+            schedule=self._schedule,
+            sms_records_path=Path(get_astrbot_plugin_data_path()) / "shihai_sms" / "sms_records.json")
         # 自主动手（内驱力）：没人说话时自己找事做，只留痕、默认不外发。
         # 见 modules/self_drive.py 顶部的三道闸说明；账本 self_ledger.jsonl。
         self._selfdrive = selfdrive_mod.SelfDrive(self, data_dir)
@@ -2868,10 +2871,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         try:
             if items:  # 只有含承诺账时才校验目标，纯课表不拦
                 ledger.guard_owner_target(self.sender.target, self.owner_qid)
-            # 2026-11-23：晨间简报走手机弹窗（悬浮球轮询 /api/notice），
-            # 推不动才退回 QQ；app_push 会同时记一条进 App 聊天记录。
+            # 2026-11-23：晨间简报走手机弹窗（悬浮球轮询 /api/notice）；
+            # 2026-12-11：改成弹窗和 QQ 私聊都发（both=True）——早上多半还没开
+            # App，只推弹窗等于没推；QQ 侧失败也不拦，避免整条简报重发。
             ok = await app_push_mod.report(
-                "晨间简报", msg,
+                "晨间简报", msg, both=True,
                 fallback=lambda m=msg: self.sender.send(m, single=True))
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[晨间简报] 发送异常: {type(e).__name__} {e}")
@@ -3769,6 +3773,15 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         title = ("明天" if is_tomorrow else "今天") + "的课："
         block = self._schedule.format_day(week, now.weekday() + 1, title=title)
         return f"第{week}周。\n{block}"
+
+    @filter.llm_tool("log_express")
+    async def log_express(self, event: AstrMessageEvent, detail: str = ""):
+        """鑫鑫口述一条快递（不是短信转发）：说「顺丰到了，取件码 5-2-108」「驿站有个我的包裹」但系统没收到短信时，用这个手动记一条取快递待办，接进未来管理与顺路提醒。
+
+        Args:
+            detail (str): 鑫鑫的原话，含承运商/取件码/驿站名称
+        """
+        return self.task_engine.create_manual(detail)
 
     @filter.llm_tool("revise_class_block")
     async def revise_class_block(self, event: AstrMessageEvent, block: str = "",

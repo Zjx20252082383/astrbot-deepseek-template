@@ -48,6 +48,19 @@ STATUS_LABELS = {
     "expired": "已过期",
 }
 
+# 自测短信的识别口径（2026-12-11）。/短信测试 用 sender=TEST；链路自检短信
+# 来自自己手机号或 10086。这些不许变成真实待办。
+TEST_SENDERS = {"TEST", "DEMO", "TEST_SENDER", "测试", "测试机"}
+TEST_MARKS = ("链路自检", "测试短信", "自测短信")
+
+
+def _is_test_record(rec: Dict[str, Any]) -> bool:
+    sender = str(rec.get("sender") or "").strip()
+    text = str(rec.get("text") or "")
+    if sender.upper() in TEST_SENDERS or sender in TEST_SENDERS:
+        return True
+    return any(mark in text for mark in TEST_MARKS)
+
 ACTIVE_STATUSES = ("pending_confirm", "awaiting_confirm", "planned",
                    "reminded", "deferred")
 
@@ -56,6 +69,11 @@ CONFIRM_RX = re.compile(
 IGNORE_RX = re.compile(r"(忽略|不用|不取|取消|算了|先不管)")
 DONE_RX = re.compile(r"(已取|取了|拿到|取到|办好了|办完|完成)")
 DEFER_RX = re.compile(r"(延后|晚点|等会|下午再|晚上再|明天再)")
+# 口述补录时从自由文本里抠取件码（"取件码 5-2-108" / "凭 8-1-302 取"）
+PICKUP_MANUAL_RE = re.compile(
+    r"(?:取件码|提货码|取货码|领件码)[码号:：\s]*([0-9A-Za-z\-]{3,15})"
+    r"|(?<![0-9A-Za-z])([0-9]{1,3}-[0-9]{1,2}-[0-9]{2,5})(?![0-9A-Za-z])"
+)
 TASK_WORD_RX = re.compile(r"(快递|取件|包裹|任务|待办|驿站|取一下)")
 
 
@@ -145,10 +163,14 @@ class TaskEngine:
         send_text: Optional[Callable[[str], Awaitable[bool]]] = None,
         sms_records_path: Optional[Path] = None,
         context_path: Optional[Path] = None,
+        schedule: Optional[Any] = None,
     ):
         self.data_dir = Path(data_dir)
         self.store = TaskStore(self.data_dir / "tasks.json")
         self.events_path = self.data_dir / "task_events.jsonl"
+        # 课表（behavior/schedule.py 的 ScheduleStore）；有就用它算今天几点下课，
+        # 没有（单测、CLI）才退回 task_context.json 里的 class_end 单值。
+        self.schedule = schedule
         self.context_path = Path(context_path) if context_path else (
             self.data_dir / "task_context.json")
         self.sms_records_path = Path(sms_records_path) if sms_records_path else None
@@ -214,6 +236,10 @@ class TaskEngine:
         created: List[Dict[str, Any]] = []
         for rec in records:
             if not isinstance(rec, dict) or not rec.get("express"):
+                continue
+            if _is_test_record(rec):
+                # 自测短信（/短信测试、10086 自检、自己手机号转发）不许长成待办，
+                # 否则"未来管理"里会堆一串同一个取件码的假任务
                 continue
             ref = str(rec.get("dedup") or hashlib.md5(
                 f"{rec.get('sender')}|{rec.get('text')}|{rec.get('ts')}".encode()).hexdigest())
@@ -290,23 +316,60 @@ class TaskEngine:
         })
         self._event(task, "transition", f"{old}→{to} {note}")
 
+    def _schedule_state(self, now: float) -> tuple:
+        """(课表是否可用, 今天最后一节课的下课时刻)。
+
+        三态要分清：
+          · 没配课表 / 课表坏了 → (False, None)，退回 task_context 的 class_end；
+          · 有课表、今天有课 → (True, 最晚那节的下课时刻)；
+          · 有课表、今天没课 → (True, None)，按"没课"排，不硬套一个下课点。
+        """
+        sch = self.schedule
+        if sch is None:
+            return False, None
+        try:
+            week = int(sch.current_week(now))
+            weekday = datetime.fromtimestamp(now).isoweekday()  # 1=周一 … 7=周日
+            courses = sch.courses_of(week, weekday) or []
+        except Exception:  # noqa: BLE001 - 课表坏了不能拦着取快递
+            return False, None
+        latest: Optional[datetime] = None
+        for course in courses:
+            try:
+                _start_hm, end_hm = sch.span(course)
+            except Exception:  # noqa: BLE001
+                continue
+            end_dt = _today_at(now, str(end_hm))
+            if end_dt and (latest is None or end_dt > latest):
+                latest = end_dt
+        return True, latest
+
     def _plan_window(self, now: float) -> Dict[str, Any]:
-        class_end = _today_at(now, str(self.context.get("class_end", "16:00")))
         close = _today_at(now, str(self.context.get("station_close", "18:00")))
         walk = max(1, int(self.context.get("walk_minutes", 8) or 8))
+        lead = max(1, int(self.context.get("remind_before_close_minutes", 90) or 90))
         now_dt = datetime.fromtimestamp(now)
-        if class_end is None or close is None:
+        if close is None:
             return {"start": now, "end": now + 2 * 3600,
                     "reason": "按当前时间安排", "immediate": True}
-        if close <= class_end:
+        if close <= now_dt:
             close += timedelta(days=1)
-        ideal_start = class_end - timedelta(minutes=10)
+
+        schedule_known, class_end = self._schedule_state(now)
+        if not schedule_known:
+            # 没接课表（单测、CLI、课表坏了）：退回手填的 class_end，别把功能整个关掉
+            class_end = _today_at(now, str(self.context.get("class_end", "16:00")))
+        if class_end is None:
+            # 今天没课：不编一个"下课时间"，改成关门前 lead 分钟起身
+            ideal_start = close - timedelta(minutes=lead)
+            basis = "今天没课"
+        else:
+            ideal_start = class_end - timedelta(minutes=10)
+            basis = f"{class_end.strftime('%H:%M')} 下课"
+
         # 理想出发时刻已经过去：这是“现在就该走”的即时单，不是提前规划
         immediate = ideal_start < now_dt
-        if immediate:
-            start_dt = now_dt + timedelta(minutes=5)
-        else:
-            start_dt = ideal_start
+        start_dt = (now_dt + timedelta(minutes=5)) if immediate else ideal_start
         if start_dt >= close:
             start_dt = close - timedelta(minutes=walk)
         start = start_dt.timestamp()
@@ -317,11 +380,15 @@ class TaskEngine:
             reason = (f"现在出发，步行 {walk} 分钟，"
                       f"约 {arrive.strftime('%H:%M')} 到，"
                       f"赶在驿站 {close.strftime('%H:%M')} 关门前")
-        else:
-            reason = (f"{class_end.strftime('%H:%M')} 下课，"
+        elif class_end is not None:
+            reason = (f"{basis}，"
                       f"驿站 {close.strftime('%H:%M')} 关门，"
                       f"步行 {walk} 分钟，"
                       f"{start_dt.strftime('%H:%M')} 出发最顺路")
+        else:
+            reason = (f"{basis}，"
+                      f"驿站 {close.strftime('%H:%M')} 关门，"
+                      f"{start_dt.strftime('%H:%M')} 去取比较从容")
         return {"start": start, "end": end, "reason": reason,
                 "immediate": immediate}
 
@@ -518,6 +585,54 @@ class TaskEngine:
         return "\n".join(lines)
 
     # ---------- 用户回执 ----------
+
+    def create_manual(self, text: str, now: Optional[float] = None,
+                      by: str = "owner") -> str:
+        """口述补录：短信链路断了，鑫鑫说"顺丰到了，取件码 5-2-108"也能记一条。
+
+        2026-12-11 加。原来只有短信这一条入路，SmsForwarder 一断，
+        "未来管理"就彻底空着。这条是兜底：需要 AsyncIO 无关、纯本地。
+        """
+        text = str(text or "").strip()
+        now = float(now or time.time())
+        if not text:
+            return '要记快递的话，把取件码或“哪家快递、放哪儿了”说清就行。'
+        m = PICKUP_MANUAL_RE.search(text)
+        pickup = ((m.group(1) or m.group(2) or "") if m else "")
+        if not pickup:
+            return "没听出取件码。再说一次，比如「顺丰，取件码 5-2-108」。"
+        carrier = "快递"
+        for name in ("顺丰", "京东", "中通", "圆通", "申通", "韵达",
+                     "邮政", "极兔", "菜鸟", "丰巢", "德邦"):
+            if name in text:
+                carrier = name
+                break
+        m_place = re.search(r"(菜鸟驿站[^，,。；;\s]*|丰巢[^，,。；;\s]*)", text)
+        place = m_place.group(1) if m_place else ""
+        ref = "manual:" + hashlib.md5(text.encode("utf-8")).hexdigest()[:16]
+        if ref in self._ingested:
+            return "这条刚才已经记过了。"
+        rec = {
+            "ts": int(now),
+            "sender": "manual",
+            "text": text,
+            "express": {
+                "carrier": carrier, "pickup": pickup, "status": "到站待取",
+                "place": place, "waybill": "", "phone_tail": "", "summary": text,
+            },
+        }
+        task = self._from_express(rec, ref)
+        if task is None:
+            return "没建成待办，稍后再说一次。"
+        task["source"]["channel"] = "manual"
+        task["source"]["from"] = "鑫鑫口述"
+        self.store.tasks.append(task)
+        self._ingested.add(ref)
+        self._event(task, "discovered", "手动记入快递（短信未到达）")
+        self.store.save()
+        return (f"记下了：取快递 {carrier}"
+                + (f" · 取件码 {pickup}" if pickup else "")
+                + "。要现在安排吗？")
 
     def handle_text(self, text: str, now: Optional[float] = None,
                     by: str = "owner") -> Optional[str]:

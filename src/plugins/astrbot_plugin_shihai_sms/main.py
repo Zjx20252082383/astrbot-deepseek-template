@@ -19,6 +19,7 @@ import json
 import os
 import random
 import re
+import socket
 import time
 from datetime import datetime
 
@@ -56,6 +57,34 @@ PHONE_TAIL_RE = re.compile(r"1[3-9]\d{9}|(1[3-9]\d)[*]{4}(\d{4})")
 
 def _now_str() -> str:
     return datetime.now().strftime("%m-%d %H:%M")
+
+
+def _local_ips() -> list[str]:
+    """本机可用于手机端填 Webhook 的 IPv4（含 Tailscale 的 100.x）。
+
+    Windows 上 getaddrinfo 常常只吐出局域网口，Tailscale 的虚拟网卡要靠读
+    ipconfig 才能捞到——手机在外网时只有那个地址能打通，所以要一起列出来。
+    """
+    ips: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except Exception:  # noqa: BLE001
+        pass
+    if os.name == "nt" and not any(ip.startswith("100.") for ip in ips):
+        try:
+            import subprocess
+            txt = subprocess.run(["ipconfig"], capture_output=True, text=True,
+                                 encoding="utf-8", errors="ignore", timeout=8).stdout
+            for m in re.finditer(r"(?<!\d)(\d{1,3}(?:\.\d{1,3}){3})(?!\d)", txt):
+                ip = m.group(1)
+                if ip.startswith("100.") and ip not in ips:
+                    ips.append(ip)
+        except Exception:  # noqa: BLE001
+            pass
+    return ips
 
 
 # 快递/普通短信上报的随机开场白：称呼鑫鑫，下面的结构化字段（取件码、单号等）
@@ -139,6 +168,11 @@ class ShihaiSmsPlugin(Star):
         self._records: list[dict] = []
         self._seen: set[str] = set()
         self._runner: web.AppRunner | None = None
+        # 2026-12-11 诊断用：入站流水 + 最近一次成功入站，用来区分
+        # "真没短信" 和 "手机端根本没打过来"（后台上一个月空窗就是这么发现的）
+        self._started_at = time.time()
+        self._last_inbound: dict = {}
+        self._inbound_count = 0
         # 短信是隐私数据，必须放 plugin_data（插件目录会随 Git 同步，绝不能让短信记录进仓库）
         try:
             from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
@@ -147,6 +181,7 @@ class ShihaiSmsPlugin(Star):
             data_dir = os.path.join(os.path.dirname(__file__), "data")
         os.makedirs(data_dir, exist_ok=True)
         self._store_path = os.path.join(data_dir, "sms_records.json")
+        self._inbound_path = os.path.join(data_dir, "inbound.jsonl")
         # 旧版数据在插件目录下：存在则搬迁（一次性迁移）
         old_path = os.path.join(os.path.dirname(__file__), "data", "sms_records.json")
         try:
@@ -220,21 +255,71 @@ class ShihaiSmsPlugin(Star):
         app.router.add_post("/sms", self._handle_sms)
         app.router.add_get("/sms", self._handle_sms)
         app.router.add_get("/ping", self._handle_ping)
+        app.router.add_get("/health", self._handle_health)
 
         async def _boot():
             self._runner = web.AppRunner(app)
             await self._runner.setup()
             site = web.TCPSite(self._runner, "0.0.0.0", self.port)
             await site.start()
-            logger.info(f"[识海信使] 短信接收服务已启动：http://0.0.0.0:{self.port}/sms")
+            logger.info(f"[识海信使] 短信接收服务已启动：http://0.0.0.0:{self.port}/sms"
+                        f"（自检 http://127.0.0.1:{self.port}/health）")
+            for ip in _local_ips():
+                logger.info(f"[识海信使] 手机端 Webhook 可尝试填：http://{ip}:{self.port}/sms")
 
         self._server_task = asyncio.ensure_future(_boot())
         self._server_task.add_done_callback(self._on_server_done)
 
-    @staticmethod
-    def _on_server_done(task: asyncio.Task):
+    def _on_server_done(self, task: asyncio.Task):
         if not task.cancelled() and task.exception():
-            logger.error(f"[识海信使] HTTP 服务启动失败: {task.exception()}（端口 {task} 可能被占用）")
+            logger.error(f"[识海信使] HTTP 服务启动失败: {task.exception()}"
+                         f"（端口 {self.port} 可能被占用）")
+
+    def _log_inbound(self, request: web.Request, result: str, sender: str = "",
+                     detail: str = "") -> None:
+        """记一条入站流水（含被拒、重复、空短信），用于判断链路是否真的打通。
+
+        不记短信正文，只记来源 IP、结果和前 4 位号码，避免把隐私写进诊断文件。
+        """
+        self._inbound_count += 1
+        row = {
+            "ts": int(time.time()),
+            "ip": str((request.headers.get("X-Forwarded-For")
+                       or request.remote or "").split(",")[0].strip()),
+            "method": request.method,
+            "result": result,
+            "sender": (sender[:4] + "***") if sender else "",
+            "detail": detail[:80],
+        }
+        if result == "ok":
+            self._last_inbound = row
+        try:
+            with open(self._inbound_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except Exception:  # noqa: BLE001 - 写不了流水也不能影响收短信
+            pass
+
+    async def _handle_health(self, request: web.Request):
+        """/health：一眼看出服务活着、收到过什么、最后一条什么时候。"""
+        last = self._last_inbound or {}
+        last_ts = float(last.get("ts") or 0)
+        return web.json_response({
+            "code": 0,
+            "msg": "ok",
+            "time": _now_str(),
+            "port": self.port,
+            "uptime_sec": int(time.time() - self._started_at),
+            "token_set": bool(self.token),
+            "records": len(self._records),
+            "express": sum(1 for r in self._records if r.get("express")),
+            "inbound_total": self._inbound_count,
+            "last_inbound_ts": last_ts,
+            "last_inbound_at": (datetime.fromtimestamp(last_ts).strftime("%Y-%m-%d %H:%M:%S")
+                                if last_ts else ""),
+            "last_inbound_from": last.get("sender", ""),
+            "last_inbound_ip": last.get("ip", ""),
+            "silent_hours": (round((time.time() - last_ts) / 3600, 1) if last_ts else None),
+        })
 
     def _check_token(self, request: web.Request, body_token: str = "") -> bool:
         if not self.token:
@@ -264,9 +349,11 @@ class ShihaiSmsPlugin(Star):
                     body_token = str(data.get("token", ""))
         except Exception as e:
             logger.warning(f"[识海信使] 解析请求失败: {e}")
+            self._log_inbound(request, "bad_request", detail=str(e))
             return web.json_response({"code": 1, "msg": "bad request"})
 
         if not self._check_token(request, body_token):
+            self._log_inbound(request, "token_denied")
             return web.json_response({"code": 2, "msg": "token 校验失败"})
 
         sender = str(data.get("from") or data.get("mobile") or data.get("address") or "").strip()
@@ -283,15 +370,20 @@ class ShihaiSmsPlugin(Star):
             ts = int(time.time())
 
         if not text:
+            self._log_inbound(request, "empty", sender)
             return web.json_response({"code": 0, "msg": "empty"})
 
         express = ExpressParser.parse(text, sender) if channel in ("sms", "") else None
         if express is None and not self.forward_all:
+            self._log_inbound(request, "skipped", sender, "非快递且未开全量转发")
             return web.json_response({"code": 0, "msg": "skipped"})
         rec = self._add_record(sender, text, ts, express)
         if rec is None:
+            self._log_inbound(request, "duplicate", sender)
             return web.json_response({"code": 0, "msg": "duplicate"})
 
+        self._log_inbound(request, "ok", sender,
+                          "express" if express else "plain")
         logger.info(f"[识海信使] 收到短信 [{channel}] from={sender}: {text[:60]}")
         try:
             await self._report(rec, express)
