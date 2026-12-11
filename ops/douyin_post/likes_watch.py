@@ -12,14 +12,48 @@
     python likes_watch.py --all --json     # 机器可读
 """
 
+import glob
+import io
+import os
 import argparse
 import json
 import re
 import subprocess
 import sys
 
-ONEBOT_BASE = "http://127.0.0.1:3000/"
-ONEBOT_TOKEN = "URp1vykUeBL8x6NoBSkI5NWrfAM8R6v2RiMeSQKuAzw"
+ONEBOT_BASE = os.environ.get("SHIHAI_ONEBOT_BASE", "http://127.0.0.1:3000/")
+
+
+def _load_onebot_token() -> str:
+    """OneBot 的 HTTP token 不进版本库：优先环境变量，其次本机协议端配置。"""
+    tok = (os.environ.get("SHIHAI_ONEBOT_TOKEN") or "").strip()
+    if tok:
+        return tok
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
+    cfg_dir = os.path.join(root, "src", "clients", "snowluma", "config")
+    for p in sorted(glob.glob(os.path.join(cfg_dir, "onebot_*.json"))):
+        try:
+            with io.open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:  # noqa: BLE001
+            continue
+        stack = [data]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                for k, v in cur.items():
+                    if str(k).lower() == "token" and isinstance(v, str) and v:
+                        return v
+                    stack.append(v)
+            elif isinstance(cur, list):
+                stack.extend(cur)
+    return ""
+
+
+ONEBOT_TOKEN = _load_onebot_token()
+if not ONEBOT_TOKEN:
+    print("缺少 OneBot token：设置 SHIHAI_ONEBOT_TOKEN 环境变量，或确认本机协议端配置存在", file=sys.stderr)
 
 ADB = r"E:\platform-tools\adb.exe"
 SERIAL = "<手机IP>:44535"
