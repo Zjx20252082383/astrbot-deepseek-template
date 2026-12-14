@@ -219,11 +219,15 @@ class SelfStudy:
             at = int(it.get("at") or 0)
             if not at or now - at > within_h * 3600:
                 continue
-            titles = [str(t).strip() for t in (it.get("titles") or []) if str(t).strip()]
-            if not titles:
+            try:
+                from .douyin_watch import item_tags
+            except Exception:  # noqa: BLE001
+                item_tags = lambda *_a, **_k: []  # noqa: E731
+            tags = item_tags(it, 4)
+            if not tags:
                 continue
             row = {"at": at, "kind": str(it.get("kind") or "feed"),
-                   "titles": titles[:4], "thought": ""}
+                   "tags": tags, "thought": ""}
             best = None
             for r in thought_rows:
                 th = str(r.get("thought") or "").strip()
@@ -246,17 +250,10 @@ class SelfStudy:
         for r in rows:
             when = time.strftime("%m-%d %H:%M", time.localtime(r["at"]))
             src = "刷推荐页（平台推的）" if r["kind"] == "feed" else "搜索页"
-            # 抖音的 title 字段其实是整段文案（带话题、换行，动辄上千字）。
-            # 原样拼进去一行就吃掉上千 token，六屏下来足够把上下文顶满。
-            # 只留开头一截做出"这是哪一条"的索引，想到什么由她自己补。
-            short = []
-            for t in r["titles"]:
-                head = str(t).replace("\n", " ").split("#")[0].strip()
-                if len(head) > 34:
-                    head = head[:34] + "…"
-                if head:
-                    short.append(head)
-            lines.append("- %s｜来源：%s｜%s" % (when, src, "；".join(short[:3]))
+            # 12-11 起 items 里只有 tags（标题原文不落地），所以这里拼的是话题词：
+            # "刷到的多是「模电」「期末」这类"。历史行由 item_tags 现场洗。
+            short = list(r.get("tags") or [])[:4]
+            lines.append("- %s｜来源：%s｜多是「%s」这类" % (when, src, "、".join(short))
                          if short else "- %s｜来源：%s" % (when, src))
             th = str(r.get("thought") or "").strip()
             if th:

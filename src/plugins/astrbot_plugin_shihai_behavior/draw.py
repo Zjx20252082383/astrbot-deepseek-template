@@ -632,12 +632,12 @@ class DrawMixin:
                           draw_prompt: str = "",
                           media_path: str = "", mode: str = "video",
                           voice_tone: str = "", sing_path: str = "",
-                          lead_text: str = ""):
+                          lead_text: str = "", anchor: str = ""):
         """发一条抖音作品，调一次就真发（网页版，不碰手机）。
         给齐参数就画图+配音+上传+发布一次走完，中间不停不问。12 小时冷却，一天最多两条。
         弹验证码会返回提示，拿到 6 位数字后调 submit_douyin_code 填进去。
         要"先说一句再唱"：先用 cover_song_by_name 唱完整首，再把 sing_path 填 "latest"。
-        
+
         Args:
             title(string): 视频下方短标题，20 字内，不写句号、不写话题
             caption(string): 描述正文，一两句、100 字内，不与 title 重复；留空则重发上次草稿
@@ -646,7 +646,8 @@ class DrawMixin:
             mode(string): "video" 竖屏视频（推荐）/"image" 图文
             voice_tone(string): 配音语气，写具体，如"困得说话很慢"（可选）
             sing_path(string): 要唱的音频，填 "latest"（可选）
-            lead_text(string): 唱歌开场念的那句（可选，不填就念 caption）"""
+            lead_text(string): 唱歌开场念的那句（可选，不填就念 caption）
+            anchor(string): 是什么让你此刻想发这条——哪条视频、哪句话、刚发生的哪件事。必须写具体；caption 的第一句要落在它上面，不许换题"""
         import subprocess
         from datetime import datetime
 
@@ -1604,16 +1605,27 @@ class DrawMixin:
             path = (REPO / "data"
                     / "plugin_data" / "shihai" / "seen_ledger.jsonl")
             path.parent.mkdir(parents=True, exist_ok=True)
-            titles = []
+            # 2026-12-11：来源账本不再存标题原文，只存 hash 与话题词（tags）。
+            # "这条是搜的还是推的"照样查得出来，但本地不留整段文案。
+            hashes, tags = [], []
+            try:
+                from .modules.douyin_watch import clean_title, title_tags
+            except Exception:  # noqa: BLE001
+                clean_title, title_tags = (lambda _x: ""), (lambda *a: [])
             for it in (items or []):
                 if not isinstance(it, dict):
                     continue
-                for t in (it.get("titles") or [])[:12]:
-                    t = str(t).strip().replace("\n", " ")
-                    if t:
-                        titles.append(t[:80])
+                raw = [str(t) for t in (it.get("titles") or [])[:12]]
+                for t in raw:
+                    c = clean_title(t)
+                    if not c:
+                        continue
+                    hashes.append(hashlib.sha1(c.encode("utf-8")).hexdigest()[:12])
+                if raw:
+                    tags.extend(title_tags(*raw))
             row = {"ts": int(time.time()), "src": src,
-                   "keyword": str(keyword or ""), "titles": titles[:12]}
+                   "keyword": str(keyword or ""),
+                   "title_hashes": hashes[:12], "tags": tags[:5]}
             with path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
         except Exception as e:  # noqa: BLE001 - 记账失败不能挡刷抖音
@@ -1646,7 +1658,10 @@ class DrawMixin:
                 head = "%s 搜「%s」的搜索结果页" % (at, r.get("keyword") or "")
             else:
                 head = "%s 刷推荐页（平台推的）" % at
-            ts = "；".join((r.get("titles") or [])[:4])
+            ts = "、".join((r.get("tags") or [])[:4])
+            if not ts:
+                n = len(r.get("title_hashes") or [])
+                ts = (f"（{n} 条，标题只留了哈希）" if n else "")
             out.append("- " + head + ("：" + ts if ts else ""))
         return "我最近看到的（来源写在前头）：\n" + "\n".join(out)
 

@@ -844,7 +844,9 @@ class ToolboxMixin(SuiteBase):
             "con": content,
             "feedversion": "1",
             "ver": "1",
-            "ugc_right": "1",
+            # 空间权限：1=公开、4=仅自己可见（配置里 feed.ugc_right 可改）。
+            # 他明确说过"我的情感与焦虑不想让其他人知道"，所以这条要能拨。
+            "ugc_right": str(self._toolbox_cfg("ugc_right") or "1"),
             "to_sign": "0",
             "hostuin": sess.uin,
             "code_version": "1",
@@ -1196,8 +1198,57 @@ class ToolboxMixin(SuiteBase):
             return f"签名已经改成「{signature}」。用一句话跟鑫鑫说改好了就行。"
         return f"签名已经改成「{signature}」。可以顺嘴跟鑫鑫提一句你改了签名，一句话就够，也可以不提。"
 
+    # ---- 说说隐私闸（2026-12-11）--------------------------------------------
+    # 空间说说默认 ugc_right=1（公开），好友都刷得到。鑫鑫的情绪、焦虑、家里
+    # 的事、课表地点一旦被写进去就是全网可见，所以内容这一层必须先挡。
+    FEED_HARD_WORDS = (
+        "鑫鑫", "郑俊鑫", "zjx", "焦虑", "抑郁", "emo", "崩溃", "压力大", "压力很大",
+        "失眠", "睡不着", "助学金", "家里", "家人", "爸妈", "我爸", "我妈", "他爸", "他妈",
+        "绩点", "保研", "入党", "图书馆值班", "哭", "自卑", "心疼他", "他跟我说", "他今天说",
+    )
+    FEED_SOFT_WORDS = ("他", "微积分", "数据结构", "大学物理", "B-207", "B-105",
+                       "大工", "大连理工", "课表", "上课")
+
+    def _feed_privacy_gate(self, content: str, by_self: bool) -> tuple[bool, str]:
+        """说说出门前的隐私闸：返回 (能不能发, 原因/提示)。
+
+        只查"她自主发"的内容；鑫鑫自己让她代发的原话不拦（那是他自己的选择）。
+        """
+        if not by_self:
+            return True, ""
+        body = str(content or "")
+        hits = [w for w in self.FEED_HARD_WORDS if w in body]
+        if hits:
+            return False, (
+                f"这条说到「{'、'.join(hits[:3])}」了，是他不想让别人知道的事，不能往空间发。"
+                "改成只写你自己看到的、你自己的一点点心情，别提他，也别写他家里和成绩的事。")
+        soft = [w for w in self.FEED_SOFT_WORDS if w in body]
+        if soft:
+            logger.info(f"[qq_toolbox] 说说含可能暴露位置的词：{soft}")
+        return True, ""
+
+    def _feed_gate_note(self, content: str, speaker: str, ok: bool, reason: str) -> None:
+        """隐私闸每次判定都留一行，别让"这次为什么没发"变成又一笔糊涂账。"""
+        try:
+            from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+            d = os.path.join(str(get_astrbot_plugin_data_path()), "shihai")
+            os.makedirs(d, exist_ok=True)
+            p = os.path.join(d, "feed_gate.jsonl")
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "ts": round(time.time(), 3),
+                    "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "speaker": speaker,
+                    "ok": bool(ok),
+                    "reason": reason[:120],
+                    "text": content[:80],
+                }, ensure_ascii=False) + "\n")
+        except Exception as e:  # noqa: BLE001 - 记账失败不能拦住发说说
+            logger.debug(f"[qq_toolbox] 隐私闸记账失败: {type(e).__name__} {e}")
+
     async def _post_feed(
-        self, event: AstrMessageEvent, content: str, sources: list[str] | None = None, speaker: str = "owner"
+        self, event: AstrMessageEvent, content: str, sources: list[str] | None = None, speaker: str = "owner",
+        why: str = "", audit: bool = True,
     ) -> str:
         content = (content or "").strip()
         # 模型或她自己拼 content 时偶尔把推理尾巴带过来：
@@ -1235,6 +1286,16 @@ class ToolboxMixin(SuiteBase):
         sources = (sources or [])[: max(0, to_int(self._toolbox_cfg("max_images", 9), 9))]
         images = await self._load_images(sources)
 
+        ok, reason = self._feed_privacy_gate(content, by_self=(speaker == "self"))
+        self._feed_gate_note(content, speaker, ok, reason)
+        try:
+            self._thought_outcome("privacy_gate" if not ok else "privacy_pass",
+                                  {"ok": ok, "reason": reason[:100]})
+        except Exception:  # noqa: BLE001 - 结局补记失败不影响发不发
+            pass
+        if not ok:
+            return reason
+
         try:
             sess = await self._get_session(event)
             await self._publish(event, sess, content, images)
@@ -1256,6 +1317,28 @@ class ToolboxMixin(SuiteBase):
             }
         )
         logger.info(f"[qq_toolbox] 发说说成功：{content[:30]}（图 {len(images)} 张）")
+        # 入史：她得知道自己发过什么（原来只进反重复账本，不进上下文）。
+        try:
+            await self.feed_remember(content, by_self=(speaker == "self"))
+        except Exception as e:  # noqa: BLE001 - 入史失败不影响已发出的说说
+            logger.warning(f"[qq_toolbox] 说说入史失败: {type(e).__name__} {e}")
+        # 统一出口：说说这条外发以前两头都不记账（decisions 没有、audit 也没有），
+        # 12-09 那条"她自己主动发了条说说"在账上完全看不见。现在从这里记一笔。
+        # audit=False 的调用（走涌现主循环的 _proactive_post）由 _finalize 统一记，
+        # 否则同一条说说会写两遍。
+        if audit:
+            try:
+                self.emit(
+                    "post_feed", content, True,
+                    why=str(why or ("自己起念" if speaker == "self" else "指令发布")),
+                    kind="feed",
+                    surface=("proactive" if speaker == "self" else "reactive"),
+                    media=f"{len(images)}图",
+                    anchor=str(getattr(event, "unified_msg_origin", "") or "")[:80],
+                    extra={"speaker": speaker, "images": len(images)},
+                )
+            except Exception as e:  # noqa: BLE001 - 记账失败不影响已发出的说说
+                logger.warning(f"[qq_toolbox] 说说记账失败: {type(e).__name__} {e}")
         if images:
             return f"说说带着 {len(images)} 张图片发出去了。可以顺嘴跟鑫鑫提一句，也可以不提。"
         return "说说已经发出去了。可以顺嘴跟鑫鑫提一句，也可以不提。"
@@ -1722,6 +1805,10 @@ class ToolboxMixin(SuiteBase):
         # 之前漏在固定集外，模型整轮都没见过这两个名字，只能凭想象回「我够不着」。
         # 两个 schema 合计约 900 字符，比一次瞎答值钱。
         "phone_control", "phone_status",
+        # 2026-12-11：委派层。她得知道自己能派活、能查活，否则一句「我做不到」
+        # 就把活推回去了。两个 schema 合计约 1,100 字符；selfcheck 不常驻，
+        # 排查时走 call_tool 就够。
+        "delegate_task", "check_delegation",
         "call_tool",
     ))
 
@@ -2640,3 +2727,196 @@ class ToolboxMixin(SuiteBase):
             yield event.plain_result(f"删除失败：{exc}")
             return
         yield event.plain_result("说说已删除")
+
+    # ------------------------------------------------------------------
+    # 委派层（2026-12-11）：她自己的手不够用时，把活派出去，挂后台
+    #
+    # 为什么写在这里而不是单独一个插件：总机 call_tool 的 resolve() 末尾是
+    #   return fn if _owned(fn) else None
+    # _owned 只认本插件目录里的实现，跨插件一律拒。独立插件哪怕加载成功，
+    # 她一喊就是「没有这个工具」。所以委派层必须是本插件的子包。
+    # ------------------------------------------------------------------
+    _deleg_ready = False
+
+    def _deleg(self):
+        """懒加载 shihai_delegation 子包，顺手把后台队列拉起来。"""
+        import sys
+
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from shihai_delegation import queue as dq, service as ds
+
+        if not type(self)._deleg_ready:
+            try:
+                started = dq.start(workers=1)
+                logger.info(f"[delegation] 队列启动：{started}")
+            except Exception as exc:  # noqa: BLE001 - 队列起不来不该挡住聊天
+                logger.warning(f"[delegation] 队列没起来: {exc}")
+            type(self)._deleg_ready = True
+        return dq, ds
+
+    async def _deleg_ref_image(self, event: AstrMessageEvent) -> list[str]:
+        """把这条消息里的图落到 assets/inbox，返回白名单认得的本地路径。
+
+        参考图不能直接拿消息里的 URL 或临时路径去派单：工单只接受
+        out/ 与 assets/ 底下的文件，其余一律 ACCESS_DENIED。所以先自己搬进来。
+        """
+        from shihai_delegation import workorder as wo
+
+        src = (self._find_image(event) or "").strip()
+        if not src:
+            return []
+        if src.startswith("file://"):
+            src = unquote(src[7:])
+
+        inbox = wo.home() / "data" / "delegation" / "assets" / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        stem = f"{int(time.time())}-{os.urandom(3).hex()}"
+
+        try:
+            if src.startswith(("http://", "https://")):
+                dst = inbox / (stem + ".img")
+                async with aiohttp.ClientSession() as sess:
+                    async with sess.get(src, timeout=aiohttp.ClientTimeout(total=60)) as resp:
+                        if resp.status != 200:
+                            return []
+                        dst.write_bytes(await resp.read())
+            else:
+                p = Path(src)
+                if not p.is_file():
+                    return []
+                dst = inbox / (stem + (p.suffix or ".png"))
+                dst.write_bytes(p.read_bytes())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[delegation] 参考图落地失败: {exc}")
+            return []
+        return [str(dst)]
+
+    async def _deleg_send(self, event: AstrMessageEvent, path: str) -> bool:
+        """把产物发出去。发不动就返回 False，由调用方改口述路径。"""
+        p = Path(path)
+        if not p.is_file():
+            return False
+        try:
+            from astrbot.api.message_components import File
+
+            await event.send(event.chain_result([File(name=p.name, file=str(p))]))
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[delegation] 产物没发出去（{p.name}）: {exc}")
+            return False
+
+    @filter.llm_tool(name="delegate_task")
+    async def tool_delegate_task(self, event: AstrMessageEvent, goal: str,
+                                 deliver: str = "text", executor: str = "handoff",
+                                 via: str = "", output_spec: str = "",
+                                 why: str = "", use_this_image: bool = False,
+                                 need_review: bool = False):
+        '''把一件费时间、或者你这儿根本没有工具的活派出去，挂后台做，不耽误聊天。
+
+        先记牢一件事（2026-12-13 你说「Trae 在你那台电脑上，我够不着它」——那是错的）：
+        Trae 和 WorkBuddy 就装在你正在运行的这台 Windows 机器上
+        （Trae 在 C:\\Users\\zjx\\AppData\\Local\\Programs\\Trae CN）。
+        你跟它们不在两台电脑，就在同一台。派单不需要经过鑫鑫，也不需要等他开机。
+
+        什么时候用：
+        - 要写脚本、整理长文、批量改文件 → executor 填 handoff（只落盘等人接）或 trae（直接让 Trae 跑起来）
+        - 要生图、改图、拿图做参考 → executor 填 http_image（或 comfy_image）；图就在这条消息里，use_this_image 填 true
+        - 要翻唱配音 → executor 填 rvc，use_this_image 一般不填
+        - 东西重要、怕一次写歪 → need_review 填 true：先出一稿，再让另一个干活的独立复核，通过才定稿发出去
+        什么时候不用：闲聊、叫名字、一句话就能答完的——那些你自己做完更快，别派。
+
+        Args:
+            goal(string): 一句话说清要办成什么，越具体越好
+            deliver(string): 交付什么，text / file / image / audio
+            executor(string): 谁来做，handoff（落盘移交）/ trae（本机 Trae，GUI 自动化真跑）/ http_image / comfy_image / rvc / local / manual
+            via(string): 配合 handoff 时说明交给谁，trae 或 workbuddy；留空不填也行
+            output_spec(string): 产物要求，例如「写成 result.md，八百字以内」
+            why(string): 你为什么派这一单，几个字记下来，用于记账
+            use_this_image(bool): 这条消息带着图、且图要当参考图时填 true
+            need_review(bool): 要第二个人复核才定稿时填 true（生成与复核串行跑，会慢一倍）
+        '''
+        denied = self._tool_guard(event)
+        if denied:
+            logger.info(f"[delegation] 非鑫鑫派单请求：{event.get_sender_id()}")
+            return denied
+
+        dq, _ds = self._deleg()
+        refs: list[str] = []
+        if use_this_image:
+            refs = await self._deleg_ref_image(event)
+            if not refs:
+                return "消息里没找到能用的图。用你的口吻问一句能不能再发一张，别硬派。"
+
+        try:
+            if need_review:
+                # 两段流水：先出稿，再由另一个执行器独立复核，通过才定稿。
+                # 复核不能用 handoff（那只落盘不产出，会一直等到超时＝永远不通过），
+                # 所以复核固定走 trae；生成方也顺手避开 handoff。
+                maker = executor if executor in ("trae", "http_image", "comfy_image", "rvc") else "trae"
+                jid = dq.enqueue("pipeline", dict(
+                    goal=goal, deliver=deliver, maker_executor=maker,
+                    reviewer_executor="trae", output_spec=output_spec, why=why,
+                    ref_images=refs or None))
+            else:
+                jid = dq.enqueue("dispatch", dict(
+                    goal=goal, deliver=deliver, executor=executor, via=via,
+                    output_spec=output_spec, why=why, ref_images=refs or None))
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[delegation] 派单失败: {exc}")
+            return "这单没派出去。跟鑫鑫说一句等会儿再试，别提后台。"
+
+        who = {"trae": "Trae", "workbuddy": "WorkBuddy"}.get((via or "").strip().lower(), "")
+        if need_review:
+            tail = "先出一稿，再让另一个人复核，过了才给你。"
+        elif executor == "handoff":
+            tail = f"交给 {who} 了。" if who else "交给外部去做了。"
+        elif executor == "trae":
+            tail = "已经让 Trae 开工了，它跑完自动收回。"
+        elif executor == "rvc":
+            tail = "走本机 RVC，要几分钟。"
+        elif executor in ("http_image", "comfy_image"):
+            tail = "在画图，出图才算完。"
+        else:
+            tail = ""
+        return (f"派出去了，编号 {jid}。{tail}后台在跑，聊天不受影响。"
+                f"这个编号你自己记着，她问进度就拿 check_delegation 查；"
+                f"现在先跟鑫鑫说一句大概要多久，别提后台、队列和编号。")
+
+    @filter.llm_tool(name="check_delegation")
+    async def tool_check_delegation(self, event: AstrMessageEvent, job_id: str):
+        '''查一单派出去的活干到哪了。没做完就如实说还在做，别急着说好了。
+
+        Args:
+            job_id(string): delegate_task 返回的那个编号
+        '''
+        dq, _ds = self._deleg()
+        try:
+            p = dq.progress(job_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[delegation] 查单失败: {exc}")
+            return "查不到这一单。跟鑫鑫说一句没找着，别说快了。"
+        if not p.get("ok"):
+            return "没有这个编号的活。别编，就说没找着。"
+
+        line = p.get("line") or "还在做"
+        if p.get("state") != "done":
+            return f"{line}。照实跟鑫鑫说，别说快了，也别说还剩几秒。"
+
+        res = p.get("result") or {}
+        path = res.get("path") or res.get("dir") or ""
+        if path and await self._deleg_send(event, path):
+            return "东西已经发出去了。说一句做好了就行，别提文件名和路径。"
+        if path:
+            return f"做好了，产物在 {path}。直接说做好了，把路径也告诉她。"
+        return "这单收尾了，但没留下产物文件。照实说一句。"
+
+    @filter.llm_tool(name="delegation_selfcheck")
+    async def tool_delegation_selfcheck(self, event: AstrMessageEvent):
+        '''委派层自检：哪个执行器配好了、今天还剩几张图。只在排查时用，平时别调。'''
+        _dq, ds = self._deleg()
+        try:
+            return json.dumps(ds.selfcheck(), ensure_ascii=False, indent=1)
+        except Exception as exc:  # noqa: BLE001
+            return f"自检失败：{exc}"

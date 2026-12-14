@@ -23,6 +23,7 @@ from .ego import EgoRegulator, RHO
 from .emotion import EmotionField, LAMBDA_TYPE
 from .goals import goal_drift
 from .graph import DEICTIC_KEYWORDS, MemoryGraph, _extract_keywords
+from . import params as theta_params
 from .relationship import RelationshipMap
 from .state import (DEFAULT_GOALS, DEFAULT_PSI, DEFAULT_THETA, EMOTION_DIMS,
                     MindState, clamp)
@@ -157,6 +158,14 @@ class MindEngine:
         self.delta_delay = clamp(float(cfg.get("delta_delay", 1.0)), 0.0, 2.0)
         self.care_after_hours = clamp(float(cfg.get("care_after_hours", 12)), 0.1, 168.0)
         self._last_tick_at: float = time.time()
+        # θ 覆盖层：state 同目录下的 params.json 存在则热应用。
+        # 不改插件配置（那要重启），每 tick 只看 mtime，变了才读。
+        self._theta_dir = os.path.dirname(state_path) or "."
+        self._theta_mtime = 0.0
+        try:
+            self._theta_mtime = theta_params.reload_if_changed(self, 0.0)
+        except Exception as exc:  # 参数层永远不许把主循环带死
+            logger.warning("[θ] 首次加载跳过：%s", exc)
         self._last_recall: List[Tuple[str, float]] = []
         self._last_recall_at: float = 0.0
         self._last_self_expression_at: float = 0.0
@@ -274,6 +283,39 @@ class MindEngine:
             "e": {d: round(v, 3) for d, v in self.state.e.items()},
         }
 
+    # ---------- 开火判定审计（2026-12-11 加） ----------
+
+    def _log_fire_eval(self, kind: str, u: float, thr: float,
+                       extra: Optional[Dict[str, Any]] = None) -> None:
+        """每次开火评估都留一行：越线没有、差多少、卡在哪一道闸。
+
+        此前这里一行日志都不写——"她为什么没开口"在系统里完全不可查，
+        只能在 decisions.jsonl 里看到放行的那一次（12-02 之后连这个都没有）。
+        同类 under 20 分钟内不重复写，避免心跳把账本刷成噪音。
+        """
+        try:
+            now = time.time()
+            last = getattr(self, "_fire_eval_last", None)
+            if (kind == "under" and last and last[0] == "under"
+                    and now - float(last[1]) < 1200):
+                return
+            self._fire_eval_last = (kind, now)
+            base = os.path.dirname(os.path.abspath(self.state.path))
+            p = os.path.join(base, "fire_eval.jsonl")
+            rec = {
+                "ts": round(now, 1),
+                "t": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+                "kind": kind,
+                "u": round(float(u), 3),
+                "thr": round(float(thr), 3),
+                "gap": round(float(u) - float(thr), 3),
+            }
+            rec.update(extra or {})
+            with open(p, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception as e:  # noqa: BLE001 - 审计绝不影响心跳
+            logger.debug(f"[mind] 开火评估落盘失败: {type(e).__name__} {e}")
+
     # ---------- 心跳 tick（回路A/D 的推进器） ----------
 
     def tick(self, now: float = 0.0, proactive_enabled: bool = False,
@@ -281,6 +323,10 @@ class MindEngine:
         """每 tick_seconds 调一次。念头攒满时写 state.fire_pending，
         由行为插件（shihai_behavior）取走并执行——核心不决定说什么。"""
         now = now or time.time()
+        try:
+            self._theta_mtime = theta_params.reload_if_changed(self, self._theta_mtime)
+        except Exception as exc:
+            logger.debug("[θ] 热加载跳过：%s", exc)
         dt_h = clamp((now - self._last_tick_at) / 3600.0, 0.0, 6.0)
         self._last_tick_at = now
         if dt_h <= 0:
@@ -333,16 +379,16 @@ class MindEngine:
                 self.state.streak_gate,
                 min(float(self.adapt.threshold_max),
                     float(self.urge.urge_ceiling) - 0.01))
+            # r_delay 抬升判定阈值（§5.10b：FIRE ← FIRE + δ·r_delay）
+            # 有效阈值永远不能顶到念头天花板：urge_ceiling=3.0 而
+            # threshold_max=3.5 时，u 被钳在 3.0 就永远跨不过 3.5，
+            # 会形成"越攒越沉默"的死锁。留 0.01 的余量保证高位可开口。
+            ceiling = float(self.urge.urge_ceiling)
+            eff_thr = min(
+                self.adapt.threshold_effective(self.state)
+                + self.delta_delay * self._pending_r_delay(),
+                ceiling - 0.01)
             if over:
-                # r_delay 抬升判定阈值（§5.10b：FIRE ← FIRE + δ·r_delay）
-                # 有效阈值永远不能顶到念头天花板：urge_ceiling=3.0 而
-                # threshold_max=3.5 时，u 被钳在 3.0 就永远跨不过 3.5，
-                # 会形成"越攒越沉默"的死锁。留 0.01 的余量保证高位可开口。
-                ceiling = float(self.urge.urge_ceiling)
-                eff_thr = min(
-                    self.adapt.threshold_effective(self.state)
-                    + self.delta_delay * self._pending_r_delay(),
-                    ceiling - 0.01)
                 over = self.state.urge > eff_thr  # 严格大于（论文口径）
             if over:
                 r_top1 = self._last_recall[0][1] if self._last_recall else 0.0
@@ -370,9 +416,31 @@ class MindEngine:
                 if self.ego_enabled and decision.r_release <= self.ego.rho:
                     # 自我不许可：displacement → 替代行为（内部消化，绝不对外发送）；
                     # 其余防御 + §17 回流（可选）→ 记审计轨迹。u 不清零（§5.10 转移规则）
+                    self._log_fire_eval(
+                        "ego_block", self.state.urge, eff_thr,
+                        {"r_release": round(float(decision.r_release), 3),
+                         "rho": round(float(self.ego.rho), 3),
+                         "branch": str(decision.branch or "")})
                     self._ego_intervene(decision, r_top1, now)
                 else:
+                    self._log_fire_eval(
+                        "fire", self.state.urge, eff_thr,
+                        {"r_release": round(float(decision.r_release), 3),
+                         "rho": round(float(self.ego.rho), 3)})
                     self._emit_fire_pending(now)
+            else:
+                # 没越线也记一笔：这一行就是"忍住了"的证据，漏斗最上面那层。
+                self._log_fire_eval(
+                    "under", self.state.urge, eff_thr,
+                    {"streak_gate": round(float(self.state.streak_gate), 3),
+                     "r_delay": round(float(self._pending_r_delay()), 3)})
+        elif proactive_enabled:
+            # 卡在抑制窗口或还有一次待发：也说清楚卡在哪，别让它变成黑箱。
+            kind = "suppressed" if suppressed else "pending"
+            self._log_fire_eval(
+                kind, self.state.urge, float(self.state.theta["fire_threshold"]),
+                {"suppress_left_h": round(max(0.0, self.state.suppress_until - now)
+                                          / 3600.0, 2) if suppressed else 0.0})
         self.state.save()
         self.graph.save()
 

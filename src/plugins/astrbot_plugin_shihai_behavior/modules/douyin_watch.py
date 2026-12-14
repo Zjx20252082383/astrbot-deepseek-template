@@ -39,6 +39,7 @@ except ImportError:  # 直接以 modules 为顶层包运行（CLI/自测）
     from _paths import REPO
 
 import asyncio
+import hashlib
 import json
 import os
 import random
@@ -49,6 +50,10 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
+
+# 外部素材的落地规则在 .title_clean 里（纯函数、可单测、不依赖 astrbot）。
+from .title_clean import clean_title, item_hint, item_tags, title_tags
+
 
 from astrbot.api import logger
 
@@ -334,8 +339,8 @@ class DouyinWatch:
             "at": int(time.time()), "kind": kind,
             "keyword": str(material.get("keyword") or ""),
             "kw_why": str(material.get("kw_why") or ""),
-            "titles": [str(t)[:60] for t in
-                       ((material.get("screen") or {}).get("titles") or [])][:4],
+            "tags": list((material.get("screen") or {}).get("tags") or [])[:5],
+            "title_n": int((material.get("screen") or {}).get("title_n") or 0),
             "act": "", "text": "", "reason": "",
         })
         st["rounds"] = (st.get("rounds") or [])[-200:]
@@ -353,7 +358,7 @@ class DouyinWatch:
             st.setdefault("notes", []).append({
                 "at": int(time.time()), "kind": kind,
                 "keyword": str(material.get("keyword") or ""),
-                "title": ((material.get("screen") or {}).get("titles") or [""])[0],
+                "tags": list((material.get("screen") or {}).get("tags") or [])[:5],
                 "thought": thought,
             })
             st["notes"] = (st.get("notes") or [])[-200:]
@@ -484,6 +489,16 @@ class DouyinWatch:
     @staticmethod
     def _screen_entry(sc: dict) -> dict:
         look = sc.get("look") or {}
+        raw_titles = [str(t) for t in (sc.get("titles") or [])][:12]
+        # 清洗 → 只留 hash 与长度。正文不落地（见文件顶部三条规则）。
+        hashes = []
+        for t in raw_titles:
+            c = clean_title(t)
+            if not c:
+                continue
+            hashes.append({"h": hashlib.sha1(c.encode("utf-8")).hexdigest()[:12],
+                           "n": len(c)})
+        tags = title_tags(*raw_titles) if raw_titles else []
         return {
             "at": int(time.time()),
             "kind": "feed" if not sc.get("by_tab") else "search",
@@ -491,7 +506,11 @@ class DouyinWatch:
             "ids": [str(x) for x in (sc.get("ids") or [])][:12],
             # DOM 抓的标题优先：OCR 对浅灰字压白底识别率极低（实测一屏 9 个
             # 视频一个标题都没认出），标题必须走 DOM。
-            "titles": [str(t) for t in (sc.get("titles") or [])][:12],
+            # 2026-12-11：只存 title_hashes（sha1 前 12 位 + 长度）与 tags，
+            # 不再存 titles 原文。
+            "title_hashes": hashes[:12],
+            "title_n": len(hashes),
+            "tags": tags,
             # texts 也留着：OCR 能认出的东西（高对比度字幕、弹窗警示）有时比标题有用。
             "texts": [str(t) for t in (look.get("texts") or [])][:80],
         }
@@ -536,7 +555,11 @@ class DouyinWatch:
                 f"{hint}\n\n"
                 "只输出一行，格式：搜索词｜我为什么现在想搜它\n"
                 "搜索词 ≤8 字，像人随手输进搜索框的那种，不要空泛词（教程/科普/推荐）。\n"
-                "由头 ≤20 字，写一个具体的念头或刚冒出来的疑问，不要写「想了解一下」这种空话。\n"
+                "由头 ≤20 字，只能写这两种：一，从上面「在意的」里读出来的念头；"
+                "二，留空（写成「搜索词｜」）。\n"
+                "不许编人物、不许编事件：不许出现「妈/爸/舍友/朋友/同学跟我说」"
+                "「刚才看到谁谁」「谁发了语音」「谁问我」这类你没有经历过的事。"
+                "上面没给你的，就是没有，宁可不写。\n"
                 "不要解释格式，不要第二行。"
             )
             resp = await provider.text_chat(
@@ -574,22 +597,29 @@ class DouyinWatch:
             provider = pick_provider(self.context, self.bg_provider_id, "douyin-watch")
             if not provider:
                 return ""
-            titles = [str(t).strip() for t in
-                      ((material.get("screen") or {}).get("titles") or [])
-                      if str(t).strip()][:6]
-            if not titles:
+            screen = material.get("screen") or {}
+            # 落盘侧只存 tags/hash，所以给模型的素材也从 tags + 当次 peek 拼，
+            # 不再依赖已不存在的 titles 原文。
+            tags = item_tags(screen, 6)
+            peek = material.get("peek") or {}
+            pt = clean_title(peek.get("title") or "")
+            clue = []
+            if tags:
+                clue.append("屏幕上这些视频的话题：" + "、".join(tags))
+            if pt:
+                clue.append("你点进去的那条讲的是：" + pt)
+            if not clue:
                 return ""
             kw = str(material.get("keyword") or "").strip()
             kw_why = str(material.get("kw_why") or "").strip()
             if kw:
                 head = (f"你刚因为「{kw_why or '想看看这个'}」搜了「{kw}」，"
                         "屏幕上这些视频：")
-                ask = ("看完之后，说说两件事：一，现在什么感觉（失望/被逗到/没意思/"
-                       "有点慌，说一个真有的）；二，哪一条跟你搜之前想的不一样，"
-                       "或者正好说中了你担心的那点。\n"
-                       "40~70 字，第一人称，像随手记在备忘录里。\n"
-                       "不要报「看了几条」「有没有读懂」，不要复述视频内容，"
-                       "不要客套。只输出这两句，用逗号连起来，不要分行。")
+                ask = ("看完之后只说自己此刻的感觉：有点烦／被逗到／没意思／有点慌，"
+                       "挑一个真有的，再用半句说为什么，两句用逗号连着说。\n"
+                       "≤45 字，第一人称，像随手记在备忘录里。\n"
+                       "不要报「看了几条」「有没有读懂」，不要复述视频内容，不要客套，"
+                       "不要用「心里那句」「因为」开头。没感觉就只输出「-」，别硬凑。")
             else:
                 head = "你刚刷了抖音推荐页，屏幕上这些视频："
                 ask = ("看完之后，挑一条说：哪个画面或哪句话戳到你了，你当时什么感觉，"
@@ -597,10 +627,7 @@ class DouyinWatch:
                        "≤40 字，第一人称，像随手记在备忘录里；一条都不戳就只输出「-」，别硬凑。\n"
                        "不要报「看了几条」「有没有读懂」，不要复述视频内容，不要客套。"
                        "只输出那一句，或「-」。")
-            prompt = (
-                head + "\n" + "\n".join("- " + _trim_title(t) for t in titles) + "\n\n"
-                + ask
-            )
+            prompt = head + "\n" + "\n".join("- " + c for c in clue) + "\n\n" + ask
             resp = await provider.text_chat(
                 prompt=prompt,
                 system_prompt=("你是一个有自己感受的人，话说得短、具体。"
@@ -626,7 +653,7 @@ class DouyinWatch:
             if not txt or txt in ("-", "—", "无"):
                 return ""
             log_len("douyin-watch-thought", txt)
-            return txt[:70 if kw else 40]
+            return txt[:45 if kw else 40]
         except Exception as e:  # noqa: BLE001
             logger.warning("[douyin-watch] 记感想失败: %s", e)
             return ""
@@ -819,8 +846,8 @@ class DouyinWatch:
             at = datetime.fromtimestamp(int(r.get("at") or 0)).strftime("%H:%M")
         except (TypeError, ValueError):
             at = "--:--"
-        titles = [str(t).strip() for t in (r.get("titles") or []) if str(t).strip()]
-        first = _trim_title(titles[0]) if titles else ""
+        # 12-11 起 rounds 只存 tags（标题原文不落地）；历史行里的 titles 现场洗。
+        tags = item_tags(r, 4)
         kw = str(r.get("keyword") or "").strip()
         kw_why = str(r.get("kw_why") or "").strip().strip("。")
         thought = str(r.get("thought") or "").strip()
@@ -829,10 +856,20 @@ class DouyinWatch:
 
         line = ("我 %s 搜了「%s」" % (at, kw) if kw else "我 %s 刷了会儿推荐页" % at)
         if kw and kw_why:
-            line += "，因为" + kw_why
-        if first:
-            line += "，翻到《%s》" % first
-        line += ("。心里那句：" + thought) if thought else "。没什么特别的。"
+            # 2026-12-14：由头不再用「因为__」这种从句挂上去。原样接在后面，
+            # 像人说话，而不是填一张表。
+            line += "，" + kw_why
+        if tags:
+            line += "。刷到的多是「%s」这类" % "、".join(tags[:2])
+        else:
+            line += "。"
+        if thought:
+            # 模型偶尔会自己学着写「心里那句：」，那是被旧模板带出来的腔调，
+            # 剥掉；thought 本身就是一句自足的话，直接接在句号后面。
+            thought = re.sub(r"^(心里那句[：:]\s*|因为)", "", thought).strip()
+            line += thought if thought else "没什么特别的。"
+        else:
+            line += "没什么特别的。"
         if act in ("comment", "ask_doubao", "ask_truth"):
             verb = {"comment": "在下面留了句",
                     "ask_doubao": "@豆包问了句",
@@ -885,7 +922,7 @@ def my_day(day: str = "", limit: int = 20) -> list:
             "kind": str(r.get("kind") or ""),
             "keyword": str(r.get("keyword") or ""),
             "kw_why": str(r.get("kw_why") or ""),
-            "titles": [str(t) for t in (r.get("titles") or [])][:3],
+            "tags": item_tags(r, 5),
             "act": str(r.get("act") or ""),
             "text": str(r.get("text") or ""),
             "thought": str(r.get("thought") or ""),
@@ -922,35 +959,37 @@ def recent_block(max_chars: int = 260) -> str:
     if time.time() - at > 48 * 3600:      # 超过两天就不提了，免得说"我刚看到"却是前天
         return ""
 
-    # 优先用 DOM 抓的标题（准），没有才退回 OCR 筛字（对标题基本无效）
-    picked = [str(t).strip().replace("\n", " ")
-              for t in (last.get("titles") or []) if str(t).strip()]
-    if not picked:
-        tagged, plain = [], []
-        for t in (last.get("texts") or []):
-            s = t.strip().replace("\n", " ")
-            if len(s) < 6 or len(s) > 40:
-                continue
-            if any(noise in s for noise in _UI_NOISE):
-                continue
-            if not any("\u4e00" <= ch <= "\u9fff" for ch in s):
-                continue
-            # 点赞数/播放量/时长：12.7万、1.4亿、3.2w、03:57、2026-11-11 17:30
-            numlike = s
-            for token in ("万", "亿", "w", "W", "k", "K", ".", ",", "+", "次", "赞", ":", "-", " "):
-                numlike = numlike.replace(token, "")
-            if numlike.isdigit():
-                continue
-            (tagged if "#" in s else plain).append(s)
-        picked = tagged[:4] + plain[:4]
-
-    if not picked:
-        return ""
+    # 新记录只留 tags（标题原文不落地），所以这里优先用 tags 拼"屏幕上是什么"；
+    # 12-11 之前的历史 items 还有 titles 原文，现场洗一遍当兜底。
+    tags = item_tags(last, 6)
     body = ""
-    for w in picked[:6]:
-        if body and len(body) + len(w) + 1 > max_chars:
-            break
-        body = (body + "；" + w) if body else w
+    if tags:
+        body = "、".join(tags)
+    else:
+        picked = [w for w in (clean_title(t) for t in (last.get("titles") or [])) if w]
+        if not picked:
+            tagged, plain = [], []
+            for t in (last.get("texts") or []):
+                s = t.strip().replace("\n", " ")
+                if len(s) < 6 or len(s) > 40:
+                    continue
+                if any(noise in s for noise in _UI_NOISE):
+                    continue
+                if not any("\u4e00" <= ch <= "\u9fff" for ch in s):
+                    continue
+                # 点赞数/播放量/时长：12.7万、1.4亿、3.2w、03:57、2026-11-11 17:30
+                numlike = s
+                for token in ("万", "亿", "w", "W", "k", "K", ".", ",", "+", "次", "赞", ":", "-", " "):
+                    numlike = numlike.replace(token, "")
+                if numlike.isdigit():
+                    continue
+                (tagged if "#" in s else plain).append(s)
+            picked = tagged[:4] + plain[:4]
+        for w in picked[:6]:
+            if body and len(body) + len(w) + 1 > max_chars:
+                break
+            body = (body + "；" + w) if body else w
+
     if not body:
         return ""
 

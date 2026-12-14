@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'audit_page.dart';
 import 'curve_page.dart';
 import 'fleet_page.dart';
 import 'future_page.dart';
@@ -123,6 +124,13 @@ class _SettingsPageState extends State<SettingsPage> {
             '日志',
             'astrbot.log 实时跟读，按级别筛选、按关键词过滤，长按复制一行',
             LogsPage(base: widget.base),
+          ),
+          _divider(),
+          _navTile(
+            Icons.assignment_outlined,
+            '审计看板',
+            '念头流（system 全文）· 开口漏斗 · 日常格栅 · 题材热力 · SNF 双栏 · 三本账对账 · Q 表与隐私闸',
+            AuditPage(base: widget.base),
           ),
         ]),
         _section('管理', [
