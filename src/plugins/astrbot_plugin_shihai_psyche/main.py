@@ -39,6 +39,10 @@ PSYCHE_PARAMS = {
 # psyche.theta 键 → ψ/θ 映射
 _THETA_KEY = {"eff": "eff", "att": "send_threshold", "tantrum": "tantrum_threshold"}
 
+# 核心插件的 PARAM_META 用 send_threshold / tantrum_threshold 这两个名字，
+# 本模块内部叫 att / tantrum。set_param 两边都收，免得调用方记两套。
+_CORE_ALIAS = {"send_threshold": "att", "tantrum_threshold": "tantrum"}
+
 
 @register(
     PLUGIN_NAME,
@@ -58,6 +62,30 @@ class PsychePlugin(Star):
 
     def _flush(self):
         profile.save_state(self.state_path, self.state)
+
+    def set_param(self, key: str, value: float) -> float:
+        """供核心插件（astrbot_plugin_shihai）调用的统一写入口。
+
+        2026-12-14 移植自队友 fix/personality-tuning：原来核心侧调 ψ/eff/阈值时
+        各自写 config，本插件内存里的 state 还是旧值，下一次 psyche_tune 或
+        _flush 就把旧值整份写回去，等于"调了又被覆盖"。这里让本插件（文件与
+        内存的唯一 owner）同时改两边，谁先谁后都不会打架。
+
+        key 同时接受核心侧的 PARAM_META 键名（send_threshold / tantrum_threshold），
+        内部映射到本模块的 att / tantrum。
+        """
+        key = _CORE_ALIAS.get(str(key or "").strip(), str(key or "").strip())
+        if key not in PSYCHE_PARAMS:
+            raise KeyError(f"not a psyche param: {key}")
+        lo, hi, _desc = PSYCHE_PARAMS[key]
+        val = max(lo, min(hi, float(value)))
+        if key in _THETA_KEY:
+            self.state["theta"][_THETA_KEY[key]] = val
+        else:
+            self.state["psi"][key] = val
+        self._flush()
+        logger.info(f"[识海心理] set_param {key} → {val:.4f}")
+        return val
 
     # ---------- LLM 工具：调参接口 ----------
 

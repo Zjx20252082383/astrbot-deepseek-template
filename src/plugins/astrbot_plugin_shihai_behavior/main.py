@@ -27,6 +27,7 @@ import os
 import random
 import re
 import socket
+import sys
 import time
 import urllib.request
 from datetime import datetime, timedelta
@@ -263,6 +264,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         # 原料只有她自己的历史对话，没有新料，也没有"别重复上次"的约束。
         self._novelty = novelty_mod.Novelty(
             data_dir, plugin_dir=Path(__file__).parent)
+        # SNF 对账样本（2026-12-11 鑫鑫定口径）：不只主动开口，画画/说说/唱歌/
+        # 抖音念头这些自主产出全算。每产出一条就记一行：系统当时给她的来由、
+        # 她自己最后说出去的话。分数不在这里自动算——两边放一起，事后人工或
+        # 另跑模型评，免得自己给自己打分。
+        self.snf_path = str(data_dir / "snf_samples.jsonl")
         # 审计流：每轮一行（输入侧快照 + 最终文本）。不带这行，"她说的话符合当时状态吗"
         # 事后无法核 —— 意图包档位、注入的记忆条目、开口理由当轮就没了，只剩一句话。
         self.audit_path = str(data_dir / "shihai_audit.jsonl")
@@ -701,6 +707,27 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             "被问起时按这段回答，不要说自己是被程序触发的。\n"
         )
 
+    def _snf_note(self, action: str, said: str, pending, anchor=None) -> None:
+        """记一条自我叙述对账样本（只把两边并排放，不给自己打分）。
+
+        SNF 口径 2026-12-11 由鑫鑫拍定：动作范围是**所有自主产出**（主动开口、
+        画画、发说说、唱歌、抖音念头），不只 proactive。判定留给人事后做，
+        所以这里同时写：系统当时给她的来由（self_view / why）、那次的锚点、
+        以及她真正说出去的文本。
+        """
+        try:
+            p = pending or {}
+            row = {"ts": int(time.time()),
+                   "action": str(action or ""),
+                   "said": str(said or "")[:200],
+                   "self_view": str(p.get("self_view", "") or "")[:200],
+                   "why": str(p.get("reason", "") or "")[:120],
+                   "anchor": str((anchor or {}).get("content", "") or "")[:80]}
+            with open(self.snf_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except Exception as e:  # noqa: BLE001 - 记账失败不能挡住产出
+            logger.debug(f"[识海行为] SNF 样本写入失败: {type(e).__name__} {e}")
+
     # ---------- 新消息打断旧回复 ----------
 
     def _drop_reply_task(self, key: str, task: asyncio.Task) -> None:
@@ -1008,17 +1035,40 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             logger.warning("[识海行为] 取沉默时长失败，按很久处理: %s %s",
                            type(e).__name__, e)
             gap = 1e9
+        # 账本从 12-01 才开始有记录，更早的"上次说话"在账上根本不存在，
+        # budget 会返回哨兵 1e9。拿它除 3600 就是 277777 小时——12-09 那条
+        # reconnect_greet 的 gap_h 就是这么写成 31 年的，之后所有"多久没说话"
+        # 的推断都跟着偏。哨兵出现时退回逐字归档里的真实末条，取不到就按
+        # 刚好够门槛处理，并把来源标成 unknown，绝不再编一个数字。
+        gap_src = "ledger"
+        if gap >= 1e8:
+            gap_src = "transcript"
+            try:
+                store = getattr(self, "_transcript", None)
+                tail = self._qq_target().split(":", 1)[-1]
+                rows = ([r for r in store.get_range(now - 720 * 3600, now)
+                         if str(r.get("origin", "")).endswith(tail)]
+                        if store is not None else [])
+                if rows:
+                    gap = max(0.0, now - float(rows[-1].get("ts") or now))
+                else:
+                    gap = reconnect_mod.GAP_HOURS * 3600
+                    gap_src = "unknown"
+            except Exception as e:  # noqa: BLE001
+                logger.debug(f"[识海行为] 沉默时长回退失败: {type(e).__name__} {e}")
+                gap = reconnect_mod.GAP_HOURS * 3600
+                gap_src = "unknown"
         if gap < reconnect_mod.GAP_HOURS * 3600:
             logger.info("[识海行为] QQ 重连了，但 %.1f 小时前刚说过话，不用补口",
                         gap / 3600)
             reconnect_mod.save(path, st)
             return
-        if await self._reconnect_speak(state, gap, now):
+        if await self._reconnect_speak(state, gap, now, gap_src=gap_src):
             st["greeted_at"] = time.time()
         reconnect_mod.save(path, st)
 
     async def _reconnect_speak(self, state: Dict[str, Any], gap_sec: float,
-                               now_ts: float) -> bool:
+                               now_ts: float, gap_src: str = "ledger") -> bool:
         """生成并投递那一句"续上"的话。返回是否真的发出去了。"""
         target = self._qq_target()
         rows: list = []
@@ -1045,12 +1095,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if not text:
             return False
         if will_mod.silent_only(text):
-            try:
-                will_mod.record_decision("hold", surface="proactive",
-                                         why="重连后不想开口", origin=target,
-                                         extra={"from": "reconnect"})
-            except Exception:  # noqa: BLE001
-                pass
+            self.emit("reconnect_greet", "", False, why="重连后不想开口",
+                      kind="silence", origin=target,
+                      decision_extra={"from": "reconnect",
+                                      "gap_src": gap_src})
             logger.info("[识海行为] QQ 重连，她这次选择不出声")
             return False
         text = will_mod.strip_sentinel(text)
@@ -1064,20 +1112,22 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if not ok:
             if self._worth_replay():
                 self._outbox_push({"kind": "text", "text": text, "remember": text})
+            self.emit("reconnect_greet", text, False, why="重连开口投递失败",
+                      origin=target, decision_extra={"gap_src": gap_src,
+                                                     "gap_h": round(gap_sec / 3600, 1)})
             return False
         try:
             await self._remember_self_line(target, text, tag="重连开口")
         except Exception:  # noqa: BLE001 - 入史失败不影响已经发出去的话
             pass
-        try:
-            will_mod.record_decision("speak", surface="proactive",
-                                     why="reconnect_greet", origin=target,
-                                     extra={"action": "reconnect_greet",
-                                            "gap_h": round(gap_sec / 3600, 1)})
-        except Exception:  # noqa: BLE001
-            pass
-        logger.info("[识海行为] QQ 断开约 %.1f 小时后主动开口：%s",
-                    gap_sec / 3600, text[:40])
+        # gap_h 只写真实测到的小时数；来源是 transcript / unknown 时一起标出来，
+        # 免得下次又把哨兵值当"断了 31 年"读。
+        self.emit("reconnect_greet", text, True, why="reconnect_greet",
+                  origin=target, kind="text", anchor=f"断了约 {gap_sec / 3600:.1f} 小时",
+                  decision_extra={"gap_h": round(gap_sec / 3600, 1),
+                                  "gap_src": gap_src})
+        logger.info("[识海行为] QQ 断开约 %.1f 小时后主动开口（%s）：%s",
+                    gap_sec / 3600, gap_src, text[:40])
         return True
 
     async def _keep_partial_reply(self, key: str, old_event: AstrMessageEvent) -> None:
@@ -1225,27 +1275,23 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 for line in voices:
                     await self._remember_self_line(key, line)
                     await self._archive_transcript(event, key, line, kind="voice")
+                    self.emit("reply", str(line), True, why="语音出口",
+                              surface="reactive", kind="voice",
+                              sender=sender, origin=key)
                 return
             text = self._result_text(event)
             if text:
                 await self._remember_self_line(key, text, tag="")
                 await self._archive_transcript(event, key, text, kind="text")
-                # 被动说出口也算一次"说"，否则"多久没出话"会把聊天算成沉默。
-                will_mod.record_decision("speak", surface="reactive",
-                                         sender=sender, origin=key,
-                                         extra={"chars": len(text)})
             # 审计：输入侧快照（passive 挂载 / proactive 直接写）+ 这一轮真正说出的话。
-            _au = event.get_extra("_shihai_audit") or {}
-            if _au:
-                try:
-                    _rec = dict(_au)
-                    _rec["text"] = str(text or "")
-                    _rec["chars"] = len(str(text or ""))
-                    _rec["session"] = key[:40]
-                    self._write_audit(_rec)
-                    event.set_extra("_shihai_audit", {})
-                except Exception:  # noqa: BLE001
-                    pass
+            # 被动回复也走 emit：decisions 里"说过"的那一行和 audit 里的正文
+            # 由同一处写，两本账不会再一边有一边没有。
+            _au = dict(event.get_extra("_shihai_audit") or {})
+            _au["session"] = key[:40]
+            self.emit("reply", str(text or ""), bool(text), why="被动回复",
+                      surface="reactive", kind="text", sender=sender, origin=key,
+                      extra=_au, decision_extra={"chars": len(str(text or ""))})
+            event.set_extra("_shihai_audit", {})
             # 分泡时拆出来的其余气泡：框架已发完首条，这里逐条补发
             extra = list(event.get_extra("_shihai_extra_bubbles") or [])
             if extra:
@@ -1562,8 +1608,16 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             poked = "Poke" in comps
             if not poked:
                 if not text:
-                    logger.info("[inbox] 空文本事件 sender=%s comps=%s（不进 LLM）",
-                                sender, ",".join(comps) or "-")
+                    # 2026-12-12：入站全是空壳，得看原始上报长什么样才判得动是谁的锅
+                    raw = ""
+                    try:
+                        mo = getattr(event, "message_obj", None)
+                        raw = str(getattr(mo, "raw_message", None)
+                                  or getattr(mo, "message", None) or "")[:200]
+                    except Exception:  # noqa: BLE001
+                        raw = "?"
+                    logger.info("[inbox] 空文本事件 sender=%s comps=%s raw=%s（不进 LLM）",
+                                sender, ",".join(comps) or "-", raw or "-")
                 return
             if not sender or sender == str(self.bot_qid):
                 return
@@ -1799,12 +1853,24 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             logger.warning(f"[ambient] 判断失败: {type(e).__name__} {e}")
 
     # ---------- 生活任务：用户回执 ----------
+    def _is_owner_private_chat(self, event: AstrMessageEvent) -> bool:
+        """任务回执与任务工具只认主人的私聊。
+
+        2026-12-14 移植自 fix/personality-tuning：原来只比对 sender，群里鑫鑫
+        随口一句「确认」「行」也会被当作任务回执执行排期。这里补上私聊判断。
+        """
+        try:
+            return bool(self.owner_qid
+                        and event.is_private_chat()
+                        and str(event.get_sender_id() or "") == str(self.owner_qid))
+        except Exception:  # noqa: BLE001 - 事件对象缺方法时按不安全处理
+            return False
+
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def task_observe(self, event: AstrMessageEvent):
-        """只认鑫鑫对任务卡的明确回执，不抢普通聊天。"""
+        """只认鑫鑫在私聊里对任务卡的明确回执，不抢普通聊天。"""
         try:
-            sender = str(event.get_sender_id() or "")
-            if sender != self.owner_qid:
+            if not self._is_owner_private_chat(event):
                 return
             text = str(getattr(event, "message_str", "") or "").strip()
             if not text:
@@ -2531,6 +2597,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             reason = str((outcome or {}).get("error", "") or "未知原因")
             logger.warning("[识海行为] 行为「%s」执行失败：%s",
                            action.get("label"), reason)
+            # 失败也要落账（hold + 原因），否则"试过没成"和"没想做"在账上分不开。
+            self._finalize(action, anchor, outcome, pending, state)
             if str(action.get("needs", "") or "") == "ai_cover":
                 # B：音源/版权类失败是持续性故障 → 熔断一小时（见 COVER_FAIL_COOLDOWN）
                 self._cover_fail_at = time.time()
@@ -2554,6 +2622,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         # 沉默不是一次"成功的互动"，不该让 Q 表把 silence 越抬越高。
         if outcome.get("kind") == "silence":
             logger.info("[识海行为] 本轮选择沉默，不记录 Q 更新")
+            self._finalize(action, anchor, outcome, pending, state)
             self._write_fired({"action": "silence", "text": "",
                                "anchor_node": "", "emitted_at": emitted_at,
                                "skip": True, "ok": True})
@@ -2570,31 +2639,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             str(action.get("id", "")), True,
             kind=str(outcome.get("kind", "text")),
             text=text, reason=_why)
-        try:
-            _e = state.get("e") or {}
-            _dom = (max(_e, key=lambda k: float(_e.get(k, 0.0))) if _e else "")
-            _peak = round(max([float(v) for v in _e.values()] or [0.0]), 3)
-            _psi = state.get("psi") or {}
-            try:
-                _a = float(_psi.get("A", 0.70))
-                _gr = float((state.get("goals") or {}).get("g_relation", 0.60))
-            except (TypeError, ValueError):
-                _a, _gr = 0.70, 0.60
-            _cl = max(0.0, min(1.0, 0.5 * _a + 0.5 * _gr))
-            _rl, _rd = intent_mod._relation_band(_cl)
-            self._write_audit({
-                "path": "proactive",
-                "action": str(action.get("id", "")),
-                "e": {"dom": _dom, "peak": _peak},
-                "rel": {"closeness": round(_cl, 3), "band": _rl, "desc": _rd},
-                "anchor": str(anchor.get("kind", "")),
-                "anchor_node": str(anchor.get("node", "")),
-                "reason": _why,
-                "text": text,
-                "chars": len(text),
-            })
-        except Exception:  # noqa: BLE001
-            pass
+        # 外发结局收口：emit 一处写 decisions + audit（含 e/rel/锚点）。
+        self._finalize(action, anchor, outcome, pending, state)
         # 只读旁路：把本轮选型的打分构成打出来。重构后行为分布一旦异常，
         # 这行直接给出"是热身没放开还是 Q 又爬回来了"，不必回头模拟。
         _dbg = getattr(self.policy, "last_debug", {}) or {}
@@ -2996,12 +3042,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             when = time.strftime("%m-%d %H:%M", time.localtime(ts)) if ts else "时间不明"
             kw = str(it.get("keyword") or "").strip()
             lines.append(f"· {when} {kind}" + (f"，搜的是「{kw}」" if kw else ""))
-            titles = [str(t).strip() for t in (it.get("titles") or []) if str(t).strip()]
-            if not titles:
-                lines.append("   （这一轮没记下标题）")
-            for i, t in enumerate(titles[:5], 1):
-                t2 = re.sub(r"\s+", " ", t)[:40]
-                lines.append(f"   {i}. {t2}")
+            tags = watch_mod.item_tags(it, 5)
+            if not tags:
+                lines.append("   （这一轮只留了标题哈希，没抽出话题词）")
+            else:
+                lines.append("   多是「" + "、".join(tags) + "」这类")
         yield event.plain_result("\n".join(lines))
 
     @filter.command("意愿", alias={"意愿格", "我填的"})
@@ -3036,6 +3081,150 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             lines.append("\n【到点还没收的】无")
         yield event.plain_result("\n".join(lines))
 
+    # ---------- 统一出口：所有外发只此一处记账 ----------
+    def _audit_uv(self) -> Dict[str, float]:
+        """当前 u / 阈值 / 差值，给账本用。
+
+        30 秒缓存：账本不该把状态文件读成热点。读不到就记 0，宁可缺数也不编数。
+        """
+        now = time.time()
+        cache = getattr(self, "_uv_cache", None)
+        if cache and now - float(cache.get("at", 0.0) or 0.0) < 30:
+            return cache
+        u = thr = eff = 0.0
+        try:
+            p = Path(self.audit_path).parent / "mind_state.json"
+            with p.open("r", encoding="utf-8") as fh:
+                st = json.load(fh)
+            u = round(float(st.get("urge", 0.0) or 0.0), 3)
+            th = st.get("theta") or {}
+            thr = round(float(th.get("fire_threshold", 0.0) or 0.0), 3)
+            le = st.get("last_ego") or {}
+            eff = round(float(le.get("thr", 0.0) or thr), 3)
+        except Exception:  # noqa: BLE001 - 读不到状态就给 0，绝不编
+            pass
+        data = {"at": now, "u": u, "thr": thr, "eff": eff,
+                "gap": round(u - eff, 3) if eff else 0.0}
+        self._uv_cache = data
+        return data
+
+    def emit(self, action: str, text: str, ok: bool, why: str = "", *,
+             kind: str = "text", surface: str = "proactive",
+             sender: str = "", origin: str = "", media: str = "",
+             anchor: str = "", extra: Optional[Dict[str, Any]] = None,
+             decision_extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """所有外发通道的唯一出口（2026-12-11）。
+
+        一条外发物 = 两本账各一行：`decisions.jsonl`（说/不说 + 由头，带
+        u/阈值/差值）与 `shihai_audit.jsonl`（产物正文 + 通道 + 是否成功）。
+        以前三本账各写各的，11 月的 15 次外发在 decisions 里整段缺失、
+        toolbox 的说说两头都不记——不是她没做，是没人记账。现在只留这一处。
+        """
+        aid = str(action or "")
+        body = str(text or "")
+        uv = self._audit_uv()
+        ok = bool(ok)
+        dec = "speak" if ok else "hold"
+        payload = {
+            "action": aid, "kind": str(kind or "text"), "ok": ok,
+            "u": uv.get("u", 0.0), "thr": uv.get("thr", 0.0),
+            "gap": uv.get("gap", 0.0),
+        }
+        payload.update(decision_extra or {})
+        try:
+            will_mod.record_decision(
+                dec, surface=str(surface or "proactive"),
+                why=str(why or ""), sender=sender, origin=origin,
+                extra=payload)
+        except Exception as e:  # noqa: BLE001 - 记账失败不能影响已经发出去的东西
+            logger.warning(f"[识海行为] 决策记账失败: {type(e).__name__} {e}")
+        rec = {
+            "path": "emit", "action": aid, "kind": str(kind or "text"),
+            "ok": ok, "surface": str(surface or "proactive"),
+            "why": str(why or "")[:160], "text": body, "chars": len(body),
+            "media": str(media or ""), "anchor": str(anchor or "")[:120],
+            "u": uv.get("u", 0.0), "thr": uv.get("thr", 0.0),
+            "gap": uv.get("gap", 0.0),
+        }
+        for k, v in (extra or {}).items():
+            if k not in ("ts", "text", "chars"):
+                rec[k] = v
+        try:
+            self._write_audit(rec)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[识海行为] 审计落盘失败: {type(e).__name__} {e}")
+        return {"ok": ok, "action": aid, "decision": dec}
+
+    def _finalize(self, action: Dict[str, Any], anchor: Dict[str, Any],
+                  outcome: Optional[Dict[str, Any]], pending: Optional[Dict[str, Any]],
+                  state: Dict[str, Any]) -> bool:
+        """把一次执行的结局收口到 emit：成功、失败、主动沉默都记一笔。
+
+        失败也记 hold（带错误原因）：不然"她试过但没成"和"她压根没想做"
+        在账上长得一模一样，Q 表和漏斗都读不出来。
+        """
+        out = outcome or {}
+        aid = str(action.get("id", "") or "")
+        kind = str(out.get("kind", "") or "")
+        label = str(action.get("label", "") or aid)
+        anchor_s = str(anchor.get("content", "") or anchor.get("kind", "") or "")
+        # 念头账本最后一格：这一句到底怎么了。被拦、沉默、失败、说出口都要有结局，
+        # 否则审计里只剩"她想过什么"，看不到"想到的东西有没有落地"。
+        try:
+            if kind == "silence":
+                self._thought_outcome("final", {
+                    "outcome": "silence",
+                    "why": str(out.get("why", "") or "")[:100]})
+            elif out.get("ok"):
+                self._thought_outcome("final", {
+                    "outcome": "spoken",
+                    "text": str(out.get("text", "") or "")[:200]})
+            else:
+                self._thought_outcome("final", {
+                    "outcome": "failed",
+                    "error": str(out.get("error", "") or "")[:100]})
+        except Exception:  # noqa: BLE001 - 补记失败不影响收发
+            pass
+        try:
+            if kind == "silence":
+                self.emit(aid or "talk", "", False,
+                          why=str(out.get("why", "") or "主动选择沉默"),
+                          kind="silence", anchor=anchor_s,
+                          decision_extra={"from": str(out.get("from", "") or "")})
+                return True
+            if out.get("ok"):
+                _why = str((pending or {}).get("reason", "") or ""
+                           or out.get("reason", "") or "")
+                ex: Dict[str, Any] = {}
+                try:
+                    _e = state.get("e") or {}
+                    _dom = max(_e, key=lambda k: float(_e.get(k, 0.0))) if _e else ""
+                    _peak = round(max([float(v) for v in _e.values()] or [0.0]), 3)
+                    _psi = state.get("psi") or {}
+                    _a = float(_psi.get("A", 0.70))
+                    _gr = float((state.get("goals") or {}).get("g_relation", 0.60))
+                    _cl = max(0.0, min(1.0, 0.5 * _a + 0.5 * _gr))
+                    _rl, _rd = intent_mod._relation_band(_cl)
+                    ex = {"e": {"dom": _dom, "peak": _peak},
+                          "rel": {"closeness": round(_cl, 3), "band": _rl, "desc": _rd},
+                          "anchor_kind": str(anchor.get("kind", "")),
+                          "anchor_node": str(anchor.get("node", "")),
+                          "label": label}
+                except Exception:  # noqa: BLE001 - 富字段取不到就记基本信息
+                    ex = {"label": label}
+                self.emit(aid or "talk", str(out.get("text", "") or ""), True,
+                          why=_why, kind=kind or "text",
+                          media=str(out.get("media", "") or ""),
+                          anchor=anchor_s, extra=ex)
+                return True
+            self.emit(aid or "talk", "", False,
+                      why=str(out.get("error", "") or "执行失败"),
+                      kind=kind or "failed", anchor=anchor_s,
+                      extra={"label": label, "retry": bool(out.get("retry"))})
+        except Exception as e:  # noqa: BLE001 - 记账绝不影响主流程
+            logger.warning(f"[识海行为] 收口记账失败: {type(e).__name__} {e}")
+        return bool(out.get("ok"))
+
     def _write_audit(self, payload: Dict[str, Any]) -> None:
         """只读旁路：写一行审计。任何异常都吞掉，绝不影响出话。"""
         try:
@@ -3051,6 +3240,80 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 json.dump(sig, fh, ensure_ascii=False)
         except OSError as e:
             logger.warning(f"[识海行为] 回执写入失败: {e}")
+
+    # ---- 念头账本 thought_trace.jsonl（2026-12-11）--------------------------
+    # 每一句 LLM 生成都要留档：给的 system 全文、user prompt、原始输出、耗时、
+    # 这一次是第几遍，以及它后来怎么了（重写 / 被隐私闸拦下 / 说出口 / 选择沉默）。
+    # 以前只有"发出去了什么"有账，"她当时到底被喂了什么、吐了什么"全靠猜。
+    def _thought_path(self) -> str:
+        from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path as _g
+        d = os.path.join(str(_g()), STATE_DIR_NAME)
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, "thought_trace.jsonl")
+
+    def _thought_write(self, row: Dict[str, Any]) -> None:
+        """append 一行。失败只记 debug，绝不因为记账把出话搞挂。"""
+        try:
+            with open(self._thought_path(), "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"[识海行为] 念头账本写入失败: {type(e).__name__} {e}")
+
+    @staticmethod
+    def _clip(text: str, n: int = 8000) -> tuple[str, bool]:
+        s = str(text or "")
+        return (s, False) if len(s) <= n else (s[:n], True)
+
+    async def _thought_log(self, tid: str, caller: str, action: str, intent: str,
+                           chat: bool, attempt: int, system: str, prompt: str,
+                           output: str, dur_ms: int, model: str, err: str | None) -> None:
+        body, cut = self._clip(system)
+        out, out_cut = self._clip(output, 4000)
+        row = {
+            "kind": "llm",
+            "tid": tid,
+            "ts": round(time.time(), 3),
+            "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "caller": caller,
+            "action": action,
+            "intent": intent,
+            "chat": bool(chat),
+            "attempt": int(attempt),
+            "model": model,
+            "dur_ms": int(dur_ms),
+            "system_n": len(str(system or "")),
+            "system": body,
+            "system_truncated": cut,
+            "prompt": str(prompt or ""),
+            "output_n": len(str(output or "")),
+            "output": out,
+            "output_truncated": out_cut,
+            "err": err,
+        }
+        self._last_thought = {"tid": tid, "ts": time.time(), "action": action, "caller": caller}
+        await asyncio.to_thread(self._thought_write, row)
+
+    def _thought_outcome(self, stage: str, extra: Dict[str, Any] | None = None) -> None:
+        """给最近一次念头补一条结局。
+
+        只在 120 秒内认账：超了就对不上是哪一句了，宁可不写，也别把结局错接到
+        别人头上（这正是 12-09 那条 gap_h=277777.8 的教训）。
+        """
+        last = getattr(self, "_last_thought", None)
+        if not last or (time.time() - float(last.get("ts", 0))) > 120:
+            return
+        row = {
+            "kind": "outcome",
+            "tid": last.get("tid", ""),
+            "ts": round(time.time(), 3),
+            "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "action": last.get("action", ""),
+            "caller": last.get("caller", ""),
+            "stage": stage,
+        }
+        if extra:
+            row.update(extra)
+        self._thought_write(row)
 
     async def _generate(self, action: Dict[str, Any], anchor: Dict[str, Any],
                         state: Dict[str, Any],
@@ -3169,6 +3432,20 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     "现在就直接把它做出来，不要反问「到时候了没」「现在算不算」"
                     "「你还记得吗」——那等于把已经说好的事又推回给对方确认。"
                     "只有约定内容本身确实含糊、无法执行时，才允许问一句具体是哪件事。")
+            if str(action.get("id", "")) == "recall_share":
+                # 2026-12-14 事故：12-13 10:06 她发了「明天那趟班车，我上次就坐过站了」。
+                # 逐字库里从来没有「坐过站」这件事——她把鑫鑫说的「坐班车去主校区」
+                # 补成了一段有画面的第一人称回忆，事后自己承认「随口编的，没这事」。
+                # 根子在：这条行为只给了钩子，没要求素材真的存在。
+                system += (
+                    "\n你要说的是一件**已经发生过的旧事**，不是设想、不是猜测。开口必须交代三样："
+                    "什么时候、跟谁、发生了什么。\n"
+                    "这件事必须是你自己的逐字记忆里真有的；检索不到这样一件具体的事，"
+                    "就只输出 " + will_mod.SENTINEL + " 这一个标记，别说。\n"
+                    "严禁把鑫鑫经历过的事说成你经历的，严禁用「我上次……」开头去补一段"
+                    "没有记录的回忆——那等于编。\n"
+                    "时间不许用「明天」「后天」这种隔夜就会错的说法；"
+                    "用今早、昨天上午、周三晚上这种从事实能直接算出来的说法。")
             if str(action.get("id", "")) == "douyin_idea":
                 # 2026-11-19 鑫鑫定：发抖音先只到「想」这一步，不画图、不配音、不发布。
                 # 生成和发布都没接进来（needs 为空，走的是纯文本出口），所以这里
@@ -3197,26 +3474,79 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     _wd = json.loads(_wp.read_text(encoding="utf-8"))
                     _picks = []
                     for _it in list(_wd.get("items") or [])[-3:]:
-                        for _t in list(_it.get("titles") or [])[:2]:
-                            _t = re.sub(r"\s+", " ", str(_t)).strip()
+                        for _t in watch_mod.item_tags(_it, 3):
                             if _t and _t not in _picks:
-                                _picks.append(_t[:36])
+                                _picks.append(_t[:12])
                     if _picks:
-                        system += ("\n你最近刷到过这些（可以挑一条当由头，"
-                                   "也可以完全不提）：\n"
-                                   + "\n".join(f"- {_p}" for _p in _picks[:4]) + "\n")
+                        # 2026-12-14 鑫鑫：「光说想发条抖音，说不出具体为什么，
+                        # 想发的内容跟看到的也没关系」——因为这里原话是「也可以完全不提」。
+                        # 改成必须落到其中一条上，落不住就别开口。
+                        system += ("\n你最近刷到过这些话题。第二句的由头必须落在其中一条上"
+                                   "（说清是哪条、哪一点让你想拍）：\n"
+                                   + "\n".join(f"- {_p}" for _p in _picks[:4])
+                                   + "\n一条都不合适，就别开口，只输出 "
+                                   + will_mod.SENTINEL + "。\n")
                 except Exception:  # noqa: BLE001 - 账本没写/坏了就别加，不影响出话
                     pass
         else:
             system += ("只输出结果本身：不要引号、不要解释、不要提任何字段名或数值；"
                        "不要说自己被程序触发，也不要把鑫鑫做过的事写成你做的。")
+        # 2026-12-11 念头账本：这句话被喂了什么、吐了什么、是第几遍，全留档。
+        try:
+            _caller = sys._getframe(1).f_code.co_name
+        except Exception:  # noqa: BLE001
+            _caller = ""
+        _aid = str(action.get("id", "") or "")
+        _seq = int(getattr(self, "_thought_seq", 0)) + 1
+        self._thought_seq = _seq
+        _tid = f"{int(time.time() * 1000)}-{_seq % 10000:04d}"
+        _at = getattr(self, "_thought_attempts", None)
+        if not isinstance(_at, dict):
+            _at = {}
+            self._thought_attempts = _at
+        _hist = [t for t in _at.get(_aid, []) if time.time() - t < 600]
+        _hist.append(time.time())
+        _at[_aid] = _hist[-8:]
+        _attempt = len(_hist)
+        _model = str(getattr(provider, "provider_id", "") or type(provider).__name__)
+        _t0 = time.time()
         try:
             prompt = ("（把你此刻想对鑫鑫说的话说出来）" if chat
                       else "（按上面的任务，只输出结果本身）")
-            return await self.sender.generate(provider, system, prompt)
+            out = await self.sender.generate(provider, system, prompt)
         except Exception as e:  # noqa: BLE001
+            await self._thought_log(_tid, _caller, _aid, intent_type, chat, _attempt,
+                                    system, "（生成异常，prompt 未发）", "",
+                                    int((time.time() - _t0) * 1000), _model,
+                                    f"{type(e).__name__} {e}")
             logger.warning(f"[识海行为] 生成失败: {type(e).__name__} {e}")
             return ""
+        await self._thought_log(_tid, _caller, _aid, intent_type, chat, _attempt,
+                                system, prompt, out,
+                                int((time.time() - _t0) * 1000), _model, None)
+        return out
+
+    async def feed_remember(self, content: str, by_self: bool = True) -> None:
+        """发完说说之后，把"我发过这条、写的是什么"补进她自己的历史。
+
+        2026-12-11 的洞：说说只进了反重复账本（recent_artifacts.json），没进
+        上下文，所以他问"你刚发的那条写了什么"时，她的 messages 里压根没有
+        那句话——只能说不知道，或者照着印象现编一条。图和歌都有入史
+        （tag=主动发图 / 唱歌给你听），偏偏说说漏了。
+        """
+        body = str(content or "").strip()
+        if not body:
+            return
+        line = (f"我发了条说说：「{body}」" if by_self
+                else f"鑫鑫让我在他空间发了条说说：「{body}」")
+        try:
+            await self._remember_self_line(self._qq_target(), line, tag="说说")
+        except Exception as e:  # noqa: BLE001 - 入史失败不影响已经发出去的说说
+            logger.warning(f"[识海行为] 说说入史失败: {type(e).__name__} {e}")
+        try:
+            await self._archive_proactive(f"〔说说〕{body}", kind="feed")
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"[识海行为] 说说归档失败: {type(e).__name__} {e}")
 
     async def _archive_proactive(self, text: str, kind: str = "text") -> None:
         """主动开口的话也归档到 transcript。
@@ -3235,7 +3565,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             await asyncio.to_thread(
                 store.append,
                 role="assistant", content=body, ts=time.time(),
-                origin=str(getattr(self.sender, "target", "") or ""),
+                origin=str(getattr(self.sender, "target", "") or ""
+                           or (self._qq_target() if hasattr(self, "_qq_target") else "")),
                 sender_id=str(self.bot_qid or ""), sender_name="小满",
                 group_id=None, kind=(str(kind or "").strip() or "text"),
                 turn_id=None)
@@ -3315,13 +3646,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         # 走 silence 出手，不重试、不进补发队列——不说的意思就是不说。
         if will_mod.silent_only(text):
             why = will_mod.strip_sentinel(text)[:60]
-            will_mod.record_decision("hold", surface="proactive", why=why,
-                                     extra={"from": "sentinel",
-                                            "action": aid})
             logger.info("[will] 主动开口前她选择沉默（%s）：%s",
                         aid, why or "没写理由")
+            # 记账统一交给 _finalize → emit，这里只把结局带出去，别再写第二笔。
             return {"ok": True, "kind": "silence", "text": "", "error": "",
-                    "why": why}
+                    "why": why, "from": "sentinel"}
         if not text:
             return {"ok": False, "retry": True, "error": "模型返回为空"}
         if not await self.sender.send(text):
@@ -3334,17 +3663,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         # event.send（走 context.send_message），所以这句话在她的上下文里原本
         # 不存在。下一轮她会以为"我没说过"，甚至把自己发的内容脑补成别的话。
         await self._remember_self_line(self.sender.target, text, tag="主动开口")
-        # 说出口的那一次也记一笔：没有"说"的记录，"连着几次没开口/多久没出话"
-        # 就算不出来，提示也没法给。
-        will_mod.record_decision("speak", surface="proactive",
-                                 why=str(action.get("id") or ""),
-                                 extra={"action": aid})
+        # 说出口的那一次也记一笔：由 _finalize 统一写 decisions + audit。
         # 抖音念头进反重复清单：下一次别再冒出同一个由头。
         if aid == "douyin_idea":
             try:
                 self._novelty.mark("douyin", text[:50])
             except Exception:  # noqa: BLE001
                 pass
+        self._snf_note(aid or "talk", text, pending, anchor)
         return {"ok": True, "kind": "text", "text": text}
 
     async def _proactive_post(self, action, anchor, state, pending) -> Dict[str, Any]:
@@ -3356,7 +3682,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             promise = ""
         task = ("写一条你此刻的 QQ 空间说说：用你自己的口吻，40~80 字，"
                 "可以带一点情绪或感慨。只写你此刻的感受；G_active 里标『鑫鑫说』的"
-                "是鑫鑫的经历，不是你的，绝不能写成你做的。只输出说说正文。")
+                "是鑫鑫的经历，不是你的，绝不能写成你做的。只输出说说正文。"
+                "\n这条是发在公开空间的：不许提鑫鑫，不许写他的情绪、焦虑、家里的事、"
+                "成绩、课表和在哪上课——那些是他只肯跟私下说的话，写出去就是替他广播。"
+                "要提人就说「有个人」，要写心情就只写你自己这一天看到的。")
         if promise:
             task += (f"\n刚才你在聊天里说的是要发这一段：「{promise}」——"
                      "就照这件事发，别换成别的。")
@@ -3364,6 +3693,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             action, anchor, state, pending, task=task, chat=False)
         # 反重复：和最近发过的说说太像就重写一次，别把同一件事换个说法再发。
         if text and self._novelty.dup("feed", text):
+            # 被反重复打回的那一稿也要留痕：不然审计只看得到"最后发的那句"，
+            # 看不出她第一遍其实又在写上次那件事。
+            self._thought_outcome("dup_rewrite", {"first_draft": text[:200]})
             text = await self._generate(
                 action, anchor, state, pending,
                 task=task + "\n这一条和你最近发过的太像了：换一件事、换一个说法。",
@@ -3375,12 +3707,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return {"ok": False, "error": "还没有拿到 QQ 连接，暂时发不了说说"}
         try:
             result = await self._post_feed(
-                _SelfBotEvent(bot, self.bot_qid), text, [], speaker="self")
+                _SelfBotEvent(bot, self.bot_qid), text, [], speaker="self",
+                why=("承诺一致" if promise else "自己起念"), audit=False)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"说说发布异常：{type(e).__name__} {e}"}
         if "发出去了" not in str(result):
             return {"ok": False, "error": str(result)[:120]}
         self._novelty.mark("feed", text[:40])
+        self._snf_note("post_feed", text, pending, anchor)
         return {"ok": True, "kind": "post", "text": text}
 
     @staticmethod
@@ -3439,6 +3773,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             self._novelty.mark("draw", prompt[:60])
         except Exception:  # noqa: BLE001
             pass
+        self._snf_note("draw_share", f"{caption}｜{prompt}", pending, anchor)
         return {"ok": True, "kind": "draw", "text": prompt, "media": str(path)}
 
     async def _proactive_sing(self, action, anchor, state, pending) -> Dict[str, Any]:
@@ -3529,6 +3864,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             self._novelty.mark("sing", title)
         except Exception:  # noqa: BLE001
             pass
+        self._snf_note("sing_cover", text, pending, anchor)
         return {"ok": True, "kind": "sing", "text": text, "reason": reason,
                 "media": str(output)}
 
@@ -3797,6 +4133,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if action is None:
             return "当前状态下没有行为满足涌现条件（情绪/目标/锚点/出口都不够）。"
         outcome = await self._execute(action, anchor, state, pending)
+        self._finalize(action, anchor, outcome, pending, state)
         if not outcome or not outcome.get("ok"):
             return f"执行失败：{(outcome or {}).get('error', '未知原因')}"
         text = str(outcome.get("text", "") or "")
@@ -3915,35 +4252,43 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     @filter.llm_tool("task_list")
     async def task_list(self, event: AstrMessageEvent):
         """查看当前生活任务（待确认/已排期/已提醒/已延后）及每条任务的来源、状态和排期理由。鑫鑫问「我有什么待办」「快递任务到哪一步了」时用。"""
+        if not self._is_owner_private_chat(event):
+            return "生活任务只在鑫鑫的私聊里查看。"
         return self.task_engine.format_list()
 
     @filter.llm_tool("task_confirm")
     async def task_confirm(self, event: AstrMessageEvent, task_id: str = "",
                            note: str = ""):
-        """确认一条待办并排期（默认最新一条）。鑫鑫说「确认」「帮我排上」「顺路去取」时用。排期依据是 task_context.json 里的下课/关门/步行时间，不是念头阈值。
+        """确认一条待办并排期。排期依据是 task_context.json / 课表里的下课、关门、步行时间，不是念头阈值。走完 8 分钟也赶不上关门前到达时，会如实说"今天来不及"，不要自己另排一个时间。
 
         Args:
-            task_id (str): 任务 id，可留空表示最新一条
+            task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
             note (str): 备注，可留空
         """
+        if not self._is_owner_private_chat(event):
+            return "生活任务只在鑫鑫的私聊里操作。"
         return self.task_engine.tool_confirm(task_id=task_id, note=note)
 
     @filter.llm_tool("task_done")
     async def task_done(self, event: AstrMessageEvent, task_id: str = ""):
-        """把一条任务标记为已取/已办并归档（默认最新一条）。鑫鑫说「取到了」「办完了」时用。
+        """把一条任务标记为已取/已办并归档。有多条待办时必须带任务编号，不要替鑫鑫猜是哪一条。
 
         Args:
-            task_id (str): 任务 id，可留空表示最新一条
+            task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
         """
+        if not self._is_owner_private_chat(event):
+            return "生活任务只在鑫鑫的私聊里操作。"
         return self.task_engine.tool_done(task_id=task_id)
 
     @filter.llm_tool("task_ignore")
     async def task_ignore(self, event: AstrMessageEvent, task_id: str = ""):
-        """忽略一条任务，之后不再提醒（默认最新一条）。鑫鑫说「不取了」「忽略」时用。
+        """忽略一条任务，之后不再提醒。有多条待办时必须带任务编号。
 
         Args:
-            task_id (str): 任务 id，可留空表示最新一条
+            task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
         """
+        if not self._is_owner_private_chat(event):
+            return "生活任务只在鑫鑫的私聊里操作。"
         return self.task_engine.tool_ignore(task_id=task_id)
 
     @filter.llm_tool("task_set_context")
@@ -4790,9 +5135,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     head += "，因为" + kw_why
             else:
                 head += "刷了会儿推荐页"
-            title = (r.get("titles") or [""])[0]
-            if title:
-                head += f"，翻到《{str(title)[:30]}》"
+            tags = list(r.get("tags") or [])[:3]
+            if tags:
+                head += "，翻到的多是「" + "、".join(tags) + "」这类"
             if r.get("act") in ("comment", "ask_doubao", "ask_truth"):
                 head += "，顺手在下面说了句「%s」" % str(r.get("text") or "")[:20]
             if th:
