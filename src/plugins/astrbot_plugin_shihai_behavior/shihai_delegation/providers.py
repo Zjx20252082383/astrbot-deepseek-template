@@ -80,43 +80,101 @@ def run_trae(order: WorkOrder) -> dict:
         except OSError as e:
             return {"status": "error", "reason": f"脚本转存失败：{e}"}
 
+    # 一个会话：所有派单共用 _session 这个固定工作区，Trae 的上下文能接着用，
+    # 也不必每单重新打开工作区、重新点信任。prompt 与产物按任务编号命名，互不覆盖。
     work = Path(os.environ.get("SHIHAI_TRAE_WORK", "C:/temp/traework"))
-    wd = work / order.task_id
-    wd.mkdir(parents=True, exist_ok=True)
+    sess = work / "_session"
+    sess.mkdir(parents=True, exist_ok=True)
+    tid = order.task_id
+    prompt_name = f"prompt-{tid}.md"
+    artifact_name = f"result-{tid}.md"
+    # 同一编号重派时旧产物必须先清掉，否则它一存在就被当成这一轮的结果
     try:
-        prompt = (task_dir(order.task_id) / "prompt.md").read_text(encoding="utf-8")
+        (sess / artifact_name).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        return {"status": "error", "reason": f"旧产物删不掉：{e}"}
+
+    try:
+        prompt = (task_dir(tid) / "prompt.md").read_text(encoding="utf-8")
         # 输入文件也搬进工作区：Trae 只认 ASCII 目录，仓库里的中文路径它读起来会卡
         extra = []
         for i, src in enumerate(order.input_files, 1):
             p = Path(src)
             if not p.is_file():
                 continue
-            dst = wd / f"input_{i}{p.suffix or '.txt'}"
+            dst = sess / f"input_{i}{p.suffix or '.txt'}"
             shutil.copy2(p, dst)
             extra.append(f"- 本目录 {dst.name}（原文：{src}）")
         if extra:
             prompt += "\n# 本目录内的副本\n" + "\n".join(extra) + "\n"
-        (wd / "prompt.md").write_text(prompt, encoding="utf-8")
+        (sess / prompt_name).write_text(prompt, encoding="utf-8")
     except OSError as e:
-        return {"status": "error", "reason": f"prompt.md 送不进工作区：{e}"}
+        return {"status": "error", "reason": f"prompt 送不进会话目录：{e}"}
 
     wait_s = int(os.environ.get("SHIHAI_TRAE_WAIT",
                                 str(max(60, min(int(order.max_wait_s), 300)))))
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(run_script),
-           "-TaskId", order.task_id, "-WorkRoot", str(work), "-Artifact", "result.md",
+           "-TaskId", tid, "-WorkRoot", str(work), "-SessionDir", str(sess),
+           "-PromptFile", prompt_name, "-Artifact", artifact_name,
            "-WaitSec", str(wait_s)]
+
+    # 用 Popen 而不是 run：要能在中途被 cancel 打断。run 只能整段阻塞到超时。
+    from . import queue as _q
+
+    jid = _q.current_jid()
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=wait_s + 150)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except Exception as e:
-        return {"status": "error", "reason": f"外派脚本执行异常：{e}"}
+        return {"status": "error", "reason": f"外派脚本启动失败：{e}"}
+    if jid:
+        _q.register_proc(jid, proc)
 
-    art = wd / "result.md"
+    out = b""
+    deadline = time.time() + wait_s + 150
+    try:
+        while True:
+            if jid and _q.is_cancelled(jid):
+                try:
+                    proc.terminate()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    proc.wait(timeout=4)
+                except Exception:  # noqa: BLE001
+                    try:
+                        proc.kill()
+                    except Exception:  # noqa: BLE001
+                        pass
+                return {"status": "cancelled",
+                        "reason": "这一单撤了：等待脚本已停；Trae 会话里那句指令撤不回来，"
+                                  "它之后写出的产物不认"}
+            if proc.poll() is not None:
+                try:
+                    out = proc.stdout.read() or b""
+                except Exception:  # noqa: BLE001
+                    out = b""
+                break
+            if time.time() >= deadline:
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+                return {"status": "error",
+                        "reason": f"外派脚本 {wait_s + 150}s 没返回"}
+            time.sleep(0.5)
+    finally:
+        if jid:
+            _q.unregister_proc(jid)
+
+    art = sess / artifact_name
     if not art.exists() or art.stat().st_size == 0:
-        tail = (p.stdout or b"").decode("utf-8", "ignore").strip().splitlines()[-3:]
+        tail = out.decode("utf-8", "ignore").strip().splitlines()[-3:]
         return {"status": "error",
-                "reason": f"Trae 未产出结果 rc={p.returncode} " + " / ".join(tail)}
+                "reason": f"Trae 未产出结果 rc={proc.returncode} " + " / ".join(tail)}
 
-    dst = task_dir(order.task_id) / "result.md"
+    dst = task_dir(tid) / "result.md"
     try:
         shutil.copy2(art, dst)
     except OSError as e:

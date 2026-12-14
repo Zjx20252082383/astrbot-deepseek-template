@@ -72,6 +72,12 @@ def run_pipeline(
 
     draft = Path(r1["path"])
 
+    # 第一段跑完、第二段还没开始时被撤回：别再白跑一遍审核。
+    from . import queue as _q
+    if _q.is_cancelled():
+        return {"ok": False, "task_id": base, "stage": "generate", "cancelled": True,
+                "draft": str(draft), "reason": "这一单已经撤回"}
+
     # ---- 第二段：审核（只看草稿）
     stage2_id = f"{base}-s2"
     r2 = service.dispatch(

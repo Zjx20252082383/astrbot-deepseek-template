@@ -28,6 +28,13 @@ def dispatch(
     async_run: bool = False,
 ) -> dict:
     """受理并执行一张工单。返回 {ok, task_id, path, reason, meta, executor}。"""
+    # 已被撤回的单一律不再开工。worker 线程里 current_jid 就是本单，
+    # 非后台场景（CLI/serve）没有 current_jid，这里恒为 False，不影响。
+    from . import queue as _q
+    if _q.is_cancelled():
+        return {"ok": False, "task_id": task_id, "reason": "这一单已经撤回",
+                "meta": {"status": "cancelled"}, "executor": executor}
+
     if ledger.quota_left(deliver) <= 0:
         ledger.emit("delegation", {"executor": executor, "deliver": deliver,
                                    "status": "quota_exhausted", "why": why})
@@ -50,7 +57,8 @@ def dispatch(
     runner = providers.RUNNERS[executor]
     res = runner(order)
 
-    if res.get("status") in ("unconfigured", "error"):
+    if res.get("status") in ("unconfigured", "error", "cancelled"):
+        # cancelled 必须在这里就返回：否则会继续走进 collector，白等 max_wait_s。
         ledger.emit("delegation", {"executor": executor, "task_id": order.task_id,
                                    "deliver": deliver, "status": res["status"],
                                    "reason": res.get("reason", "")})

@@ -67,12 +67,86 @@ def _claim() -> dict | None:
         return {"id": row[0], "kind": row[1], "payload": json.loads(row[2]), "attempt": row[3] + 1}
 
 
-def _finish(jid: str, state: str, result: dict | None) -> None:
+def _finish(jid: str, state: str, result: dict | None) -> bool:
+    """只有还处于 running 的单才允许被 worker 落结果。
+
+    2026-12-14：加了 state='running' 这个 CAS。否则用户中途 cancel（state 已是
+    cancelled），worker 跑完回来还是会把它刷成 done，等于"撤了又自己复活"。
+    """
     with _LOCK:
         c = _conn()
-        c.execute("UPDATE jobs SET state=?, result=?, finished=? WHERE id=?",
-                  (state, json.dumps(result or {}, ensure_ascii=False), time.time(), jid))
+        cur = c.execute("UPDATE jobs SET state=?, result=?, finished=? "
+                        "WHERE id=? AND state='running'",
+                        (state, json.dumps(result or {}, ensure_ascii=False), time.time(), jid))
         c.commit()
+        return cur.rowcount > 0
+
+
+# ---------------- 中途撤回 ----------------
+# 三个全局状态：worker 线程当前在跑哪一单、每单的撤回事件、每单的子进程句柄。
+# 单 worker 串行，所以线程局部变量取当前 jid 是安全的。
+_CURRENT = threading.local()
+_CANCEL: dict[str, threading.Event] = {}
+_PROCS: dict[str, object] = {}
+
+
+def current_jid() -> str:
+    return getattr(_CURRENT, "jid", "") or ""
+
+
+def register_proc(jid: str, proc) -> None:
+    with _LOCK:
+        _PROCS[jid] = proc
+
+
+def unregister_proc(jid: str) -> None:
+    with _LOCK:
+        _PROCS.pop(jid, None)
+
+
+def is_cancelled(jid: str = "") -> bool:
+    j = jid or current_jid()
+    if not j:
+        return False
+    with _LOCK:
+        ev = _CANCEL.get(j)
+    return bool(ev and ev.is_set())
+
+
+def cancel(jid: str, reason: str = "用户撤回") -> dict:
+    """撤回一单。排队中的直接作废；已开跑的会让 runner 立刻停手。
+
+    Trae 那条路只能停掉"等待脚本"，它已经粘进 Trae 会话的指令撤不回来——
+    这是 GUI 自动化的硬限制，不是这里偷懒，返回文案里如实说。
+    """
+    proc = None
+    with _LOCK:
+        c = _conn()
+        row = c.execute("SELECT state FROM jobs WHERE id=?", (jid,)).fetchone()
+        if not row:
+            return {"ok": False, "reason": "没有这个任务编号"}
+        st = row[0]
+        if st not in ("pending", "running"):
+            label = {"done": "已经做完了", "failed": "已经失败了",
+                     "cancelled": "已经撤过了", "interrupted": "上次断在执行中"}.get(st, st)
+            return {"ok": False, "reason": f"这一单{label}，撤不了"}
+        c.execute("UPDATE jobs SET state='cancelled', result=?, finished=? WHERE id=?",
+                  (json.dumps({"ok": False, "reason": reason}, ensure_ascii=False),
+                   time.time(), jid))
+        c.commit()
+        ev = _CANCEL.get(jid)
+        if ev is None:
+            ev = threading.Event()
+            _CANCEL[jid] = ev
+        ev.set()
+        proc = _PROCS.get(jid)
+    if proc is not None:
+        try:
+            proc.terminate()
+        except Exception:  # noqa: BLE001 - 进程可能已自行退出
+            pass
+    return {"ok": True, "was": st, "reason": reason}
+
 
 
 def job(jid: str) -> dict:
@@ -109,6 +183,8 @@ def progress(jid: str) -> dict:
         line = "好了"
     elif st == "failed":
         line = f"没成：{payload.get('reason') or '未通过验收'}"
+    elif st == "cancelled":
+        line = "撤了" + (f"：{payload['reason']}" if payload.get("reason") else "")
     else:
         line = "上次断在执行中，已标记，可重派"
     return {"ok": True, "state": st, "line": line, "elapsed": elapsed,
@@ -155,11 +231,14 @@ def _loop(interval: float = 2.0) -> None:
             if not j:
                 time.sleep(interval)
                 continue
+            _CURRENT.jid = j["id"]
             try:
                 res = _run_one(j)
                 _finish(j["id"], "done" if res.get("ok") else "failed", res)
             except Exception:
                 _finish(j["id"], "failed", {"ok": False, "reason": traceback.format_exc()[-400:]})
+            finally:
+                _CURRENT.jid = ""
         except Exception:
             time.sleep(interval)
 

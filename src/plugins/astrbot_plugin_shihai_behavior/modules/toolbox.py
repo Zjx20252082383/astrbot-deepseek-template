@@ -1809,6 +1809,8 @@ class ToolboxMixin(SuiteBase):
         # 就把活推回去了。两个 schema 合计约 1,100 字符；selfcheck 不常驻，
         # 排查时走 call_tool 就够。
         "delegate_task", "check_delegation",
+        # 2026-12-14：能派就得能撤。没有撤销入口时，派错一单要占住后台 7 分半。
+        "cancel_delegation",
         "call_tool",
     ))
 
@@ -2881,7 +2883,7 @@ class ToolboxMixin(SuiteBase):
         else:
             tail = ""
         return (f"派出去了，编号 {jid}。{tail}后台在跑，聊天不受影响。"
-                f"这个编号你自己记着，她问进度就拿 check_delegation 查；"
+                f"这个编号记着：查进度用 check_delegation，派错了要撤用 cancel_delegation；"
                 f"现在先跟鑫鑫说一句大概要多久，别提后台、队列和编号。")
 
     @filter.llm_tool(name="check_delegation")
@@ -2911,6 +2913,34 @@ class ToolboxMixin(SuiteBase):
         if path:
             return f"做好了，产物在 {path}。直接说做好了，把路径也告诉她。"
         return "这单收尾了，但没留下产物文件。照实说一句。"
+
+    @filter.llm_tool(name="cancel_delegation")
+    async def tool_cancel_delegation(self, event: AstrMessageEvent, job_id: str):
+        '''撤掉一单还没做完的活。派错了、鑫鑫改主意、或者那单占着后台挡住后面的活时用。
+
+        排队中的直接作废；已经开跑的，会让等待脚本立刻停手、产物不再认领。
+        但 Trae 会话里那句指令已经发出去了，撤不回来，它可能还在那儿继续做——
+        这一点必须如实说，不许讲成"已经完全停下了"。
+
+        Args:
+            job_id(string): 要撤的那一单编号，和 delegate_task 返回的一样
+        '''
+        denied = self._tool_guard(event)
+        if denied:
+            return denied
+        dq, _ds = self._deleg()
+        try:
+            r = dq.cancel(job_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[delegation] 撤单失败: {exc}")
+            return "没撤成，后台那边出了点问题。照实说一句，别说已经停了。"
+        if not r.get("ok"):
+            return f"没撤成：{r.get('reason', '原因不明')}。照实说，别编成已经停了。"
+        if r.get("was") == "pending":
+            return "撤了。这单还没开跑，直接作废，什么都不会发生。"
+        return ("撤了。等待脚本已经停手，这一单的产物不会再被认领。"
+                "但 Trae 里那句指令已经发出去了、撤不回来，它可能还在做——"
+                "跟鑫鑫说清楚这一点，别讲成完全停住了。")
 
     @filter.llm_tool(name="delegation_selfcheck")
     async def tool_delegation_selfcheck(self, event: AstrMessageEvent):
