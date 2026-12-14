@@ -3835,7 +3835,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if not audio:
             return {"ok": False, "error": f"没找到可翻唱的《{title}》音源"}
         try:
-            output, model, _index, _cache = await self._request_cover(
+            # _request_cover 的签名是 tuple[Path, str, str, bool, str]，五个返回值。
+            # 这里原先只解四个，12-14 那次「翻唱失败：ValueError too many values to
+            # unpack (expected 4)」就是崩在这一行——歌没唱成还撞了 1 小时熔断。
+            output, model, _index, _cache, _report = await self._request_cover(
                 audio[0], audio[1], self._configured_model(), 0, 0,
                 self._configured_gain("vocal_gain", 1.0),
                 self._configured_gain("instrumental_gain", 1.0),
