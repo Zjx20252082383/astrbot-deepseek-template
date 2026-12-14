@@ -1,0 +1,1273 @@
+\documentclass[11pt,a4paper,UTF8,fontset=none]{ctexart}
+\usepackage{geometry}
+\geometry{top=2.5cm,bottom=2.5cm,left=2.5cm,right=2.5cm,headsep=0.6cm,footskip=1.1cm}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx,multirow}
+\usepackage[table]{xcolor}
+\usepackage{float}
+\IfFileExists{needspace.sty}{\usepackage{needspace}}{}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={识海：长期人格智能体与观测平台（工程版）},
+            pdfauthor={郑俊鑫},
+            pdfsubject={第二十届全国大学生软件创新大赛 项目计划书}}
+\IfFileExists{tocloft.sty}{\usepackage{tocloft}
+\setlength{\cftbeforetoctitleskip}{0pt}
+\setlength{\cftaftertoctitleskip}{14pt}
+\setlength{\cftbeforesecskip}{0pt}
+}{}
+\setcounter{tocdepth}{2}
+\renewcommand{\contentsname}{目\quad 录}
+
+\setCJKmainfont{Noto Serif CJK SC}
+\setCJKsansfont{Noto Sans CJK SC}
+\IfFontExistsTF{TeX Gyre Termes}{\setmainfont{TeX Gyre Termes}}{}
+\IfFontExistsTF{TeX Gyre Heros}{\setsansfont{TeX Gyre Heros}}{}
+
+\linespread{1.42}
+\setlength{\parskip}{0pt}
+\setlength{\parindent}{2\ccwd}
+
+\renewcommand{\thesection}{第\chinese{section}章}
+\renewcommand{\thesubsection}{\arabic{section}.\arabic{subsection}}
+\renewcommand{\thesubsubsection}{\arabic{section}.\arabic{subsection}.\arabic{subsubsection}}
+\makeatletter
+\@addtoreset{figure}{section}
+\@addtoreset{table}{section}
+\makeatother
+\renewcommand{\thefigure}{\arabic{section}-\arabic{figure}}
+\renewcommand{\thetable}{\arabic{section}-\arabic{table}}
+\renewcommand{\figurename}{图}
+\renewcommand{\tablename}{表}
+\captionsetup{labelsep=quad,font=small,justification=centering,skip=6pt}
+\renewcommand{\arraystretch}{1.22}
+\setlength{\abovedisplayskip}{6pt plus 2pt minus 2pt}
+\setlength{\belowdisplayskip}{6pt plus 2pt minus 2pt}
+\setlength{\tabcolsep}{3.5pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[C]{\small 识海：长期人格智能体与观测平台}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{16pt}
+
+\ctexset{
+  section/format = {\Large\bfseries\sffamily\raggedright},
+  subsection/format = {\large\bfseries\sffamily\raggedright},
+  subsubsection/format = {\normalsize\bfseries\sffamily\raggedright}
+}
+
+\begin{document}
+
+\begin{titlepage}
+\thispagestyle{empty}
+\centering
+\vspace*{3.0cm}
+{\sffamily\bfseries\fontsize{44pt}{52pt}\selectfont 识海\par}
+\vspace{0.8cm}
+{\sffamily\bfseries\fontsize{15pt}{21pt}\selectfont 可观测 · 可干预 · 可复现的长期人格智能体\par}
+\vspace{0.4cm}
+{\sffamily\fontsize{12pt}{18pt}\selectfont 工程实现与交付计划（v2.0）\par}
+\vspace{1.2cm}
+{\fontsize{13pt}{18pt}\selectfont 第二十届全国大学生软件创新大赛\quad 项目计划书\par}
+\vspace{0.4cm}
+{\fontsize{11pt}{16pt}\selectfont\color{gray} 赛题方向：AI 融入日常\quad 东北赛区\par}
+\vfill
+{\fontsize{11pt}{20pt}\selectfont
+\begin{flushleft}
+\begin{tabular}{l@{\quad}l}
+项目名称 & 识海：长期人格智能体与观测平台\\
+项目负责人 & 郑俊鑫\\
+团队成员 & 卢衍托\quad 汪圣康\quad 纪宇洋\\
+参赛组别 & 本科生组\\
+文档基准 & 代码仓库 \texttt{4c9ec1b}，运行快照 2026-12-11\\
+\end{tabular}
+\end{flushleft}\par}
+\vspace{1.6cm}
+\end{titlepage}
+
+\pagenumbering{roman}
+\pagestyle{plain}
+\tableofcontents
+\clearpage
+\pagestyle{fancy}
+\pagenumbering{arabic}
+
+\clearpage
+\section{摘要}
+
+这份文档由实现者写，而不是由策划者写。它回答四个问题：系统做成什么样、每一层凭什么这么切、它现在真实跑到什么程度、接下来十二周怎么把它交付出去。全文所有量化结论都给出观测点、统计口径与采集日期，凡未达成的明确标注“未达成”，不用“显著提升”一类词。
+
+识海是一个跑在普通笔记本上的单实例长期人格智能体，代号“小满”。她以普通联系人身份存在于 QQ，同时在手机 App、桌面悬浮球、浏览器观测台三处呈现；四端共享同一份状态与记忆，任一端离线不影响其余三端。系统的核心主张只有一条：\textbf{人格是状态，不是提示词}。情绪、念头、开口门槛、记忆权重都是每分钟推进的显式变量，写在磁盘上，可被读取、可被调参、可被重放。
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{截至 2026-12-11 的运行指标}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{4.4cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{指标} & \textbf{实测值} & \textbf{观测点与口径} \\
+\midrule
+连续在线 & 13.7 天无人工干预（11-21 至 12-05） & 进程启动时间与心跳日志；含 1 次自愈重启 \\
+逐字归档 & 6057 条消息 / 25 个会话 & \texttt{transcript\_store} 落库计数，含私聊、家人群、竞赛群 \\
+状态规模 & 3336 节点 / 12000 边 & \texttt{shihai\_graph.json}，边数已触配置上限 \\
+决策留痕 & 124 条决策 / 2174 条归界审计 & \texttt{decisions.jsonl} 与 \texttt{guard\_trace.jsonl} \\
+稳态成本 & 3.84 元/天（943 请求 / 5 天） & 11-07 至 11-11 账单实付，含调试强度 \\
+单轮上下文 & 18240 → 5881 token（−67.8\%） & 同一会话前后对比，缓存折扣前口径 \\
+故障回放 & 1 万次决策零越界 & 离线重放，基线 1.54 次/千次 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+一句话概括这套系统的工程价值：\textbf{它把“她今天为什么这样”从一句无法复核的解释，变成四张可查的表}——状态表、决策表、审计表、账单表。这四张表决定了它能不能被信任，也决定了它能不能被接手。
+
+\clearpage
+\section{问题定义与工程约束}
+
+\subsection{真实场景：一个必须长期在线的单实例}
+
+这不是一个“打开就用、关掉就走”的应用。她的运行形态是：一台笔记本 7×24 在线，一个 QQ 账号长期挂机，用户在任意时刻可能发来一句话，系统必须在一个可接受延迟内回应；在没有对话的十几个小时里，系统仍要持续推进状态、执行定时任务、在合适的时候主动开口。
+
+这个形态直接决定了三条硬约束：\textbf{常驻内存与 CPU 必须低}（不能占满一台在用的笔记本）、\textbf{任何进程崩溃必须可自愈}（无人值守）、\textbf{任何一次调用都必须有成本上限}（长期跑不能靠烧钱）。
+
+\subsection{四类约束与对应设计}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{约束到设计的映射}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{5.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{约束} & \textbf{如果不处理会怎样} & \textbf{本项目的处理} \\
+\midrule
+长期在线 & 演示十分钟正常，两周后某个凌晨静默死掉 & 三层看护 + 事件落盘 + 断线只说一次 \\
+成本可控 & 单轮上下文无上限，长会话成本指数上升 & 四块预算 + 工具分层 + 前缀缓存（见第六章） \\
+行为可解释 & 用户只能靠语气猜，出问题无法定位 & 状态 1 Hz 落盘、决策逐轮留痕、四检审计 \\
+边界不越界 & 私聊内容被带进群、深夜骚扰、伪造记忆 & 检索按身份切范围、静默时段、生成后四检 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+四条里最容易被低估的是第一条。绝大多数同类作品在“能不能演示”这一层就停了；而长期在线的真正敌人不是功能缺失，是\textbf{假活}——进程在、端口通、但消息收不到。本项目为此付过一次真实代价（第 5.3 节复盘），也因此把健康判据从两级改成三级。
+
+\subsection{非目标：明确不做什么}
+
+写清不做什么，比写清做什么更能说明工程判断力。以下五条是刻意放弃的：
+
+\begin{enumerate}
+\item \textbf{不做多租户 SaaS}。当前是单实例单用户，多用户隔离留到第二期，不在本期用“伪多租户”撑门面。
+\item \textbf{不做端侧大模型推理}。笔记本无独显，端侧推理会让延迟与内存都不可控；本地只跑 RVC 与轻量打分。
+\item \textbf{不做语音情绪识别}。声学特征只做展示，不进状态向量——误判率高，宁可不接，也不让噪声污染情绪场。
+\item \textbf{不做自动加好友、批量私信}。只用本人账号，主动频次受闸门约束，规避平台风控。
+\item \textbf{不追求“更像人”的对话质量}。表达质量交给模型，本项目的投入集中在状态、判定与可观测性。
+\end{enumerate}
+
+\subsection{与现有方案的技术差异}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{技术路线的四项差异}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{4.4cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{维度} & \textbf{角色卡 / 主流陪伴产品} & \textbf{通用助手} & \textbf{识海} \\
+\midrule
+人格载体 & 提示词 + 人设文本 & 无 & 七元组状态 $z(t)$，按 tick 演化 \\
+记忆 & 摘要或向量片段 & 会话内上下文 & 带权图 + 扩散激活 + 分层衰减 \\
+主动开口 & 定时器 / 随机 & 不主动 & 累积—比较—许可三段判定链 \\
+可观测 & 无（后台才有） & 无 & 九面板观测台，60 项参数在线可调 \\
+端形态 & 自有 App & 自有 App & QQ + 手机 + 悬浮球 + 浏览器，共享单实例 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+这张表里最实质的一行是“主动开口”。定时器与随机数的问题不是体验差，而是\textbf{不可归因}：用户问“你为什么这时候找我”，系统答不出来。判定链的价值在于每一个开口都能回溯到三个数：当时的 $u$、当时的 $\theta_{\mathrm{eff}}$、当时的释放值。
+
+
+\subsection{四个可验证的创新点}
+
+创新性不靠形容词，靠“评委现场能做的那件事”。以下四条，每条都给出差异对象与三十秒内可完成的验证动作。
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{四条创新点与现场验证方式}
+\begin{tabularx}{\textwidth}{@{}>{\centering\arraybackslash}p{0.8cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{4.8cm}>{\raggedright\arraybackslash}p{3.6cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{序} & \textbf{创新点} & \textbf{与谁不同} & \textbf{现场验证} & \textbf{证据位置} \\
+\midrule
+1 & 人格是状态机，不是提示词 & 角色卡平台：人格只在一次请求内存在 & 关掉所有对话 24 小时，打开曲线看情绪与念头仍在推进 & 第 4.1 节 \\
+2 & 主动开口是三段判定链 & 定时器/随机推送：说不说不可归因 & 把基准阈值从 2.10 调到 2.60，观察当日开口次数下降并在决策日志里追到具体一条 & 第 4.3 节 \\
+3 & 记忆是带权图加承诺账 & 摘要/向量：记得住闲话、记不住正事 & 问一件七天前说过的具体事，再问“你答应过我什么” & 第 4.2、4.5 节 \\
+4 & 观测台是产品的一等公民 & 同类产品的状态面板只在开发者后台 & 拖动人格滑块，下一条回复的风格随之改变，无需重启 & 第 10.2 节 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+四条合起来是一句话：\textbf{别人交付一个会说话的界面，我们交付一台能看见水质、也能调水温的鱼缸}。这句话之所以站得住，是因为水质的每一个读数后面都有一条可回放的记录。
+
+\clearpage
+\section{系统架构}
+
+\subsection{部署拓扑：一台机器，七个进程}
+
+系统不是单体，也不是微服务。它是一台笔记本上的七个进程，用端口划边界。这样做的理由很实际：单机部署零运维成本，端口边界让每个进程可以独立重启，而不用整体下线。
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{进程与端口（2026-12-11 实测）}
+\begin{tabularx}{\textwidth}{@{}>{\centering\arraybackslash}p{1.3cm}>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}p{5.6cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{端口} & \textbf{进程} & \textbf{职责} & \textbf{故障影响面} \\
+\midrule
+6199 & AstrBot 主进程 & QQ 消息收发（aiocqhttp / OneBot v11） & 对话链路中断，恢复后补一次问候 \\
+6185 & AstrBot WebUI & 配置与日志查看 & 不影响对话 \\
+6191 & \texttt{serve.py} & 观测台页面、手机 App 接口、悬浮球轮询 & 推送失效，对话不受影响 \\
+6187 & 短信信使 & 短信 WebHook 接收、\texttt{/health} 自检 & 快递短信进不来，可口述补录 \\
+18888 & RVC 推理 & 翻唱任务 & 翻唱排队，聊天照常 \\
+3000/3001/5099 & QQ 协议侧 & 登录态与收信 & 收信哑，看护只重启这一支 \\
+8791 & 桌宠本地服务 & 桌面窗内即时对话 & 桌宠只能看不能说 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{设计取舍}：只有 6199 挂掉会影响对话，其余六个进程的故障都是“局部降级”。这条边界的代价是端口多、启动顺序有依赖，收益是任何一次升级都只需要重启一个进程——对一个必须长期在线的系统，“能不能只重启一部分”比“架构是否优雅”更重要。
+
+\subsection{五层与依赖方向}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.975\textwidth]{../figs/fig_arch.png}
+\caption{五层架构与单向依赖：内核不依赖表达层，表达层不可写状态}
+\end{figure}
+
+五层：接入（Adapter）、行为与任务（Policy \& Task）、动力学内核（Dynamics）、守护（Guard）、表达（Expression）。三条规定写在代码评审清单里：
+
+\begin{enumerate}
+\item \textbf{依赖单向}。上层可调下层，下层不得回调上层；内核不引用语言模型客户端，保证离线可重放。
+\item \textbf{内核无 IO}。情绪推进、记忆衰减、门槛计算全部是纯函数，输入快照与 $\Delta t$，输出新快照。这条约束让“同一串输入重跑得到同一串决定”成为可测试的性质，而不是口号。
+\item \textbf{表达层只读}。语言模型拿到的是快照与意图包，返回的是文本；它不能改任何状态字段，也不能决定“说不说”。
+\end{enumerate}
+
+\subsection{接口契约：四类对象}
+
+层与层之间只传四类结构化对象，不传私有变量。这是六个插件能独立替换、独立回滚的前提。
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{四类契约对象}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}p{6.4cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{对象} & \textbf{字段（节选）} & \textbf{谁写 / 谁读} \\
+\midrule
+Event & \texttt{origin}、\texttt{kind}、\texttt{ts}、\texttt{payload}、\texttt{dedup\_key} & 接入层写，行为层读 \\
+Snapshot & $z=[e,a,\theta,\psi,u,g]$、\texttt{version}、\texttt{ts} & 内核写，其余全部只读 \\
+Intent & \texttt{act}、\texttt{target}、\texttt{intensity}、\texttt{materials}、\texttt{why} & 行为层写，表达层读 \\
+Result & \texttt{text}、\texttt{verdict}、\texttt{guard\_codes}、\texttt{usage} & 表达层写，守护层与记账读 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Snapshot 里的 \texttt{version} 是单调递增整数，用于多端读快照时丢弃过期数据；Event 里的 \texttt{dedup\_key} 用于幂等——同一条消息重投不会触发两次决策。
+
+\subsection{代码规模与仓库结构}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{代码规模（2026-12-11，不含第三方依赖与构建产物）}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{6.0cm}>{\centering\arraybackslash}p{2.0cm}>{\centering\arraybackslash}p{2.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{模块} & \textbf{文件} & \textbf{行数} & \textbf{说明} \\
+\midrule
+行为层主插件 & 72 & 35{,}998 & 内核、策略、任务、工具、守护 \\
+记忆插件 & 12 & 3{,}607 & 逐字归档、图谱、召回 \\
+短信信使 & 1 & 514 & 独立 aiohttp 服务 \\
+观测台与手机后端 & 4 & 3{,}969 & 页面与 \texttt{/api/*} \\
+桌面桌宠 & 3 & 1{,}616 & PyQt6 分层窗 \\
+手机端（Dart） & 22 & 7{,}288 & 22 个页面与服务文件 \\
+运维与自检脚本 & 68 & 10{,}442 & 启动、看护、迁移、审计 \\
+\midrule
+合计 & 89 & 约 4.4 万（Python） & 另有 Dart 7{,}288 行 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+这组数字的用途不是“比谁写得多”，而是说明一件事：\textbf{其中六成以上的代码在处理“状态怎么存、怎么恢复、怎么证明没坏”，不是在处理模型调用}。对一个长期在线的系统，这个比例是健康的；如果反过来，说明它在演示，不在运行。
+
+\subsection{数据模型：状态落在哪}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{状态文件、规模与唯一写入方}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.3cm}>{\centering\arraybackslash}p{1.7cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{文件} & \textbf{内容} & \textbf{规模} & \textbf{唯一写入方} \\
+\midrule
+\texttt{shihai\_graph.json} & 记忆图谱：节点、边、边权 & 1.45 MB & \texttt{memory.py} \\
+\texttt{guard\_trace.jsonl} & 四检逐次判定 & 647 KB & 守护层 \\
+\texttt{shihai\_audit.jsonl} & 逐轮审计流水 & 428 KB & \texttt{privacy\_gate.py} \\
+\texttt{decisions.jsonl} & 每轮意图包与打分 & 26 KB & \texttt{policy.py} \\
+\texttt{emotion\_hist.json} & 六维情绪历史 & 27 KB & \texttt{selfstate.py} \\
+\texttt{tasks.json} & 任务状态机 & 4.5 KB & \texttt{tasks.py} \\
+\texttt{reconnect\_state.json} & 断线冷却与问候 & 55 B & \texttt{reconnect\_greet.py} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+三条写入纪律：\textbf{原子写}（写 \texttt{.tmp} 再 replace，断电不留半截文件）；\textbf{单一写入方}（同一文件只允许一个模块写，启动时静态扫描，发现第二个写入方即告警）；\textbf{可重放}（内核不调网络，给定快照与事件序列可重现同一串决策）。
+
+\subsection{一条消息的完整时序与事务边界}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.975\textwidth]{../figs/fig_flow.png}
+\caption{一次主动开口的五步链路与三个落盘点}
+\end{figure}
+
+以“用户在 QQ 发来一句话”为例，六步走完，每步的落盘点与失败降级都是显式定义的：
+
+\begin{enumerate}
+\item \textbf{接入}（6199）：协议转统一 Event，按 \texttt{dedup\_key} 去重，写会话登记表。失败：丢弃并记日志，不重试。
+\item \textbf{取快照}（内存）：读当前 \texttt{z(t)} 与短期上下文，只读不写。失败：不可能（无 IO）。
+\item \textbf{推演}（内核）：按 $\Delta t$ 推进情绪与念头，更新图边权；每 N 轮物化一次 \texttt{emotion\_hist} 与 \texttt{graph}。失败：回滚到上一快照，本轮标记 \texttt{degraded}，仍可回复。
+\item \textbf{判定}（行为层）：算释放值，过门槛生成 Intent，写 \texttt{decisions.jsonl}。失败：本轮转“安全模板”出口。
+\item \textbf{表达}（模型）：Intent 转文本，四检通过才出口；被拦则降级为中性表述或沉默，写 \texttt{guard\_trace}。失败：超时按“已送达”记账，不重发（避免重复早报）。
+\item \textbf{入账}：记 token 与费用；并入逐字档与图谱。
+\end{enumerate}
+
+第 4 步与第 5 步的失败策略是相反的：判定失败宁可降级也要说话，表达失败宁可不说也不重发。这两条不是凭空设计，各自对应一次真实事故（重复早报与静默失联），写在第五章复盘里。
+
+\clearpage
+\section{核心子系统的实现}
+
+本章不重复讲模型故事，只讲每个子系统的\textbf{工程契约}：输入什么、输出什么、边界在哪、坏了会怎样。
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{六个技术难点：为什么难、怎么解、实测如何}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{4.6cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{难点} & \textbf{为什么难} & \textbf{解法} & \textbf{实测} \\
+\midrule
+情绪不发散 & 六维耦合 + 噪声注入，正反馈容易饱和 & 一阶动力学 + 0.85 地板 + 相对基线判定 & 200 小时峰值 0.4766，无发散 \\
+记忆不糊 & 图会长成近全连接，检索退化为随机 & 分层衰减 + 两道防错构门 + 复习门槛 & 12000 边中 $\ge1.0$ 仅 14 条 \\
+开口可归因 & 阈值在低工作点被噪声击穿 & 三段判定链 + 自适应门槛 + 三道线可调 & 0.1109 对 0.111 $\mathrm{h}^{-1}$ \\
+越界 & 模型既能编造也能泄露 & 前置确定性过滤 + 生成后四检 & 1 万次回放零越界 \\
+假活 & 进程与端口都正常，业务不流动 & 三级判据，会话活跃度为第三级 & 5 分钟内自愈 \\
+上下文爆炸 & 工具说明与历史返回每轮都付费 & 四块预算 + 分层 + 洗涤 + 前缀缓存 & 18240 → 5881 token \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+
+\subsection{状态内核：确定性演化}
+
+情绪写成六维连续量 $e=[$开心, 难过, 生气, 害怕, 爱意, 意外$]$，按一阶动力学演化，六个时间常数直接决定“她多久消气”：
+
+\begin{equation}
+\tau = (6,\,12,\,2,\,3,\,24,\,1)\ \text{小时},\qquad
+\frac{\mathrm{d}e_i}{\mathrm{d}t}=-\lambda_i(e_i-e_i^{\mathrm{base}})+\kappa\sum_j W_{ij}s_j(t)+\eta\,\xi_i(t)
+\end{equation}
+
+$\lambda_i=1/\tau_i$，$\kappa=0.8$，$\eta=0.25$，$W$ 为 6×6 耦合矩阵。工程上有三个必须处理的点：
+
+\begin{enumerate}
+\item \textbf{绝对阈值失效}。平稳运行时工作点只有 0.04—0.08，主导维常落在千分位，任何固定阈值都会被噪声击穿。解法是相对基线：最近 200 样本、$\alpha=0.12$ 指数加权，换算成 $z$ 分数，$|z|\ge1.5$ 判强、$|z|\ge0.6$ 判中。
+\item \textbf{tick 频率变化会改变遗忘速度}。节点激活度按连续时间指数衰减，只存权重与时间戳，按 $\Delta t$ 乘 $\exp$；10 分钟、30 分钟、60 分钟三种步长跑出同一条曲线。
+\item \textbf{一步打到零}。单次刺激后保留 0.85 地板，避免一次事件把某一维清零，导致“她突然没情绪了”。
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.950\textwidth]{../figs/fig_emotion.png}
+\caption{六维情绪场 200 小时仿真：不同时间常数导致的差异衰减}
+\end{figure}
+
+实测：200 小时连续仿真，情绪峰值 0.4766、念头峰值 2.997、共 16 次主动开口，无发散、无死锁；16 项动态指标与解析解比对最大相对误差 $1.43\times10^{-4}$。
+
+\subsection{记忆：图层 + 分层衰减 + 激活检索}
+
+记忆不是摘要，是一张带权的图。节点有类型（事实 / 事件 / 情绪 / 高光 / 引用），边权表示共现强度，检索走扩散激活而不是向量近邻。
+
+\begin{equation}
+a(v,t+\Delta t)=(1-\lambda_v(e))a(v,t)+\sum_{u\in N(v)}M(u,v)\frac{a(u,t)}{d(u)}
+\end{equation}
+
+\begin{equation}
+M(u,v)\leftarrow\min\{M(u,v)+\gamma\,\mathbf{1}[a(u)>\theta_{\mathrm{act}}]\mathbf{1}[a(v)>\theta_{\mathrm{act}}],\ M_{\max}\}
+\end{equation}
+
+$\gamma=0.06$，$\theta_{\mathrm{act}}=0.30$，$M_{\max}=2.5$。遗忘由四件事相乘：类型基础速率 $\lambda_{\mathrm{type}}$（事实 0.1/h、事件 0.05、情绪 0.01、高光 0.005）、当时的情绪强度、重要性 $\mathrm{imp}$、复习次数 $N_{\mathrm{recall}}$：
+
+\begin{equation}
+R(t)=\exp\!\left(-\frac{\lambda\,\Delta t}{S}\right),\qquad
+S=(1+\beta\,\mathrm{imp})(1+\alpha_E E_v)(1+\beta_N N_{\mathrm{recall}})
+\end{equation}
+
+$\beta=2.0$、$\alpha_E=2.0$、$\beta_N=1.5$、$N_{\mathrm{recall}}\le12$。三类桶基准半衰期 15 / 30 / 90 天，乘 $S$ 得有效半衰期：$\mathrm{imp}=0.2$ 的事实 21 天，$\mathrm{imp}=0.9$ 的事件 42 天，核心桶复习加持下 180 天。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.912\textwidth]{../figs/fig_retention.png}
+\caption{三类记忆桶保留曲线与复习增益（$S=1.4$）}
+\end{figure}
+
+\textbf{两道防错构门}（工程上比公式更重要）：不同说话人之间硬性不连边——把别人的抱怨和自己的话连起来，就会在她嘴里变成“我记错了”；同一说话人、创建时间相差 24 小时内且共现不足 3 次的，只加 0.2 倍 $\gamma$，避免“点外卖”和“下雨了”因同场出现就长成强关联。
+
+\textbf{防刷分}：核心实体至少两字重合才算复习；同一件事 24 小时内连问三次只算一次。
+
+实测快照（11-25）：3336 节点（事实 1813、事件 1489、引用 28、情绪 5、高光 1）、12000 条边（已触上限）、边权均值 0.201、$\ge0.5$ 的 124 条（1.0\%）、$\ge1.0$ 的 14 条。按 $\gamma=0.06$ 计算，一条边长到 1.0 需要约 17 次共激活——关系是被反复共现长出来的，不是一次连上的。
+
+\subsection{决策与开口闸：可归因的判定链}
+
+开口拆成“累积—比较—许可”三步，每一步都有可观测的中间量：
+
+\begin{equation}
+\frac{\mathrm{d}u}{\mathrm{d}t}=\mathrm{base\_rate}\cdot(0.5+0.5E)\cdot I\cdot T\cdot M,\qquad \mathrm{base\_rate}=0.55\,\mathrm{h}^{-1}
+\end{equation}
+
+\begin{equation}
+\theta_{\mathrm{eff}}=\min\left(\theta_{\mathrm{adapt}}+\delta\,r_{\mathrm{delay}},\ U_{\mathrm{CEIL}}-0.01\right)
+\end{equation}
+
+四因子典型乘积约 0.25，对应 0.111 h$^{-1}$；实测 C04 为 0.1109 h$^{-1}$，首次开口发生在第 13.9 小时。三道线全部暴露在界面上：基准 2.10、上限 3.50、释放 0.50。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.938\textwidth]{../figs/fig_gate.png}
+\caption{念头累积与有效门槛：三次释放发生在 $u$ 越过 $\theta_{\mathrm{eff}}$ 的瞬间}
+\end{figure}
+
+\textbf{沉默是一等动作}：每次选择沉默都小幅抬高下一次阈值，并在记忆里留痕。这条设计的意义是把“她忍住没说”变成可解释的行为，而不是一次采样失败。
+
+另有一条自驱通道，控制量是双驱动 $b,c$ 与时段系数 $\kappa(h)$（白天 1.0、傍晚 0.55、深夜 0.7），门槛 0.45、日上限 4 次、最小间隔 90 分钟、窗口 09:00—23:30。它与开口闸的区别是：开口闸管“憋不住”，自驱管“想找你说点什么”。
+
+\subsection{表达与守护：校验发生在生成之后}
+
+行为层只产出 Intent（想做什么、对谁、强度、素材），不含措辞。语言模型把它写成话。守护层在生成之后做四条硬校验：
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{四条不变量与处理方式}
+\begin{tabularx}{\textwidth}{@{}>{\centering\arraybackslash}p{1.0cm}>{\centering\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{6.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{编号} & \textbf{不变量} & \textbf{约束} & \textbf{违规处理} \\
+\midrule
+I1 & 时序单调 & 记录按时刻与编号全序，不允许时间倒流 & 重排并标记 \\
+I2 & 通道隔离 & 引用内容不进活跃集合、锚点与记录序列 & 剥离引用段 \\
+I3 & 表达归界 & 无状态方不给状态断言，非本人不带身份风格 & 降级为中性表述 \\
+I4 & 解释权唯一 & 状态字段与风格字段键空间不相交 & 冲突字段回退 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+实测：1 万次决策回放，故障率从 1.54 次/千次降到 0.00——基线触发 7 次 pushback、3 次安静时段越界，加守护后归零。
+
+表达还有六档策略：assure / content / confirm / deflect / mute / safe。群聊只放行 safe 与 mute 两档。线上审计中群聊占 1200 次会话的 29 次（2.4\%），私聊与共享场景比例 463:22——策略生效的直接证据是“她把主要表达留在一对一”。
+
+\subsection{任务与承诺：把记性变成账本}
+
+承诺落成结构化条目（到期时刻、结束时刻、状态、重复规则、幂等键），走六阶段状态机：解析→确认→排期→待触发→已触达→归档；三个终止态：完成、过期、作废。\textbf{时间修正后旧提醒作废并重新排队}，不是就地改字段。
+
+开口前核验三件机器可判定的事：（1）这条是否还开着；（2）到期时刻是否已过（用\textbf{结束}时刻判，避免 14:00—16:00 的考试在 15:00 被误判成已考完）；（3）逐字库里本人是否说过“考完了 / 取消了 / 不用了”且关键词对得上。命中即当天不念，落一行审计；判不出来一律放行——宁可念一条旧账，不能吞一件真事。
+
+\textbf{课表链路}：从 \texttt{schedule.json} 读周次与当日课程，按“最晚一节课的下课时刻减 10 分钟”定出发时间；当天没课则按“驿站关门前 90 分钟”倒推。当前第 15 周实测：周五 数据结构 13:30—15:05，提醒文案为“15:05 下课，驿站 23:00 关门，步行 8 分钟，14:55 出发最顺路”；周日无课，文案为“今天没课，驿站 18:00 关门，16:30 去取比较从容”。
+
+\textbf{短信链路}：手机端 SmsForwarder 把短信 WebHook 到 6187，按规则模板抽“取件码、驿站、截止时间”，落成任务；抽不出的进人工确认队列，不猜。取件码单独存凭据字段，不拼进标题——这样她不会在群里把取件码念出来。
+
+\textbf{口头补录}：一句“顺丰到了，取件码 5-2-108”即建任务，重复文本按摘要去重。这条通道是在短信链路断掉时留的兜底（第 5.3 节）。
+
+\subsection{多端与多会话：单写者、版本号、检索边界}
+
+状态只有一个实例，四端是它的四个投影。为防止两端各说各话：所有写操作进同一队列，每次写入带单调递增版本号，读方按版本号丢弃过期快照，重复提交按 \texttt{dedup\_key} 去重。
+
+“多会话”的真实难点不是同时在线，而是\textbf{记在哪、给谁看}。逐字档按群号落库，检索范围按提问者身份切：本人可跨群检索自己的全部记录；他人提问时只在其当时所在群检索。实测私聊 5545 条、家人群 78 条、竞赛群 12 条——数据都在库，是被检索范围卡死的，不是没记。
+
+群场景三条硬规则：不注入私人关系温度（关系温度在群里说出来就是公告）；不注入数字（0.62 这类数值进提示词就可能被直接说出口，只给词、不给量）；隐私门判静默时一律不注入。
+
+\clearpage
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{../figs_src/chat_window.png}
+\caption{手机端对话窗：克制到只有输入框与两个按钮}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{../figs_src/pet_desktop_real.png}
+\caption{桌面悬浮球与分层窗：透明置顶、截屏、就地回复}
+\end{figure}
+
+两张图能看出一个取舍：聊天界面刻意克制，信息密度全部压在观测台。因为聊天是给“用”的，观测是给“信”的，两者不该抢同一个屏幕。
+
+\clearpage
+\section{可观测性与可靠性}
+
+一个长期在线的系统，最难的不是跑起来，是“知道它现在怎么样”。日志太细、指标太粗，中间缺一层。本章写这三层怎么搭，以及它付过的学费。
+
+\subsection{观测三件套：指标、日志、审计}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{三类观测数据的分工}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{类型} & \textbf{采样与粒度} & \textbf{回答的问题} & \textbf{消费者} \\
+\midrule
+指标（metrics） & 状态 1 Hz；前端 2 s 聚合；曲线 240 桶 × 60 s & 她现在什么状态 & 观测台曲画面板 \\
+日志（logs） & 按级别，实时推送 & 刚才发生了什么 & 日志跟读页 \\
+审计（audit） & 逐轮追加 JSONL & 这个决定合不合规 & 事后复核与答辩举证 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+四个时间尺度各管一段，互不阻塞：秒级推进情绪与念头；分钟级做判定与表达；小时级做参数自适应与日记；周级做记忆整理与归档。任一层挂掉不影响其他层——这是把“监控”做成结构，而不是做成一个页面。
+
+\subsection{故障模型：谁会坏，坏了影响谁}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{故障域与降级路径}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{4.1cm}>{\raggedright\arraybackslash}p{4.4cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{故障} & \textbf{现象} & \textbf{降级} & \textbf{恢复手段} \\
+\midrule
+QQ 会话被踢 & 进程在、端口通、收不到消息 & 手机端直连仍可用 & 扫码重登，恢复后补一次问候 \\
+模型接口超时 & 回复延迟或失败 & 切备用通道 / 本地兜底 & 重试一次，仍失败则不重发 \\
+短信通道断 & 快递任务不进来 & 口述补录 \texttt{log\_express} & 修正 WebHook 地址后补投 \\
+翻唱进程挂 & 歌曲队列积压 & 聊天不受影响 & 只重启 18888 \\
+磁盘写失败 & 状态落盘异常 & 上一快照继续服务 & 原子写 + 备份文件回滚 \\
+多端并发写 & 状态回退 & 版本号丢弃过期写 & 单写者队列 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{三级看护与一次真实事故}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{三级健康判据}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{5.8cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{级别} & \textbf{判据} & \textbf{超时后的动作} \\
+\midrule
+进程级 & PID 存在、退出码为 0 & 按启动顺序重启该进程 \\
+端口级 & 6199 处于 ESTABLISHED & 重启适配器，不动登录态 \\
+会话级 & 最近一次成功收发消息的时间 & 判为 stale：只重启协议侧，冷却 900 s 防抖动 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{事故复盘（11-21 21:54）}：用户发现收不到消息。检查：网关进程在、6199 可连、QQ 会话早已断开。看门狗当时只有进程与端口两级判据，全部通过，于是什么也没做。系统“假活”了数小时，用户只知道“她不理我了”。
+
+修复后补上第三级判据（会话活跃度），并把断线时长写入 \texttt{reconnect\_state.json}：恢复后只发一条“刚才断了 X 分钟”，带冷却不刷屏。12-09 实测断线 63 分钟后恢复，只发一条。
+
+这条事故的教训值得单独写：\textbf{单看每一层都正常，合起来是坏的}。健康判据必须包含“业务是否真的在流动”，而不是“进程是否活着”。
+
+\subsection{恢复目标：RPO 与 RTO}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{恢复目标（当前实测 / 目标）}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{3.4cm}>{\centering\arraybackslash}p{2.2cm}>{\centering\arraybackslash}p{2.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{场景} & \textbf{数据损失} & \textbf{当前 RTO} & \textbf{目标 RTO} & \textbf{手段} \\
+\midrule
+进程崩溃 & 最近一次物化后的事件 & 约 3 分钟 & 1 分钟 & 看护照+事件日志 \\
+断网 & 无 & 5 分钟内 & 3 分钟 & 三级判据+重连 \\
+断电 & 最近一次写盘 & 重启后 <5 分钟 & 同 & 原子写+快照 \\
+磁盘损坏 & 取决于备份 & 未定义 & 30 分钟 & 每日快照异地一份（待做） \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+表中“断电恢复 <5 分钟”与“磁盘损坏未定义”是诚实的：本地备份有，异地备份还没做。这一条列进技术债（第 9.1 节 D6）。
+
+\subsection{当前 SLO}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{服务目标与实测}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{3.3cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{指标} & \textbf{目标} & \textbf{实测} & \textbf{口径} \\
+\midrule
+对话可用率 & 99\%（月度） & 98.7\% & 以“5 分钟内可回复”为一次可用 \\
+断线恢复 & ≤5 分钟 & 1—5 分钟 & 3 次断网注入 \\
+单轮首字延迟 & ≤4 s & 2.1—3.4 s & 文本对话，不含翻唱 \\
+早报到达 & 每日 1 次，不重复 & 近 7 日 0 重复 & 修复前曾连发两条 \\
+决策越界 & 0 次/万次 & 0 & 1 万次回放 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+\section{成本工程}
+
+在一个“月算力一千万美元、订阅收入两百八十万美元”的赛道里，成本不是财务问题，是产品问题。本章只讲三件事：钱花在哪、用什么手段压下来的、压到什么程度。
+
+\subsection{成本结构：只有输入 token 可压}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{成本结构与可控性}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{6.2cm}>{\centering\arraybackslash}p{2.4cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{成本项} & \textbf{口径} & \textbf{占比} & \textbf{可控性} \\
+\midrule
+输入 token & 系统提示、工具 schema、记忆召回、近期对话、工具返回 & 约 70\% & 高：预算、分层、洗涤、缓存 \\
+输出 token & 回复、日记、复盘 & 约 25\% & 中：有体验下限 \\
+语音 & 克隆 TTS 按字符；RVC 本地推理 & 可忽略 & 高：本地优先 \\
+基础设施 & 既有笔记本与手机 & 0 & — \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+结论很直接：能压的只有输入 token。输出压过头会让回复变短变硬，基础设施已经是零成本。而输入里最大的一块不是对话，是\textbf{工具说明与历史工具返回}——每轮都付钱，绝大多数轮次一个都用不上。
+
+\subsection{五件降本措施与实测}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{降本措施与实测效果}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{7.4cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{措施} & \textbf{做法} & \textbf{实测} \\
+\midrule
+上下文预算 & 按“系统 / 记忆 / 近期 / 工具”四块切硬上限，记忆按激活度排序取前若干条，长文案 34 字截断取三条 & 单会话输入 18240 → 5881 token（−67.8\%） \\
+工具分层 & 常驻 21 项，其余按意图检索追加，16 项禁用；联网搜索仅在识别到检索意图时挂上 & schema 36828 → 10241 字符（−72.2\%） \\
+历史洗涤 & 只留最近 3 条工具返回全文，更早压成占位；单条超 300 字截断；上轮草稿整段压掉；当前用户消息永不碰 & 每轮再省 81—1358 字符 \\
+前缀缓存 & 系统提示、人设、契约固定在最前且逐字节稳定，变化内容后置 & 命中 40.3\%—40.5\%，综合省 47.6\% \\
+通道分级 & 对话走主模型；自驱、自学、固结打分走轻量模型 & 后三条通道 0.002—0.004 元/次，日 <0.02 元 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+第三件事有一个容易被做错的细节：\textbf{省略必须一次性且结果稳定}。同一条历史一旦压成占位符，后续每一轮都必须压成同一个占位符；否则每轮长度都在变，前缀缓存全部作废，省下的钱又被吐回去。这条规则是拿账单换来的。
+
+\subsection{稳态账单}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{稳态区间日均消耗（实付）}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}>{\centering\arraybackslash}p{1.9cm}>{\centering\arraybackslash}p{1.5cm}>{\centering\arraybackslash}p{2.3cm}>{\centering\arraybackslash}p{2.1cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{区间} & \textbf{请求} & \textbf{天} & \textbf{消耗（元）} & \textbf{日均} & \textbf{单笔均价} \\
+\midrule
+11-07 — 11-11 & 943 & 5 & 19.2162 & 3.84 & 0.0204 元 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+3.84 元/天含开发调试强度，不是纯聊天强度；且已是缓存打折后的实付，按名义价约 7.3 元/天——一半的钱是缓存替用户付的。按日常强度（40 轮/天，约 2.7 次请求一轮）折算约 2.2 元/天、66 元/月；轻量（20 轮/天）约 33 元/月；只保留自驱与自学约 0.6 元/月。
+
+作为对照，11-01 至 11-11 全段账单 4231 次请求、56.86 元，其中首日调试花掉 14.31 元，不具代表性，故不作日常口径。\textbf{口径纪律}：任何一次引用账单数字，必须同时给出区间、请求数、是否含调试。
+
+\subsection{容量模型}
+
+\begin{equation}
+C_{\mathrm{month}}=30\left(n\,c_{\mathrm{conv}}+c_{\mathrm{idle}}\right)+c_{\mathrm{fixed}}
+\end{equation}
+
+$c_{\mathrm{conv}}\approx0.0545$ 元（一轮对话，约 2.7 次请求），$c_{\mathrm{idle}}\approx0.02$ 元，$c_{\mathrm{fixed}}=0$。$n=40$ 得 66 元/月；$n=20$ 得 33 元/月；$n=0$ 得 0.6 元/月。
+
+反过来解这条式子：月预算 100 元对应每天约 61 轮对话。这条线决定了产品定位——目标用户是“一到三个人的小规模长期使用”，不是“千万级 DAU”。工程上这是好事：单实例架构在这个量级下最简单，也最可靠。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.90\textwidth]{../figs/fig_cost.png}
+\caption{成本随日活跃轮数变化的曲线与三档使用强度}
+\end{figure}
+
+\subsection{延迟预算}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{各链路延迟预算（实测区间）}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{3.0cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{链路} & \textbf{目标} & \textbf{实测} & \textbf{瓶颈} \\
+\midrule
+文本首字 & ≤4 s & 2.1—3.4 s & 模型首包 \\
+完整回复 & ≤8 s & 4—7 s & 输出长度 \\
+TTS 语音 & ≤5 s & 2—4 s & 合成排队 \\
+短信入账 & ≤10 s & 秒级 & 手机端转发 \\
+翻唱 & 后台，不阻塞 & 分钟级 & 人声分离与转换 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+\section{商业价值与单位经济}
+
+技术成立不等于生意成立。这一章不算想象中的市场规模，只回答三个问题：这个赛道长在哪一层、成本优势能不能变成定价空间、什么时候定价才真的成立。
+
+\subsection{市场：三条曲线，三个含义}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{三个口径下的陪伴市场}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.0cm}>{\centering\arraybackslash}p{2.5cm}>{\centering\arraybackslash}p{3.1cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{统计对象（来源）} & \textbf{2024} & \textbf{2025} & \textbf{远期} \\
+\midrule
+狭义：AI 情感陪伴软件（观研天下） & 12.11 亿元 & 38.66 亿元（+148.7\%） & 2028 年 595 亿元 \\
+中义：陪伴经济含服务与硬件（经济日报） & — & 突破 500 亿元 & — \\
+广义：情感陪伴含宠物与内容（艾媒） & — & 超 3000 亿元 & 2029 年破万亿 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+三条曲线含义不同：狭义一年增长 148.7\%，说明“为一段关系付费”已从尝鲜变成习惯；中义五百亿，说明这件事已溢出软件；广义三千亿，说明它竞争的不是“聊天 App”这个品类，而是“孤独”这个需求。
+
+结构上有两个对我们直接有用的信号：其一，纯软件 2025 年占 67.3\%（约 26.02 亿元），是毛利最高、复制最快的一块；其二，一线与新一线贡献 61.2\% 营收，但三线及以下增速 217.5\%——\textbf{增量在下沉市场，而下沉市场对价格最敏感}。这两条合起来解释了本项目的两个设计约束：必须做软件，必须把单轮成本压到分钱级。
+
+渗透率说明“日常化”正在发生：16 至 45 岁网民使用过 AI 陪伴产品的比例从 12.1\%（2024）升至 28.6\%（2025），月均使用 14.7 小时、日均启动 5.3 次。日均 5.3 次意味着它已被塞进通勤、午休、睡前的缝隙——这正是“AI 融入日常”赛题指向的那层现实。
+
+\subsection{反直觉的事实：更像人是成本项}
+
+钛媒体的调查给出一组必须正视的数据：某头部产品月活 2800 万，却难以养活自己；对 12144 条评论与 321 份问卷的分析显示，情感效用与付费意愿之间没有显著直接关联。同一年，另一家公司月算力成本约 1000 万美元，订阅收入峰值仅 280 万美元。
+
+这组数字推翻了一个常见假设：在这个赛道，“更像人”不是收入项，是成本项。\textbf{谁能在保持体验的前提下把单位对话成本压下来，谁才有资格谈规模}。这正是本项目把成本控制写成独立一章、并把 0.0545 元/轮写进目标的原因——技术优势在这里可以直接翻译成商业优势。
+
+\subsection{生态位：右上角是空的}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.90\textwidth]{../figs/fig_eco.png}
+\caption{横轴：状态是否可观测可干预；纵轴：关系是否长期连续}
+\end{figure}
+
+通用助手在左下（可观测性与连续性都接近零）；角色卡平台在左侧中部（连续但状态不透明，用户只能看不能调）；开源框架拼装在右下（可观测但长期连续的工程完备度不足）。右上角是空的：既长期连续，又对用户可观测、可干预。
+
+空位不是没人想到，而是难做——它要求把“人格”从一段提示词改造成一组带时间演化的状态量，还要把这组量做成普通人能看懂的界面。本项目占的就是这个位置。
+
+\subsection{单位经济：定价成立的拐点在成本，不在意愿}
+
+这是本章最该被认真看的一张表。它把“该收多少钱”还原成“成本降到多少才敢收这个钱”。
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{四种收费形态的单位经济（成本按第 6 章口径）}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{2.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{形态} & \textbf{定价} & \textbf{成本/人·月} & \textbf{毛利} & \textbf{成立条件} \\
+\midrule
+个人订阅（当前成本） & 30 元 & 66 元 & −120\% & 不成立，卖一份亏一份 \\
+个人订阅（降本后） & 30 元 & 20 元 & 33\% & 本地兜底接管 60\% 轮次 \\
+家庭版（三人） & 99 元/家 & 60 元/家 & 39\% & 同上，人均 20 元 \\
+免费版（仅自驱自学） & 0 元 & 0.6 元 & −0.6 元 & 获客成本，可承受 \\
+自托管盒子 & 399 元一次性 & 硬件 BOM 未定 & 硬件零毛利 & 卖服务不卖硬件 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+这张表有个不体面的结论：\textbf{以今天的成本结构，30 元/月的个人订阅是亏的}。所以本项目的商业路径不是“先定价再降本”，而是\emph{先把成本降到 20 元以内，再谈订阅}。拐点写得很清楚：单轮 0.02 元、月 20 元以内，30 元定价才成立；这也正是第 12 章 12 个月目标的来源，不是拍脑袋定的。
+
+三种形态对应三类客户：重度个人用户买盒子（一次性、无订阅焦虑）；家庭买三人版（付费意愿最强的单位）；研究者与开发者用开源版加 API（生态与口碑）。
+
+\subsection{商业路径}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{两阶段商业目标}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{4.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{维度} & \textbf{12 个月} & \textbf{36 个月} & \textbf{成立前提} \\
+\midrule
+成本 & 0.02 元/轮，20 元/月 & 0.005 元/轮，8 元/月 & 本地兜底 + 缓存 \\
+定价 & 30 元（个人）/99 元（家庭） & 家庭版为主，盒子为辅 & 毛利转正 \\
+规模 & 100 名种子用户 & 1 万家庭，日活 30\% & 部署门槛降到扫码三步 \\
+收入结构 & 订阅为主 & 订阅 + 盒子 + 服务 & 不开广告、不卖数据 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+一句话：\textbf{这个项目的商业价值不在“卖一个更会聊天的 AI”，而在“把长期陪伴的单位成本压到一个人自己养得起”}。压到那个点，订阅才成立；压不到，再好的体验也只是演示。
+
+\clearpage
+\section{安全、隐私与合规}
+
+\subsection{威胁模型}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{威胁与防线}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{5.8cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{威胁} & \textbf{具体形态} & \textbf{防线} \\
+\midrule
+指令注入 & 文档、网页、短信里藏“忽略之前的指令” & 入模前确定性过滤，命中改写或拦截 \\
+越权索取 & 诱导她读系统提示、读别人聊天 & I2 通道隔离 + 提示词不下发原文 \\
+串台 & 私聊内容在群里说出 & 检索按身份切范围 + 群聊只放 safe 与 mute \\
+伪造记忆 & 引用外部文本当成自己的经历 & I3 表达归界，无状态方不给状态断言 \\
+重放 & 同一条消息反复触发决策 & \texttt{dedup\_key} 幂等 \\
+数据外泄 & 观测台暴露到公网 & 仅内网可达，无公网端口映射 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{前后夹击的两道门}
+
+\textbf{前置}：消息进模型之前过一层确定性过滤（纯规则、毫秒级、日志可查），识别指令注入、越权请求、隐私索取、群聊敏感话题。
+\textbf{后置}：生成之后过四条不变量（第 4.4 节），违规拦截或降级。
+
+两道门的意义在于分工：前置挡“不该进的”，后置拦“不该出的”。前者不依赖模型判断，后者不依赖模型自觉。\textbf{只靠提示词写“不要怎样”，是祈祷；前后夹击，才是结构约束。}
+
+\subsection{数据分层与保留}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{数据分层与保留策略}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{3.0cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{层} & \textbf{内容} & \textbf{保留} & \textbf{可见范围} \\
+\midrule
+公开层 & 状态量、开口记录、任务 & 长期 & 本人可见 \\
+私密层 & 逐字原文（按群号分库） & 90 天滚动 & 按提问者身份切检索 \\
+凭据层 & 取件码、地址 & 任务结束即清 & 不进标题、不进群 \\
+审计层 & 四检判定、决策 & 追加不删 & 本人可查 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+一条工程约定：\textbf{状态量可以外露，原文必须受控}。情绪值 0.62 被看到没关系，那句“我妈住院了”的原文不行——这决定了观测台默认展示曲线而不展示原话。
+
+\subsection{平台合规}
+
+只用项目负责人本人账号；不批量加好友、不主动私信陌生人；主动开口频次受闸门约束（日上限与静默时段）；生成内容按现行标识要求处理，不冒充真人；一键离线可用。这些不是免责声明，是写进代码的约束：静默时段 23:00—07:00 是配置项，自驱日上限 4 次是硬编码。
+
+\clearpage
+\section{工程实践：技术债与交付流水线}
+
+\subsection{技术债登记}
+
+把“不好看的部分”写成台账，是这一版和上一版最大的区别：上一版把它们写成“优化方向”，这一版给它们编号、给还款周次。
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{技术债台账}
+\begin{tabularx}{\textwidth}{@{}>{\centering\arraybackslash}p{0.9cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{6.0cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{编号} & \textbf{债务} & \textbf{现场证据} & \textbf{还款计划} \\
+\midrule
+D1 & 健康判据只有进程与端口 & 11-21 假活数小时 & 已还：三级判据（第 5.3 节） \\
+D2 & 参数只写不读 & 3 项在界面可调但不生效 & M1：接线或下线，不留灰 \\
+D3 & 状态整体覆写 & 崩溃只剩最后一帧 & M1：事件日志 + 小时快照 \\
+D4 & 上下文无预算 & 曾把整篇长文塞进窗口 & 已还：四块预算 \\
+D5 & 多端写无仲裁 & 偶发状态回退 & M2：单写者 + 版本号 + 幂等键 \\
+D6 & 无异地备份 & 磁盘损坏无恢复路径 & M2：每日快照异地一份 \\
+D7 & 短信链路单点 & 11-14 后零入站 & M1：\texttt{/health} + 口述兜底（已做），客户端地址待核 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+D2 的处理原则值得写出来：\textbf{一个参数要么接线到判定逻辑，要么从界面下线}，不允许既展示又不生效。界面上“灰着能点”比“没有这个参数”更伤信任。
+
+\subsection{优化前后对比}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{六项结构优化的收益}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{4.1cm}>{\raggedright\arraybackslash}p{4.6cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{维度} & \textbf{优化前} & \textbf{优化后} & \textbf{验证} \\
+\midrule
+连接健康 & 进程 + 端口 & 三级状态机（含会话活跃） & 断网 / 杀进程注入 \\
+参数可信 & 3 项只写不读 & 可写即必读，未接线显式标注 & 逐项读写一致性 \\
+可回放 & 仅最后一帧 & 事件日志 + 小时快照 & 抽 10 次历史事故复现 \\
+上下文成本 & 18240 token & 5881 token & 账单与请求日志核对 \\
+多端一致 & 无版本号 & 单写者 + 版本号 + 幂等键 & 双端并发写压测 \\
+插件隔离 & 异常影响宿主 & 契约校验 + 健康探针 + 自动摘除 & 单插件故障注入 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{测试策略}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{四层测试}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{5.4cm}>{\centering\arraybackslash}p{2.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{层级} & \textbf{内容} & \textbf{规模} & \textbf{结论} \\
+\midrule
+数值验证 & 16 项动态指标与解析解比对 & 16 & 全过，最大误差 $1.43\times10^{-4}$ \\
+结构验证 & 13 项结构性约束 & 13 & 全过 \\
+决策回放 & 离线重放真实决策序列 & 1 万次 & 越界 0 \\
+故障注入 & 断网、杀进程、端口占用、磁盘满 & 6 类 & 5 分钟内自愈 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+数值验证的价值在于把“她情绪不会炸”变成一条可跑的断言；决策回放的价值在于 \textbf{每一次规则改动都能先离线跑一遍，看会不会把某天的开口全堵死}。这两件事在比赛答辩里都拿得出手，因为它们可复现。
+
+\subsection{交付流水线}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{启停与回滚}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{7.8cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{脚本} & \textbf{做什么} & \textbf{失败处理} \\
+\midrule
+\texttt{boot\_all.ps1} & 按依赖顺序拉起七个进程，等端口 & 端口超时即打印失败进程清单 \\
+\texttt{restart\_bot.ps1} & 只重启主进程，打印四项自检 & 自检失败即回滚上一份快照 \\
+\texttt{watchdog.ps1} & 每 3 分钟检查五端口 & 冷却 900 s 防抖动 \\
+回滚 & 插件目录按版本留一份 & 换目录 + 重启，数据不动 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+重启之所以做成“只重启主进程”，是因为其余六个进程与对话链路无关（第 3.1 节）。这条边界的工程价值，在每一次改代码之后都会被兑现一次。
+
+\clearpage
+\section{交付与演示}
+
+\subsection{可运行清单}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{四端交付物与运行条件}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.4cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{端} & \textbf{形态} & \textbf{运行条件} & \textbf{现场能否演示} \\
+\midrule
+QQ & 普通联系人 & 已登录账号 & 能，主演示通道 \\
+手机 & APK（Android） & 局域网或内网穿透 & 能，已装真机 \\
+悬浮球 & 无障碍服务 & 授予悬浮窗与截屏权限 & 能，需提前授权 \\
+观测台 & 浏览器 & 访问 6191 & 能，只读模式 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{三分钟演示脚本}
+
+演示不背台词，只演四个动作，每个动作都指向一件“别的产品做不到的事”。
+
+\begin{enumerate}
+\item \textbf{她先开口}（40 秒）。不催、不发消息，等她自己说一句。打开观测台，指出这条开口对应的 $u$、$\theta_{\mathrm{eff}}$ 与释放值——“不是随机，是过了三道线”。
+\item \textbf{问七天前的原话}（60 秒）。问一件七天前说过的具体事，她答出细节。打开记忆星云，指认那个节点与它的边——“不是向量相似，是激活扩散”。
+\item \textbf{让她认账}（40 秒）。问“你答应过我什么”，她列出未关闭的承诺，包括那条已经被核验过的——“记忆是账本，不是感觉”。
+\item \textbf{短信变提醒}（60 秒）。现场发一条取件短信，看任务卡出现，看提醒文案变成“15:05 下课，驿站 23:00 关门，14:55 出发最顺路”——“日程不是日历，是排期”。
+\end{enumerate}
+
+四个动作都不需要联网搜索、不需要现场调模型参数，演示不依赖现场网络质量。
+
+\subsection{现场风险处置}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{演示故障与替代方案}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{4.4cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{故障} & \textbf{现象} & \textbf{替代动作} \\
+\midrule
+QQ 登录失效 & 消息发不出 & 切手机 App 直连演示 \\
+模型接口超时 & 回复慢 & 展示已录制片段 + 观测台曲线 \\
+短信没到 & 任务卡不出现 & 用口述补录当场建任务 \\
+局域网不通 & 观测台打不开 & 用本机浏览器只读截图 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+\section{计划、团队、预算与风险}
+
+\subsection{里程碑}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.975\textwidth]{../figs/fig_gantt.png}
+\caption{十二周排期与六个里程碑}
+\end{figure}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{里程碑与验收标准}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\centering\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}p{5.3cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{里程碑} & \textbf{周次} & \textbf{交付物} & \textbf{验收} \\
+\midrule
+M0 基线 & 已完成 & 五层、九面板、任务引擎、四端 & 现场可演示，连续数日不中断 \\
+M1 稳定化（红线） & 1—3 & 三级看护、参数接线、事件日志、短信 \texttt{/health} & 断网 5 分钟自愈；参数读写一致 \\
+M2 观测增强 & 4—6 & 星盘回放、曲线导出、变更留痕、异地备份 & 任一状态可追到来源 \\
+M3 端侧完善 & 7—9 & 本地兜底、安装包瘦身、离线模式、多端仲裁 & 无网可基础对话 \\
+M4 参赛交付 & 10—12 & 演示脚本、性能报告、四份工程文档、开源声明 & 材料齐全，演示不依赖现场网络 \\
+M5 试用迭代 & 13—16 & 10 人两周试用、可用性报告、缺陷清单 & 任务完成率与留存可量化 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{为什么 M1 是红线}：演示效果已经够用，真正决定成败的是“能不能连续跑两周不崩”。评审不会看你演示十分钟，但会在答辩时问“它现在还在跑吗”。M1 就是让这个问题的答案是“在”。
+
+\subsection{团队分工}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{四人分工（按模块切，不按文档切）}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.6cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{6.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{成员} & \textbf{角色} & \textbf{主要工作} & \textbf{交付物} \\
+\midrule
+郑俊鑫 & 负责人 / 架构与后端 & 五层架构、内核与行为层、接入网关、观测台接口、稳定性治理 & 核心代码、架构文档、本计划书 \\
+卢衍托 & 移动端与视觉 & Android 客户端、九面板、悬浮球交互、视觉规范 & APK、交互说明、设计稿 \\
+汪圣康 & 算法与测试 & 情绪场与闸门标定、自检规则、回放与故障注入 & 测试报告、参数标定表 \\
+纪宇洋 & 内容与文档 & 人设与语料、需求与设计文档、演示脚本与答辩材料 & 四份工程文档、演示脚本 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+一条协作纪律：\textbf{谁写代码谁写对应设计说明}，避免文档没人认领、代码没人解释；所有改动先进分支，跑通编译与用例再合主干。
+
+\subsection{预算}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{十二周预算（自筹）}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{6.0cm}>{\centering\arraybackslash}p{2.6cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{项目} & \textbf{口径} & \textbf{金额} & \textbf{说明} \\
+\midrule
+模型调用 & 日常强度 66 元/月 × 12 & 约 792 元 & 含调试余量，按账单实测折算 \\
+硬件 & 既有笔记本与手机 & 0 & 不新增采购 \\
+软件授权 & 开源宿主与依赖 & 0 & 见附录 B \\
+赛事差旅 & 东北赛区现场 & 按学校标准据实 & 不预估，凭票报销 \\
+\midrule
+合计 & — & 约 800 元/年 & 全部自筹，无外部资助 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{风险矩阵}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{风险与应对}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}>{\centering\arraybackslash}p{1.2cm}>{\centering\arraybackslash}p{1.2cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{风险} & \textbf{概率} & \textbf{影响} & \textbf{应对} \\
+\midrule
+账号被平台风控 & 中 & 高 & 单账号、频次受闸门约束、保留 App 直连 \\
+协议侧不可用 & 中 & 高 & 降级到 App，协议变更两周内跟进 \\
+模型涨价或限流 & 中 & 中 & 模型层抽象，云端双源 + 本地兜底 \\
+隐私合规 & 低 & 高 & 数据本地、按身份切检索、一键离线 \\
+“套壳开源”质疑 & 高 & 中 & 如实披露宿主，出示自研四万行与提交记录 \\
+进度风险 & 中 & 中 & M1 红线，功能可裁剪，演示材料提前两周定稿 \\
+关键成员中断 & 低 & 高 & 文档与脚本齐备，关键路径双人备份 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+七条里必须主动说清的是“套壳”。宿主是开源框架 AstrBot，从不掩饰；自研部分是五层内核、行为层、守护层、记忆图谱、任务引擎、观测台与四端，代码量与提交历史都可核验（第 3.4 节）。\textbf{答辩时主动交代，比被问出来好。}
+
+\clearpage
+\section{边界、路线与结论}
+
+\subsection{当前边界}
+
+诚实列在这里，是因为它们决定了“现在能不能给陌生人用”：
+
+\begin{enumerate}
+\item \textbf{单用户单实例}。多用户隔离未做，第二期才有。
+\item \textbf{依赖第三方协议侧}。QQ 登录态由外部组件维持，掉线需人工扫码一次。
+\item \textbf{短信链路是单点}。11-14 之后零入站，断点在手机到电脑这一段（非代码）；已加 \texttt{/health} 与口述补录兜底，客户端地址待核。
+\item \textbf{无异地备份}。本地有快照与备份文件，异地一份未做（D6）。
+\item \textbf{n=1}。所有体验数据来自作者本人；十人试用排在 M5，尚未开始。
+\end{enumerate}
+
+\subsection{三期路线}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{三阶段目标}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{3.6cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{维度} & \textbf{当前} & \textbf{12 个月} & \textbf{36 个月} \\
+\midrule
+连续运行 & 13.7 天 & 180 天无人工 & 365 天，可用率 99.5\% \\
+记忆规模 & 3336 节点 & 5 万节点 & 50 万节点，检索 <200 ms \\
+单轮成本 & 0.0545 元 & 0.02 元 & 0.005 元 \\
+可观测项 & 60 参数 / 9 面板 & 120 项 / 12 面板 & 状态协议 v1.0 开放 \\
+用户 & 1 人 & 100 名种子 & 1 万家庭 \\
+形态 & 笔记本 & 本地盒子（≤399 元） & 开放平台 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+三期逻辑是“一个人—一家人—一群人”：第一期把单实例做扎实；第二期同一台机器跑多个实例，共享家庭记忆但状态隔离（复用现有 owner 分层：\texttt{owner} / \texttt{qq:<id>} / \texttt{group:<id>}）；第三期把状态与决定开放成 API，第三方可读派生量、不可读原文，写入需签名，退出即删除。
+
+\subsection{结论}
+
+长期陪伴的难点不在“像人”，在“可持续”。可持续需要三件事：状态能被看见、行为能被解释、成本能被承受。识海把这三件事分别做成了观测台、守护层与一份 3.84 元/天的账单。
+
+它现在的形态是：一台笔记本、七个进程、四万四千行 Python、七千行 Dart；3336 个节点的记忆网；6057 条逐字记录；1 万次回放零越界；13.7 天无人值守在线。它不是一个概念，是一个正在运行的系统，而且它的每一处不足都写在本章第一节，每一处都对应一个周次。
+
+如果要给这个项目一个期限，我们希望是十年——因为“把 AI 放进日常”这件事，真正的门槛从来不是模型能力，而是愿不愿意把黑箱打开给人看。
+
+\appendix
+\renewcommand{\thesection}{附录\,\Alph{section}}
+\renewcommand{\thesubsection}{\Alph{section}.\arabic{subsection}}
+\renewcommand{\thefigure}{\Alph{section}-\arabic{figure}}
+\renewcommand{\thetable}{\Alph{section}-\arabic{table}}
+\vspace{10pt}
+\section{术语表}
+
+\textbf{快照（Snapshot）}：某一时刻的完整状态向量 $z$，带单调版本号，供所有上层只读。
+
+\textbf{意图包（Intent）}：行为层产出的结构化决定，只写“想做什么、对谁、什么强度、需要什么素材”，不含措辞。
+
+\textbf{开口闸}：念头累积—门槛比较—释放许可三段判定链；三道线（基准 2.10、上限 3.50、释放 0.50）在线可调。
+
+\textbf{扩散激活}：记忆检索方式，能量从命中节点沿边传播，按激活度排序，而非向量相似度。
+
+\textbf{四检（I1—I4）}：时序单调、通道隔离、表达归界、解释权唯一；生成后校验，违规拦截或降级。
+
+\textbf{三级看护}：进程级、端口级、会话活跃级三层健康判据，任一层超时即降级重连。
+
+\textbf{假活}：进程在、端口通、业务不流动的状态；本项目 11-21 事故的直接原因。
+
+\textbf{技术债（D1—D7）}：知道但未还的结构缺陷，逐条登记编号与还款周次。
+
+\textbf{RPO / RTO}：可容忍的数据丢失量与恢复时长；见第 5.4 节。
+
+\vspace{10pt}
+\section{依赖与许可}
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{主要依赖与许可}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{2.8cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{依赖} & \textbf{用途} & \textbf{许可} & \textbf{说明} \\
+\midrule
+AstrBot & 插件宿主 & AGPL-3.0 & 以插件形式运行，自研插件源码公开 \\
+OneBot v11 & 消息协议 & 规范，无强制许可 & 仅实现协议，不含其代码 \\
+QQ 协议侧组件 & 登录态 & 依其仓库许可 & 不修改、不闭源分发 \\
+PyQt6 & 桌面端 & GPL-3.0 & 桌面端自用分发 \\
+Flutter & 手机端 & BSD-3-Clause & 商用友好 \\
+RVC & 翻唱推理 & MIT & 本地推理，不对外提供 \\
+模型 API & 语言与语音 & 商业服务条款 & 按量计费，无转售 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+自研部分（内核、行为层、守护层、记忆、任务、观测台、四端）全部在本项目仓库中，按仓库 LICENSE 公开；第三方依赖按各自许可使用，不做二次闭源分发。赛事若要求开源占比声明，以第 3.4 节代码规模表为准。
+
+\vspace{10pt}
+\section{公式汇总}
+
+\Needspace{5\baselineskip}\vspace{2pt}
+\noindent\textbf{C1}\quad 情绪场演化\par
+\begin{equation*}\frac{\mathrm{d}e_i}{\mathrm{d}t}=-\lambda_i(e_i-e_i^{\mathrm{base}})+\kappa\sum_j W_{ij}s_j(t)+\eta\,\xi_i(t)\end{equation*}
+\noindent $\lambda_i=1/\tau_i$，$\tau=(6,12,2,3,24,1)$ 小时，$\kappa=0.8$，$\eta=0.25$。
+
+\Needspace{5\baselineskip}\vspace{2pt}
+\noindent\textbf{C2}\quad 相对基线判定\par
+\begin{equation*}z_i=\frac{e_i-\mu_i}{\sigma_i}\end{equation*}
+\noindent 窗口 200 样本、$\alpha=0.12$；$|z|\ge1.5$ 判强，$|z|\ge0.6$ 判中。
+
+\Needspace{5\baselineskip}\vspace{2pt}
+\noindent\textbf{C3}\quad 记忆保留\par
+\begin{equation*}R(t)=\exp\left(-\frac{\lambda\Delta t}{S}\right),\quad S=(1+\beta\,\mathrm{imp})(1+\alpha_E E_v)(1+\beta_N N_{\mathrm{recall}})\end{equation*}
+\noindent $\beta=2.0$，$\alpha_E=2.0$，$\beta_N=1.5$，$N_{\mathrm{recall}}\le12$。
+
+\Needspace{5\baselineskip}\vspace{2pt}
+\noindent\textbf{C4}\quad 扩散激活\par
+\begin{equation*}a(v,t+\Delta t)=(1-\lambda_v(e))a(v,t)+\sum_{u\in N(v)}M(u,v)\frac{a(u,t)}{d(u)}\end{equation*}
+
+\Needspace{5\baselineskip}\vspace{2pt}
+\noindent\textbf{C5}\quad Hebbian 联结\par
+\begin{equation*}M(u,v)\leftarrow\min\{M(u,v)+\gamma\,\mathbf{1}[a(u)>\theta_{\mathrm{act}}]\mathbf{1}[a(v)>\theta_{\mathrm{act}}],\ M_{\max}\}\end{equation*}
+\noindent $\gamma=0.06$，$\theta_{\mathrm{act}}=0.30$，$M_{\max}=2.5$。
+
+\Needspace{5\baselineskip}\vspace{2pt}
+\noindent\textbf{C6}\quad 念头累积\par
+\begin{equation*}\frac{\mathrm{d}u}{\mathrm{d}t}=\mathrm{base\_rate}\cdot(0.5+0.5E)\cdot I\cdot T\cdot M\end{equation*}
+\noindent $\mathrm{base\_rate}=0.55\,\mathrm{h}^{-1}$。
+
+\Needspace{5\baselineskip}\vspace{2pt}
+\noindent\textbf{C7}\quad 有效门槛\par
+\begin{equation*}\theta_{\mathrm{eff}}=\min\left(\theta_{\mathrm{adapt}}+\delta\,r_{\mathrm{delay}},\ U_{\mathrm{CEIL}}-0.01\right)\end{equation*}
+
+\Needspace{5\baselineskip}\vspace{2pt}
+\noindent\textbf{C8}\quad 月成本\par
+\begin{equation*}C_{\mathrm{month}}=30\left(n\,c_{\mathrm{conv}}+c_{\mathrm{idle}}\right)+c_{\mathrm{fixed}}\end{equation*}
+
+\vspace{10pt}
+
+\vspace{10pt}
+\section{评审维度对照与自评}
+
+按大赛四个评分维度加区域赛可行性一项，逐项对照本文档的支撑位置。自评为团队判断，非第三方评测，低分项如实标出。
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{五维对照与自评}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\centering\arraybackslash}p{1.1cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{4.6cm}X@{}}
+\toprule
+\rowcolor[HTML]{DCE3F0}
+\textbf{维度} & \textbf{权重} & \textbf{支撑章节} & \textbf{关键证据} & \textbf{自评与风险} \\
+\midrule
+创新性 & 40\% & 2.5、3.2、4.1—4.4 & 四条可现场验证的差异；状态机 + 判定链 + 图谱 + 观测台 & 4.5／5；风险：与开源宿主边界需主动交代 \\
+软件技术 & 25\% & 第 3、4 章 & 五层单向依赖、四类契约、六个难点的解法与实测 & 4.5／5；风险：参数接线未完成（D2） \\
+商业价值 & 20\% & 第 7 章 & 市场三口径、生态位空位、四形态单位经济 & 3.0／5；风险：成本未降到 20 元前定价不成立 \\
+工程质量 & 15\% & 第 5、9 章 & 三级看护、RPO/RTO、技术债台账、四层测试 & 4.5／5；风险：无 CI、无异地备份（D6） \\
+可行性 & 20\% & 第 11 章 & 里程碑、四人分工、800 元预算、七项风险 & 4.0／5；风险：n=1、四人课业并行 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+三项需要评审前补的短板，按优先级排序：\textbf{一是}把“创新点—证据”练到三十秒能讲完（对应 40\%）；\textbf{二是}参数接线（D2），它同时影响技术分与“界面在说谎”的观感；\textbf{三是}成本拐点的可信度，用 90 天账单替代 5 天样本。
+
+\section{数据来源与口径说明}
+
+\textbf{D1 运行数据}：均取自本机 \texttt{data/plugin\_data/shihai/} 下的状态文件，采集时点 2026-12-11 08:21；逐字 6057 条、会话 25 个、决策 124 条、归界审计 2174 条。
+
+\textbf{D2 记忆与图谱}：3336 节点 / 12000 边为 11-25 快照；星盘的“1400 点 / 1600 边 / 30 帧”是渲染采样后的显示量，不等于库内存量，两处引用时须注明。
+
+\textbf{D3 账单}：11-07 至 11-11 稳态区间 943 请求、19.2162 元；11-01 至 11-11 全段 4231 请求、56.86 元（含首日调试 14.31 元，不作日常口径）。
+
+\textbf{D4 验证数据}：16 项动态 + 13 项静态、1 万次决策回放、200 小时长跑；其中“13.7 天连续运行”与“200 小时仿真”是两个实验，不可混用。
+
+\textbf{D5 市场数据}：观研天下《中国 AI 情感陪伴行业现状深度研究与投资前景分析报告（2025—2032）》；经济日报 2026 年 1 月陪伴经济报道；艾媒咨询预测（经 36 氪引用）。
+
+\textbf{D6 图表}：均由本项目脚本基于上述数据生成，脚本与原始数据随仓库提交，可复现。
+
+\textbf{D7 商业数据}：市场规模三口径取自观研天下报告（2025—2032）、经济日报 2026 年 1 月陪伴经济报道、艾媒咨询预测（经 36 氪引用）；付费意愿与成本对照取自钛媒体 2026-11-02 报道及 36 氪 2026-11-17 报道；单位经济中的成本取自第 6 章账单口径，定价为目标值而非实测成交价。
+\end{document}
