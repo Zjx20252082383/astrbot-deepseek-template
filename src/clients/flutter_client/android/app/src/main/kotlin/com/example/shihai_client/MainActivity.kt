@@ -14,6 +14,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private lateinit var bills: BillBridge
     private var pendingOpenChat = false
     private var pendingOpenSettings = false
     private var channel: MethodChannel? = null
@@ -51,6 +52,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        bills = BillBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         // 聊天页的录音/放音：AudioRecord 写 wav、MediaPlayer 放她的语音条。
         VoiceBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         val bridge = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
@@ -162,6 +164,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == BillBridge.REQUEST) {
+            bills.onResult(resultCode, data)
+            return
+        }
         if (requestCode != REQ_PICK_IMAGE) {
             super.onActivityResult(requestCode, resultCode, data)
             return
