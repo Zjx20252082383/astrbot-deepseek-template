@@ -1,0 +1,388 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../import/android.dart';
+import '../import/bill.dart';
+import '../import/repository.dart';
+import '../ledger.dart';
+
+part 'overview.dart';
+part 'import_preview.dart';
+part 'details.dart';
+part 'review.dart';
+part 'allocation.dart';
+part 'settings.dart';
+
+typedef BillPicker = Future<ImportPreview?> Function(
+  BillRepository book, {
+  required String accountScope,
+});
+
+/// 独立路由拥有本次账本会话。测试可以替换打开方式和文件选择器。
+class ZhizhangPage extends StatefulWidget {
+  const ZhizhangPage({
+    super.key,
+    this.open = openLocalBills,
+    this.pick = selectBill,
+  });
+  final Future<BillRepository> Function() open;
+  final BillPicker pick;
+  @override
+  State<ZhizhangPage> createState() => _PageState();
+}
+
+const _ink = Color(0xff192e58),
+    _sea = Color(0xff146e73),
+    _blue = Color(0xff465bbc);
+String _money(int n) =>
+    '${n < 0 ? "−" : ""}¥${n.abs() ~/ 100}.${(n.abs() % 100).toString().padLeft(2, "0")}';
+String _percent(int bp) =>
+    '${bp < 0 ? "−" : ""}${bp.abs() ~/ 100}.${(bp.abs() % 100).toString().padLeft(2, "0")}%';
+String _month(DateTime m) => '${m.year}年${m.month}月';
+String _time(DateTime t) =>
+    t.toIso8601String().substring(0, 19).replaceFirst('T', ' ');
+String _platform(Platform? p) => switch (p) {
+  Platform.wechat => '微信',
+  Platform.alipay => '支付宝',
+  null => '合并',
+};
+String _direction(Direction d) => ['原始收款', '原始付款', '不计收支'][d.index];
+String _purpose(Purpose p) => [
+  '待核对',
+  '不计收支',
+  '消费',
+  '收入',
+  '借还款',
+  '自有资金转移',
+  '暂时忽略',
+  'AA 回款',
+  '退款',
+][p.index];
+String _label(Decision d) => [
+  d.category?.label ?? _purpose(d.purpose),
+  ?d.detail,
+  if (d.oneOff) '一次性',
+].join(' · ');
+String _description(SourceRow s) =>
+    s.description.isEmpty ? s.rawStatus : s.description;
+int _sum(Iterable<int> amounts) => amounts.fold(0, (a, b) => a + b);
+
+Future<bool> _ask(
+  BuildContext context,
+  String title,
+  String message, {
+  String action = '确认',
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        scrollable: true,
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+typedef _Filter = ({String title, bool Function(MonthReport, Entry) includes});
+
+class _PageState extends State<ZhizhangPage> {
+  BillRepository? _book;
+  BillRepository get book => _book!;
+  late Map<String, SavedRow> rows;
+  late Map<String, ImportBatch> batches;
+  late List<DateTime> months;
+  DateTime? month;
+  Platform? platform;
+  _Filter? filter;
+  bool busy = false, failed = false;
+  String? notice;
+  String account = '常用账号';
+  @override
+  void initState() {
+    super.initState();
+    _open();
+  }
+
+  Future<void> _open() async {
+    try {
+      final opened = await widget.open();
+      if (!mounted) {
+        await opened.close();
+        return;
+      }
+      _book = opened;
+      setState(_refresh);
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  void _refresh() {
+    rows = book.rows;
+    batches = book.batches;
+    months = batches.values.map((b) => b.month).toSet().toList()
+      ..sort((a, b) => b.compareTo(a));
+    if (!months.contains(month)) {
+      month = months.firstOrNull;
+      filter = null;
+      platform = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_book?.close());
+    super.dispose();
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    try {
+      await action();
+    } on FormatException {
+      notice = '无法解析文件，请检查表头、格式和单月导出范围。';
+    } catch (_) {
+      notice = '操作未完成。请核对关联、候选及账本版本，重新打开并预览。';
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          _refresh();
+        });
+      }
+    }
+  }
+
+  void _show(String title, bool Function(MonthReport, Entry) includes) {
+    setState(() {
+      filter = (title: title, includes: includes);
+      notice = null;
+    });
+  }
+
+  void _back() => setState(() {
+    filter = null;
+    notice = null;
+  });
+  void _scope(DateTime? m, Platform? p) => setState(() {
+    month = m;
+    platform = p;
+    notice = null;
+  });
+  Future<T?> _route<T>(Widget child) =>
+      Navigator.push<T>(context, MaterialPageRoute(builder: (_) => child));
+  Future<void> _import() async {
+    final name = await _route<String>(
+      _Account(account, batches.values.map((b) => b.account).toSet()),
+    );
+    if (name == null || !mounted) return;
+    await _run(() async {
+      final p = await widget.pick(book, accountScope: name);
+      if (p == null) return;
+      try {
+        if (!mounted) return;
+        final resolve = await _route<Map<int, String?>>(
+          _Preview(p, rows, book),
+        );
+        if (resolve == null || !mounted) return;
+        await book.confirm(p, resolve: resolve);
+        month = p.file.month;
+        platform = null;
+        filter = null;
+        account = name;
+        notice = p.replayed ? '文件已导入，未重复记账' : '已合并到${_month(month!)}，请核对交易用途。';
+      } finally {
+        p.cancel();
+      }
+    });
+  }
+
+  Future<void> _remove(RemovalPreview p, String title) async {
+    if (!await _ask(
+          context,
+          title,
+          '${p.months.map(_month).join("、")} · 全部涉及的平台\n将删除 ${p.rowCount} 笔流水，解除 ${p.linkCount} 个关联，重新计算受影响月份。未分配的回款将待核对。\n${title == "清空本地账本" ? "同时删除分类和规则。" : "保留分类和规则。"}原始文件和独立备份不会删除，重新导入可能恢复交易。',
+          action: '确认删除',
+        ) ||
+        !mounted) {
+      return;
+    }
+    await _run(() async {
+      await book.confirmRemoval(p);
+      notice = '已删除并更新本地账本';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_book == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('识海·知帐')),
+        body: Center(
+          child: failed
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('账本打开失败，已保留原库'),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => failed = false);
+                        _open();
+                      },
+                      child: const Text('重试'),
+                    ),
+                  ],
+                )
+              : const CircularProgressIndicator(),
+        ),
+      );
+    }
+    final report = month == null
+        ? null
+        : book.report(month!, platform: platform);
+    return PopScope(
+      canPop: !busy && filter == null,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && !busy && filter != null) _back();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: filter == null
+              ? null
+              : BackButton(onPressed: busy ? null : _back),
+          title: Text(filter == null ? '识海·知帐' : '账单明细'),
+          actions: [
+            if (book.canUndoReview)
+              IconButton(
+                tooltip: '撤销上次核对',
+                onPressed: busy
+                    ? null
+                    : () => _run(() async {
+                        await book.undoReview();
+                        notice = '已撤销上次核对';
+                      }),
+                icon: const Icon(Icons.undo_rounded),
+              ),
+            if (filter == null) ...[
+              IconButton(
+                tooltip: '导入账单',
+                onPressed: busy ? null : _import,
+                icon: const Icon(Icons.file_upload_outlined),
+              ),
+              PopupMenuButton<String>(
+                enabled: !busy,
+                onSelected: (v) async {
+                  switch (v) {
+                    case '分类与规则':
+                      await _route<void>(_Settings(book));
+                      if (mounted) setState(_refresh);
+                    case '删除整月账单':
+                      await _remove(book.previewDeleteMonth(month!), '删除整月账单');
+                    case '清空本地账本':
+                      await _remove(book.previewClearLedger(), v);
+                  }
+                },
+                itemBuilder: (_) => [
+                  for (final v in [
+                    '分类与规则',
+                    if (month != null) '删除整月账单',
+                    '清空本地账本',
+                  ])
+                    PopupMenuItem(value: v, child: Text(v)),
+                ],
+              ),
+            ],
+          ],
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                children: [
+                  if (busy) const LinearProgressIndicator(),
+                  if (notice != null)
+                    Material(
+                      color: const Color(0xffe2eafa),
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 16),
+                          Expanded(child: Text(notice!)),
+                          IconButton(
+                            onPressed: () => setState(() => notice = null),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Expanded(
+                    child: IgnorePointer(
+                      ignoring: busy,
+                      child: report == null
+                          ? Center(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(28),
+                                child: Column(
+                                  children: [
+                                    const Icon(
+                                      Icons.wallet_outlined,
+                                      size: 68,
+                                      color: _blue,
+                                    ),
+                                    const SizedBox(height: 24),
+                                    const Text(
+                                      '从一份月账单开始',
+                                      style: TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w700,
+                                        color: _ink,
+                                      ),
+                                    ),
+                                    const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: 16,
+                                      ),
+                                      child: Text(
+                                        '选择微信或支付宝的单月账单。\n先在本机预览，确认后才会保存。',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                    FilledButton.icon(
+                                      onPressed: _import,
+                                      icon: const Icon(Icons.add),
+                                      label: const Text('选择账单文件'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : filter == null
+                          ? _overview(report)
+                          : _Details(this, report, filter!),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

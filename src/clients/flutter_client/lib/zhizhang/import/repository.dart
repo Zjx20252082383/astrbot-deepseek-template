@@ -9,6 +9,7 @@ import 'storage.dart';
 
 part 'preview.dart';
 part 'removal.dart';
+part 'classification.dart';
 
 class ImportBatch {
   ImportBatch._(
@@ -70,6 +71,8 @@ class SavedRow {
     'status': source.status.name,
     'raw': source.rawStatus,
     'description': source.description,
+    'merchant': source.merchant,
+    'product': source.product,
     'reference': source.reference,
     'refund': source.refund,
     'purpose': decision.purpose.name,
@@ -89,6 +92,8 @@ class SavedRow {
       status: Status.values.byName(m['status']),
       rawStatus: m['raw'],
       description: m['description'],
+      merchant: m['merchant'] ?? '',
+      product: m['product'] ?? '',
       reference: m['reference'],
       refund: m['refund'],
     ),
@@ -110,7 +115,11 @@ class _Book {
   final batches = <String, ImportBatch>{};
   final rows = <String, SavedRow>{};
   final links = <String, Link>{};
+  final rules = <RuleKey, Decision>{};
+  final details = <Category, Set<String>>{};
   _Book copy() => _Book()
+    ..rules.addAll(rules)
+    ..details.addAll(details.map((c, names) => MapEntry(c, {...names})))
     ..batches.addAll(batches)
     ..rows.addAll(rows)
     ..links.addAll(links);
@@ -119,6 +128,15 @@ class _Book {
     records.forEach((id, value) {
       final m = jsonDecode(value) as Map;
       switch (id[0]) {
+        case 'r':
+          data.rules[_decodeKey(m)] = Decision(
+            Purpose.expense,
+            category: Category.values.byName(m['category']),
+            detail: m['detail'],
+          );
+        case 'd':
+          data.details[Category.values.byName(m['category'])] =
+              Set<String>.from(m['names']);
         case 'b':
           data.batches[id] = ImportBatch._decode(m);
         case 'e':
@@ -137,6 +155,17 @@ class _Book {
   }
 
   Map<String, String> encode() => {
+    for (final item in details.entries)
+      'd-${item.key.name}': jsonEncode({
+        'category': item.key.name,
+        'names': item.value.toList(),
+      }),
+    for (final (i, item) in rules.entries.indexed)
+      'r-$i': jsonEncode({
+        ...item.key.toMap(),
+        'category': item.value.category!.name,
+        'detail': item.value.detail,
+      }),
     for (final item in batches.entries) item.key: item.value._encode(),
     for (final item in rows.entries) item.key: item.value._encode(),
     for (final item in links.entries)
@@ -183,6 +212,7 @@ class BillRepository {
   int get version => _store.revision;
   Map<String, ImportBatch> get batches => Map.unmodifiable(_book.batches);
   Map<String, SavedRow> get rows => Map.unmodifiable(_book.rows);
+  List<Link> get links => List.unmodifiable(_book.links.values);
   static Future<BillRepository> open({
     required String path,
     required SecretKey key,
@@ -268,7 +298,9 @@ class BillRepository {
           next.rows[id!] = SavedRow._(
             batch,
             source,
-            old.manual ? old.decision : source.initial,
+            old.manual || old.decision.purpose == Purpose.expense
+                ? old.decision
+                : suggestion(file, source) ?? source.initial,
             old.note,
             old.manual,
           );
@@ -278,7 +310,7 @@ class BillRepository {
       next.rows['e$version-${source.line}'] = SavedRow._(
         batch,
         source,
-        source.initial,
+        suggestion(file, source) ?? source.initial,
         '',
         false,
       );
@@ -303,9 +335,27 @@ class BillRepository {
   Future<void> review(
     Map<String, Decision> changes, {
     Map<String, String> notes = const {},
+    RuleKey? remember,
   }) async {
     if (changes.isEmpty && notes.isEmpty) return;
     final next = _book.copy();
+    if (remember != null) {
+      final decision = changes.entries
+          .where((e) => keyOf(e.key) == remember)
+          .firstOrNull
+          ?.value;
+      if (decision == null ||
+          decision.category == null ||
+          remember.merchant.isEmpty ||
+          remember.product.isEmpty) {
+        throw ArgumentError('需要完整商家、商品及分类');
+      }
+      next.rules[remember] = Decision(
+        Purpose.expense,
+        category: decision.category,
+        detail: decision.detail,
+      );
+    }
     for (final id in {...changes.keys, ...notes.keys}) {
       final row = next.rows[id] ?? (throw ArgumentError('本地流水不存在'));
       if (changes.containsKey(id) &&
@@ -323,7 +373,18 @@ class BillRepository {
         row.manual || changes.containsKey(id),
       );
     }
+    final previous = _book;
     await _commit(next);
+    _beforeReview = previous;
+  }
+
+  // 只保留最近一次核对前的不可变账本快照，恢复备注、人工标志与本次新增规则。
+  _Book? _beforeReview;
+  bool get canUndoReview => _beforeReview != null;
+  Future<void> undoReview() async {
+    final before = _beforeReview;
+    if (before == null) throw StateError('已有后续修改，不能撤销');
+    await _commit(before);
   }
 
   Future<void> link(String credit, String payment, int cents) async {
@@ -349,6 +410,7 @@ class BillRepository {
     final expected = version;
     final ledger = next.restore(expected + 1);
     await _store.write(next.encode(), expected);
+    _beforeReview = null;
     _book = next;
     _ledger = ledger;
   }
