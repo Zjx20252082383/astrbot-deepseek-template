@@ -4,6 +4,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../ledger.dart';
+import '../analysis/archive.dart';
 import 'bill.dart';
 import 'storage.dart';
 
@@ -112,12 +113,14 @@ class SavedRow {
 
 class _Book {
   _Book();
+  final removed = <String, int>{};
   final batches = <String, ImportBatch>{};
   final rows = <String, SavedRow>{};
   final links = <String, Link>{};
   final rules = <RuleKey, Decision>{};
   final details = <Category, Set<String>>{};
   _Book copy() => _Book()
+    ..removed.addAll(removed)
     ..rules.addAll(rules)
     ..details.addAll(details.map((c, names) => MapEntry(c, {...names})))
     ..batches.addAll(batches)
@@ -128,6 +131,8 @@ class _Book {
     records.forEach((id, value) {
       final m = jsonDecode(value) as Map;
       switch (id[0]) {
+        case 'x':
+          data.removed.addAll(Map<String, int>.from(m));
         case 'r':
           data.rules[_decodeKey(m)] = Decision(
             Purpose.expense,
@@ -155,6 +160,7 @@ class _Book {
   }
 
   Map<String, String> encode() => {
+    if (removed.isNotEmpty) 'x': jsonEncode(removed),
     for (final item in details.entries)
       'd-${item.key.name}': jsonEncode({
         'category': item.key.name,
@@ -205,7 +211,19 @@ class _Book {
 
 /// 单账本会话。预览和查询不写库，写入成功后才替换内存账本。
 class BillRepository {
-  BillRepository._(this._store, this._book, this._ledger);
+  BillRepository._(this._store, this._book, this._ledger, this.archive);
+  final AnalysisArchive archive;
+  bool archiveReady = false;
+  Future<void> syncArchive() async {
+    archiveReady = false;
+    try {
+      await archive.sync(_book.removed);
+      archiveReady = true;
+    } catch (_) {
+      /* Keep ledger available; do not expose unverified history. */
+    }
+  }
+
   final EncryptedStore _store;
   _Book _book;
   Ledger _ledger;
@@ -221,7 +239,14 @@ class BillRepository {
     final store = await EncryptedStore.open(factory, path, key);
     try {
       final book = _Book.decode(store.records);
-      return BillRepository._(store, book, book.restore(store.revision));
+      final repo = BillRepository._(
+        store,
+        book,
+        book.restore(store.revision),
+        AnalysisArchive.local(factory, path, key),
+      );
+      await repo.syncArchive();
+      return repo;
     } catch (_) {
       await store.close();
       throw StateError('无法恢复账本及其关联');
@@ -415,5 +440,7 @@ class BillRepository {
     _ledger = ledger;
   }
 
-  Future<void> close() => _store.close();
+  Future<void> close() async {
+    await Future.wait([archive.close(), _store.close()]);
+  }
 }

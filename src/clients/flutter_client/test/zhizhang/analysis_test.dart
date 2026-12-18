@@ -1,0 +1,512 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
+
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shihai_client/zhizhang/analysis/engine.dart';
+import 'package:shihai_client/zhizhang/conversation/client.dart';
+import 'package:shihai_client/zhizhang/conversation/controller.dart';
+import 'package:shihai_client/zhizhang/import/repository.dart';
+import 'package:shihai_client/zhizhang/ledger.dart';
+import 'package:shihai_client/zhizhang/privacy/consent.dart';
+import 'package:shihai_client/zhizhang/ui/zhizhang_page.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'import_test.dart' show file, paid, expense, ali;
+import 'monthly_test.dart' show sample, nov, dec, wx;
+
+class Simulated implements AnalysisClient {
+  @override
+  String recipient = '模拟服务（本机）';
+  final sent = <Map>[];
+  Completer<void>? block;
+  bool timeout = false, invalid = false;
+  @override
+  Future<Map<String, dynamic>> send(String body) async {
+    final m = jsonDecode(body);
+    sent.add(m);
+    if (block != null) await block!.future;
+    if (timeout) throw TimeoutException('private-marker');
+    return {
+      'request_id': m['request_id'],
+      'version': m['version'],
+      if (m['type'] == 'query_intent')
+        'intent': 'amount'
+      else ...{
+        'refs': [invalid ? 'M99' : 'M0'],
+        'style': 'gentle',
+      },
+    };
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  test('T09 双月消费结构与变化、金额回查和可替代单价', () {
+    final book = sample()..link('12-退款-1', '11-耳机-1', 10000);
+    final a = Analysis(book.compare(dec, goalCents: 0), platform: null);
+    expect(a.current.amount, 133800);
+    expect(a.previous.amount, 164000);
+    expect(a.summary, contains('48.43%'));
+    expect(a.forKind(Dimension.opportunity).single.text, contains('相差 12.00元'));
+    final delivery = a
+        .forKind(Dimension.change)
+        .singleWhere((f) => f.title.endsWith('外卖'));
+    expect(delivery.text, contains('减少 144.00元'));
+    expect(delivery.sources.map((e) => e.ids.length), [20, 14]);
+    expect(delivery.text, contains('均价影响 0.00元'));
+    expect(a.forKind(Dimension.small).single.text, contains('192.00元'));
+    expect(a.forKind(Dimension.balance).single.text, contains('662.00元'));
+    expect(
+      a.forKind(Dimension.fixed).any((f) => f.title.endsWith('生活缴费')),
+      isTrue,
+    );
+    expect(a.forKind(Dimension.habits), hasLength(2));
+    expect(a.highlights.length, lessThanOrEqualTo(4));
+    final daily = Analysis(
+      book.compare(dec, goalCents: 0),
+      platform: null,
+      daily: true,
+    );
+    expect(daily.previous.amount - daily.current.amount, 10200);
+  });
+  test('T09 缺平台、未核对、半月、首月不发布确定环比', () {
+    for (final book in [
+      sample(secondPlatform: false),
+      sample(halfMonth: true),
+      sample(),
+    ]) {
+      final a = Analysis(book.compare(dec, goalCents: 0), platform: null);
+      expect(a.warning, isNotEmpty);
+      expect(a.forKind(Dimension.change), isEmpty);
+      expect(a.forKind(Dimension.habits), isEmpty);
+    }
+  });
+  test('T09 连续三个月、时段、周末、同额短时付款及全退', () {
+    final book = Ledger();
+    for (int m = 10; m <= 12; m++) {
+      final month = DateTime.utc(2026, m);
+      Entry row(String id, int day, int hour, int n, Decision d) => Entry(
+        id: '$m-$id',
+        at: DateTime.utc(2026, m, day, hour),
+        platform: wx,
+        cents: n,
+        direction: d.purpose == Purpose.refund
+            ? Direction.incoming
+            : Direction.outgoing,
+        decision: d,
+      );
+      book.addMonth(
+        month,
+        wx,
+        [
+          row(
+            'fixed',
+            1,
+            5,
+            30000,
+            const Decision(Purpose.expense, category: Category.living),
+          ),
+          for (int i = 0; i < 5; i++) row('meal$i', 5, 22, 1000, expense),
+          row('big', 6, 12, m == 12 ? 5000 : 1000, expense),
+          row('x', 8, 12, 2000, expense),
+          row('refund', 8, 13, 2000, const Decision(Purpose.refund)),
+        ],
+        firstDay: 1,
+        lastDay: DateTime.utc(2026, m + 1, 0).day,
+      );
+      book.link('$m-refund', '$m-x', 2000);
+    }
+    final a = Analysis(
+      book.compare(dec, platform: wx, goalCents: 0),
+      platform: wx,
+      older: book.compare(nov, platform: wx, goalCents: 0),
+    );
+    expect(a.current.count, 7);
+    expect(a.forKind(Dimension.unusual), hasLength(2));
+    expect(a.forKind(Dimension.fixed).single.sources, hasLength(3));
+    expect(
+      a
+          .forKind(Dimension.time)
+          .any(
+            (f) => f.title.contains('深夜') && f.sources.first.ids.length == 5,
+          ),
+      isTrue,
+    );
+    expect(a.forKind(Dimension.habits).last.text, contains('100.00元'));
+    expect(a.forKind(Dimension.balance).single.text, contains('无法计算'));
+  });
+  test('T19 六类记忆与身份隔离，明细始终禁止', () {
+    final policy = MemoryPolicy();
+    expect(policy.selected.length, 4);
+    for (final k in MemoryKind.values) {
+      expect(
+        policy.allows(
+          k,
+          owner: true,
+          private: true,
+          authorized: true,
+          verified: false,
+        ),
+        isFalse,
+      );
+      expect(
+        policy.allows(
+          k,
+          owner: false,
+          private: true,
+          authorized: true,
+          verified: true,
+        ),
+        isFalse,
+      );
+      expect(
+        policy.allows(
+          k,
+          owner: true,
+          private: false,
+          authorized: true,
+          verified: true,
+        ),
+        isFalse,
+      );
+      expect(
+        policy.allows(
+          k,
+          owner: true,
+          private: true,
+          authorized: true,
+          verified: true,
+        ),
+        k.index < 4,
+      );
+    }
+    policy.selected.add(MemoryKind.transaction);
+    expect(
+      policy.allows(
+        MemoryKind.transaction,
+        owner: true,
+        private: true,
+        authorized: true,
+        verified: true,
+      ),
+      isFalse,
+    );
+    expect(
+      () => ProtectedClient(
+        Uri.parse('http://localhost/api/zhizhang/analysis'),
+        'test',
+        () async => '',
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  group('专属会话', () {
+    late BillRepository book;
+    late io.Directory dir;
+    late SecretKey key;
+    late Conversation chat;
+    late Simulated service;
+    late Analysis a;
+    Future<BillRepository> open() => BillRepository.open(
+      path: '${dir.path}/book.db',
+      key: key,
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    Future<bool> approve(String _, String _) async => true;
+    Future<void> enable() =>
+        chat.configure(Consent(enabled: true, recipient: service.recipient));
+    setUp(() async {
+      dir = await io.Directory.systemTemp.createTemp('zhizhang-analysis-');
+      key = await AesGcm.with256bits().newSecretKey();
+      book = await open();
+      await book.confirm(book.preview(file(paid)));
+      await book.review({book.rows.keys.first: expense});
+      service = Simulated();
+      chat = Conversation(book, service);
+      a = chat.analyze(nov, wx, false);
+    });
+    tearDown(() async {
+      await book.close();
+      await dir.delete(recursive: true);
+    });
+
+    test('T11 同一类别连续问金额、上月与变化，比较证据指向两个月', () async {
+      final ledger = sample()..link('12-退款-1', '11-耳机-1', 10000);
+      final pair = ledger.compare(dec, goalCents: 0);
+      final analysis = Analysis(pair, platform: null);
+      final first = chat.local(analysis, '这个月外卖多少？');
+      expect(first.text, contains('336.00元'));
+      chat.topic = first.topic;
+      expect(chat.local(analysis, '那上个月呢？').text, contains('480.00元'));
+      final why = chat.local(analysis, '为什么少了？');
+      expect(why.text, contains('减少 6 笔'));
+      expect(why.refs.map((r) => r.ids.length), [20, 14]);
+      expect(chat.local(analysis, '哪里能少花一点？').text, contains('预计相差'));
+    });
+    test('T18 接收方变更、语气、明细预览撤销和反复点击', () async {
+      await chat.configure(
+        Consent(
+          enabled: true,
+          recipient: service.recipient,
+          voice: Voice.numbers,
+        ),
+      );
+      await chat.run(a, question: '外卖', preview: approve);
+      expect(chat.records(a).last['message'], isNot(contains('慢慢看')));
+      await chat.run(
+        a,
+        question: '外卖',
+        details: true,
+        preview: (_, _) async {
+          chat.invalidate();
+          return true;
+        },
+      );
+      expect(service.sent, hasLength(1));
+      service.block = Completer();
+      final first = chat.run(a, question: '外卖', preview: approve);
+      await chat.run(a, question: '外卖', preview: approve);
+      service.block!.complete();
+      await first;
+      expect(service.sent, hasLength(2));
+      service.recipient = '其他服务';
+      expect(chat.allowed, isFalse);
+      await chat.run(a, question: '外卖', preview: approve);
+      expect(service.sent, hasLength(2));
+    });
+    test('T22 跨库清理中断后，账本重开继续清理', () async {
+      await chat.run(a, question: '外卖');
+      await book.archive.close();
+      await book.confirmRemoval(book.previewDeleteMonth(nov));
+      expect(book.archiveReady, isFalse);
+      await book.close();
+      book = await open();
+      expect(book.archiveReady, isTrue);
+      expect(book.archive.history, isEmpty);
+    });
+
+    test('T18/T20 单次许可核对实际字段，后续追问不带回上次明细', () async {
+      const q = 'private-marker 13812345678 外卖多少';
+      await chat.run(a, question: q, preview: approve);
+      expect(service.sent, isEmpty);
+      await enable();
+      await chat.run(a, question: q, preview: (_, _) async => false);
+      expect(service.sent, isEmpty);
+      String shown = '';
+      await chat.run(
+        a,
+        question: q,
+        details: true,
+        preview: (_, body) async {
+          shown = body;
+          return true;
+        },
+      );
+      expect(shown, jsonEncode(service.sent.single));
+      expect(service.sent.first['rows'], [
+        {'category': 'food', 'period': 2, 'band': 2},
+      ]);
+      for (final marker in [
+        '13812345678',
+        'private-marker',
+        '午饭',
+        '00001',
+        'account',
+        'e0-',
+      ]) {
+        expect(shown.contains(marker), isFalse);
+      }
+      await chat.run(a, question: '哪几笔', preview: approve);
+      expect(service.sent.last.containsKey('rows'), isFalse);
+      expect(service.sent.last['topic'], '外卖');
+      expect(book.version, 2);
+      expect(book.canUndoReview, isTrue);
+      await book.undoReview();
+      expect(book.report(nov, platform: wx).pending, isNotEmpty);
+    });
+    test('T09 深度分析、短评和复杂查询分开，问题原文不出站', () async {
+      await enable();
+      await chat.run(a, type: PurposeOfRequest.brief);
+      await chat.run(a, type: PurposeOfRequest.deep, preview: approve);
+      await chat.run(a, question: 'private-marker 吃饭贵吗', preview: approve);
+      expect(service.sent.map((x) => x['type']), [
+        'brief',
+        'deep',
+        'query_intent',
+      ]);
+      expect(jsonEncode(service.sent), isNot(contains('private-marker')));
+      for (final k in Dimension.values) {
+        expect(chat.records(a)[1]['message'], contains(k.label));
+      }
+    });
+    test('T10 修改归属后迟到的回复不得写回', () async {
+      await enable();
+      service.block = Completer();
+      final request = chat.run(a, question: '外卖', preview: approve);
+      await Future<void>.delayed(Duration.zero);
+      expect(service.sent, hasLength(1));
+      await book.review({
+        book.rows.keys.first: const Decision(Purpose.transfer),
+      });
+      service.block!.complete();
+      await request;
+      expect(chat.records(a), isEmpty);
+      expect(chat.analyze(nov, wx, false).current.amount, 0);
+    });
+    test('T18 撤权、清空、切换范围后迟到的回复不得写回', () async {
+      for (int i = 0; i < 3; i++) {
+        await enable();
+        service.block = Completer();
+        final request = chat.run(a, question: '外卖', preview: approve);
+        await Future<void>.delayed(Duration.zero);
+        if (i == 0) await chat.configure(Consent());
+        if (i == 1) await chat.clear();
+        if (i == 2) chat.invalidate();
+        service.block!.complete();
+        await request;
+        expect(chat.records(a), isEmpty);
+      }
+    });
+    test('T11/T18 错误证据和超时回退，不暴露错误内容', () async {
+      await enable();
+      service.invalid = true;
+      await chat.run(a, question: '外卖', preview: approve);
+      service.timeout = true;
+      await chat.run(a, question: '外卖', preview: approve);
+      for (final r in chat.records(a)) {
+        expect(r['source'], contains('本地分析'));
+        expect(r['message'], contains('24.01元'));
+        expect(jsonEncode(r), isNot(contains('private-marker')));
+      }
+    });
+    test('T22 加密重开、撤销与单笔删除、全部清空', () async {
+      await enable();
+      await chat.run(a, question: 'private-marker 外卖', preview: approve);
+      await book.close();
+      final bytes = await io.File('${dir.path}/book.db.analysis').readAsBytes();
+      expect(latin1.decode(bytes), isNot(contains('private-marker')));
+      book = await open();
+      chat = Conversation(book, service);
+      expect(chat.records(a).single['question'], contains('private-marker'));
+      expect(chat.allowed, isTrue);
+      await book.confirmRemoval(book.previewDeleteEntry(book.rows.keys.single));
+      expect(book.archive.history, isEmpty);
+      expect(book.archive.settings, isNotEmpty);
+      await book.confirmRemoval(book.previewClearLedger());
+      expect(book.archive.settings, isEmpty);
+    });
+    testWidgets('T03/T09 已授权导入生成一次短评，重导不重复', (t) async {
+      await enable();
+      final extra = file(
+        '2026-11-01 01:01:01,其他,不计收支,0.00,解冻成功,1,解冻',
+        header: ali,
+      );
+      await t.binding.setSurfaceSize(const Size(390, 880));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(
+        MaterialApp(
+          home: ZhizhangPage(
+            open: () async => book,
+            analysisClient: service,
+            pick: (b, {required accountScope}) async => b.preview(extra),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      for (int i = 0; i < 2; i++) {
+        await t.tap(find.byTooltip('导入账单'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('选择单月文件'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('确认合并'));
+        await t.pumpAndSettle();
+        expect(service.sent.single['type'], 'brief');
+        expect(book.archive.history, hasLength(1));
+      }
+    });
+    testWidgets('T09/T18 单次预览真实字段与拒绝、撤权', (t) async {
+      await enable();
+      await t.binding.setSurfaceSize(const Size(390, 880));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(
+        MaterialApp(
+          home: ZhizhangPage(open: () async => book, analysisClient: service),
+        ),
+      );
+      await t.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f.first);
+        await t.pumpAndSettle();
+        await t.tap(f.first);
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('智能分析'));
+      await tap(find.text('合并'));
+      await tap(find.text('微信').last);
+      await tap(find.text('问问大肥鱼'));
+      await t.enterText(find.byType(TextField), 'private-marker 外卖多少');
+      await tap(find.byTooltip('单次脱敏明细'));
+      expect(find.textContaining('"rows"'), findsOneWidget);
+      await tap(find.text('取消'));
+      expect(service.sent, isEmpty);
+      await t.enterText(find.byType(TextField), '外卖多少');
+      await tap(find.byTooltip('单次脱敏明细'));
+      await tap(find.text('仅允许本次'));
+      expect(service.sent, hasLength(1));
+      expect(find.textContaining('本次预览的 1 笔'), findsOneWidget);
+      await tap(find.byTooltip('分析与隐私'));
+      await t.scrollUntilVisible(
+        find.text('立即撤销 AI 授权'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tap(find.text('立即撤销 AI 授权'));
+      expect(find.byTooltip('单次脱敏明细'), findsNothing);
+      expect(book.archive.settings['enabled'], isFalse);
+    });
+    testWidgets('T09/T10/T11/T23 离线分析、明细回查、追问、表达模式与清空', (t) async {
+      await t.binding.setSurfaceSize(const Size(390, 880));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(
+        MaterialApp(home: ZhizhangPage(open: () async => book)),
+      );
+      await t.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f.first);
+        await t.pumpAndSettle();
+        await t.tap(f.first);
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('智能分析'));
+      expect(find.text('本地摘要 · 不联网'), findsOneWidget);
+      await tap(find.textContaining('实际总消费 1 笔'));
+      expect(find.text('账单明细'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await tap(find.text('问问大肥鱼'));
+      await t.enterText(find.byType(TextField), '外卖多少');
+      await tap(find.byTooltip('发送问题'));
+      expect(find.textContaining('平均每笔 24.01元'), findsOneWidget);
+      await t.enterText(find.byType(TextField), '只看数字');
+      await tap(find.byTooltip('发送问题'));
+      expect(find.textContaining('表达方式 · 只看数字'), findsOneWidget);
+      await tap(find.byTooltip('分析与隐私'));
+      await t.scrollUntilVisible(
+        find.text('清空分析记录'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tap(find.text('清空分析记录'));
+      await tap(find.text('确认清空'));
+      expect(book.archive.history, isEmpty);
+      expect(book.rows, hasLength(1));
+    });
+  });
+}

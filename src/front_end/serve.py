@@ -3424,6 +3424,10 @@ def _audit_payload(compact=True):
         self._send(404, {"status": "error", "message": "not found"})
 
     def do_POST(self):
+        if self.path.split("?")[0] == "/api/zhizhang/analysis":
+            from zhizhang_service import handle
+            handle(self, _llm_config)
+            return
         if not self._check_access():
             self._send(401, {"status": "error", "message": "unauthorized"})
             return
@@ -3620,6 +3624,9 @@ def main():
         raise SystemExit(f"找不到 AstrBot 配置：{CONFIG_FILE}")
     print(f"[识海控制台] 服务地址 http://{HOST}:{PORT}/")
     print(f"[识海控制台] 数据来源 {ASTRBOT}/api/plug/{PLUGIN}/state")
+    if os.environ.get("ZHIZHANG_VERIFIED") == "1":
+        from zhizhang_service import start_if_verified
+        start_if_verified(_llm_config)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 
 

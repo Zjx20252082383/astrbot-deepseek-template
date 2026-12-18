@@ -792,6 +792,7 @@ class FloatingService : Service() {
     // ==================== 截屏 ====================
 
     private fun startCapture() {
+        if (BillBridge.sensitive) return
         removeQuickActions()
         // 正在截图/等回包时连点不叠加：等这轮结束再说，避免两个请求互相顶掉
         if (phase != Phase.IDLE) {
@@ -870,6 +871,11 @@ class FloatingService : Service() {
     }
 
     private fun doCapture(active: MediaProjection) {
+        if (BillBridge.sensitive) {
+            phase = Phase.IDLE
+            restoreBubble()
+            return
+        }
         val screen = realScreenSize()
         val longest = max(screen.x, screen.y)
         val ratio = if (longest > MAX_SIDE) MAX_SIDE.toFloat() / longest else 1f
@@ -1000,6 +1006,11 @@ class FloatingService : Service() {
     // ==================== 问后端 ====================
 
     private fun askVision(jpeg: ByteArray) {
+        if (BillBridge.sensitive) {
+            phase = Phase.IDLE
+            restoreBubble()
+            return
+        }
         val seq = ++callSeq
         showLoading("先连一下电脑…")
         netExecutor.execute {
@@ -1335,6 +1346,10 @@ class FloatingService : Service() {
 
     private fun executePhoneAction(hand: ShihaiAccessibilityService, action: String,
                                    args: JSONObject, done: (Boolean, String) -> Unit) {
+        if (BillBridge.sensitive) {
+            done(false, "当前页面受保护")
+            return
+        }
         try {
             when (action) {
                 "tap" -> hand.tap(
@@ -2582,6 +2597,7 @@ class FloatingService : Service() {
     }
 
     private fun startLiveWatch() {
+        if (BillBridge.sensitive) return
         if (phase != Phase.IDLE) return          // 正在识图就别抢投影
         liveWatch = true
         liveStartAt = SystemClock.elapsedRealtime()
@@ -2619,6 +2635,10 @@ class FloatingService : Service() {
     }
 
     private fun liveTick() {
+        if (BillBridge.sensitive) {
+            stopLiveWatch()
+            return
+        }
         if (!liveWatch) return
         if (phase != Phase.IDLE || liveBusy) return
         val p = projection
@@ -2637,6 +2657,7 @@ class FloatingService : Service() {
 
     /** 抓一帧就走：不藏球、不关窗，纯粹拍下来给后端看。 */
     private fun liveCapture(active: MediaProjection) {
+        if (BillBridge.sensitive) return
         liveBusy = true
         val screen = realScreenSize()
         val longest = max(screen.x, screen.y)
@@ -2710,6 +2731,7 @@ class FloatingService : Service() {
 
     /** 一帧给后端，只要一句描述；跟上一帧几乎一样就不往列表里写。 */
     private fun sendLiveFrame(jpeg: ByteArray) {
+        if (BillBridge.sensitive) return
         netExecutor.execute {
             var conn: HttpURLConnection? = null
             try {

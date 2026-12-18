@@ -63,6 +63,7 @@ class ShihaiAccessibilityService : AccessibilityService() {
      * 输出上限 18 条、总计 900 字，超了就截断——宁可少看几行，不要塞爆上下文。
      */
     fun lookScreen(limit: Int = 18): Pair<Boolean, String> {
+        if (BillBridge.sensitive) return false to "当前页面受保护"
         val root = try {
             rootInActiveWindow
         } catch (t: Throwable) {

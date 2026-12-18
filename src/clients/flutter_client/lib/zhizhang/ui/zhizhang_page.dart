@@ -1,4 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform, kIsWeb;
+
+import '../analysis/engine.dart';
+import '../conversation/client.dart';
+import '../conversation/controller.dart';
+import '../privacy/consent.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -9,6 +20,7 @@ import '../import/repository.dart';
 import '../ledger.dart';
 
 part 'overview.dart';
+part 'analysis.dart';
 part 'import_preview.dart';
 part 'details.dart';
 part 'review.dart';
@@ -25,10 +37,12 @@ class ZhizhangPage extends StatefulWidget {
   const ZhizhangPage({
     super.key,
     this.open = openLocalBills,
+    this.analysisClient,
     this.pick = selectBill,
   });
   final Future<BillRepository> Function() open;
   final BillPicker pick;
+  final AnalysisClient? analysisClient;
   @override
   State<ZhizhangPage> createState() => _PageState();
 }
@@ -109,6 +123,31 @@ class _PageState extends State<ZhizhangPage> {
   bool busy = false, failed = false;
   String? notice;
   String account = '常用账号';
+  late Conversation dialog;
+  bool analyzing = false, chat = false, daily = false;
+  DateTime? origin;
+  int? lastVersion;
+  Analysis? snapshot;
+  int visibleTurns = 12;
+  final input = TextEditingController();
+  static const privacy = MethodChannel('shihai/zhizhang');
+  bool get android =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      widget.open == openLocalBills;
+  bool protected = false;
+  Analysis get analysis {
+    final old = snapshot;
+    if (old != null &&
+        old.now.version == book.version &&
+        old.now.month == month &&
+        old.daily == daily &&
+        old.platform == platform) {
+      return old;
+    }
+    return snapshot = dialog.analyze(month!, platform, daily);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -117,12 +156,21 @@ class _PageState extends State<ZhizhangPage> {
 
   Future<void> _open() async {
     try {
+      if (android && !protected) {
+        await privacy.invokeMethod<void>('protect', true);
+        protected = true;
+        if (!mounted) {
+          await privacy.invokeMethod<void>('protect', false);
+          return;
+        }
+      }
       final opened = await widget.open();
       if (!mounted) {
         await opened.close();
         return;
       }
       _book = opened;
+      dialog = Conversation(book, widget.analysisClient);
       setState(_refresh);
     } catch (_) {
       if (mounted) setState(() => failed = true);
@@ -130,12 +178,28 @@ class _PageState extends State<ZhizhangPage> {
   }
 
   void _refresh() {
+    if (lastVersion != null && lastVersion != book.version) {
+      dialog.invalidate();
+      snapshot = null;
+      if (analyzing && filter != null) {
+        filter = null;
+        month = origin ?? month;
+        origin = null;
+      }
+    }
+    lastVersion = book.version;
+    if (!book.archiveReady) notice = '分析存储暂不可用，历史记录已隐藏。请重新打开以完成清理。';
     rows = book.rows;
     batches = book.batches;
     months = batches.values.map((b) => b.month).toSet().toList()
       ..sort((a, b) => b.compareTo(a));
     if (!months.contains(month)) {
       month = months.firstOrNull;
+      if (month == null) {
+        analyzing = false;
+        chat = false;
+      }
+      origin = null;
       filter = null;
       platform = null;
     }
@@ -143,6 +207,9 @@ class _PageState extends State<ZhizhangPage> {
 
   @override
   void dispose() {
+    input.dispose();
+    if (_book != null) dialog.invalidate();
+    if (protected) unawaited(privacy.invokeMethod<void>('protect', false));
     unawaited(_book?.close());
     super.dispose();
   }
@@ -169,6 +236,7 @@ class _PageState extends State<ZhizhangPage> {
     }
   }
 
+  void _update(VoidCallback fn) => setState(fn);
   void _show(String title, bool Function(MonthReport, Entry) includes) {
     setState(() {
       filter = (title: title, includes: includes);
@@ -177,10 +245,21 @@ class _PageState extends State<ZhizhangPage> {
   }
 
   void _back() => setState(() {
+    if (filter != null) {
+      month = origin ?? month;
+      origin = null;
+    } else if (chat) {
+      chat = false;
+    } else {
+      analyzing = false;
+      dialog.invalidate();
+    }
     filter = null;
     notice = null;
   });
   void _scope(DateTime? m, Platform? p) => setState(() {
+    dialog.invalidate();
+    input.clear();
     month = m;
     platform = p;
     notice = null;
@@ -188,6 +267,7 @@ class _PageState extends State<ZhizhangPage> {
   Future<T?> _route<T>(Widget child) =>
       Navigator.push<T>(context, MaterialPageRoute(builder: (_) => child));
   Future<void> _import() async {
+    bool newContent = false;
     final name = await _route<String>(
       _Account(account, batches.values.map((b) => b.account).toSet()),
     );
@@ -201,7 +281,14 @@ class _PageState extends State<ZhizhangPage> {
           _Preview(p, rows, book),
         );
         if (resolve == null || !mounted) return;
+        final version = book.version;
         await book.confirm(p, resolve: resolve);
+        final batch = book.batches['b$version'];
+        newContent = batch != null && (batch.added > 0 || batch.updated > 0);
+        analyzing = false;
+        chat = false;
+        daily = false;
+        input.clear();
         month = p.file.month;
         platform = null;
         filter = null;
@@ -211,20 +298,32 @@ class _PageState extends State<ZhizhangPage> {
         p.cancel();
       }
     });
+    if (mounted && newContent && month != null && dialog.allowed) {
+      if (analysis.now.ready) {
+        unawaited(_request(PurposeOfRequest.brief));
+      } else {
+        _update(() {
+          notice = '已更新本地摘要。请核对交易或切换到完整平台后生成短评。';
+        });
+      }
+    }
   }
 
   Future<void> _remove(RemovalPreview p, String title) async {
     if (!await _ask(
           context,
           title,
-          '${p.months.map(_month).join("、")} · 全部涉及的平台\n将删除 ${p.rowCount} 笔流水，解除 ${p.linkCount} 个关联，重新计算受影响月份。未分配的回款将待核对。\n${title == "清空本地账本" ? "同时删除分类和规则。" : "保留分类和规则。"}原始文件和独立备份不会删除，重新导入可能恢复交易。',
+          '${p.months.map(_month).join("、")} · 全部涉及的平台\n将删除 ${p.rowCount} 笔流水，解除 ${p.linkCount} 个关联，重新计算受影响月份。未分配的回款将待核对。\n${title == "清空本地账本" ? "同时删除分类、规则、分析记录和授权。" : "同时清理相关报告和对话，保留分类和规则。"}原始文件和独立备份不会删除，重新导入可能恢复交易。',
           action: '确认删除',
         ) ||
         !mounted) {
       return;
     }
     await _run(() async {
+      dialog.invalidate();
+      input.clear();
       await book.confirmRemoval(p);
+      if (title == '清空本地账本') dialog = Conversation(book, widget.analysisClient);
       notice = '已删除并更新本地账本';
     });
   }
@@ -257,16 +356,24 @@ class _PageState extends State<ZhizhangPage> {
         ? null
         : book.report(month!, platform: platform);
     return PopScope(
-      canPop: !busy && filter == null,
+      canPop: !busy && filter == null && !analyzing,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped && !busy && filter != null) _back();
+        if (!popped && !busy && (filter != null || analyzing)) _back();
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: filter == null
+          leading: filter == null && !analyzing
               ? null
               : BackButton(onPressed: busy ? null : _back),
-          title: Text(filter == null ? '识海·知帐' : '账单明细'),
+          title: Text(
+            filter != null
+                ? '账单明细'
+                : chat
+                ? '问大肥鱼'
+                : analyzing
+                ? '智能分析'
+                : '识海·知帐',
+          ),
           actions: [
             if (book.canUndoReview)
               IconButton(
@@ -279,7 +386,23 @@ class _PageState extends State<ZhizhangPage> {
                       }),
                 icon: const Icon(Icons.undo_rounded),
               ),
-            if (filter == null) ...[
+            if (filter == null && month != null && !analyzing)
+              IconButton(
+                tooltip: '智能分析',
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        analyzing = true;
+                      }),
+                icon: const Icon(Icons.insights_rounded),
+              ),
+            if (filter == null && (analyzing || month == null))
+              IconButton(
+                tooltip: '分析与隐私',
+                onPressed: busy ? null : _preferences,
+                icon: const Icon(Icons.shield_outlined),
+              ),
+            if (filter == null && !analyzing) ...[
               IconButton(
                 tooltip: '导入账单',
                 onPressed: busy ? null : _import,
@@ -373,7 +496,9 @@ class _PageState extends State<ZhizhangPage> {
                               ),
                             )
                           : filter == null
-                          ? _overview(report)
+                          ? analyzing
+                                ? _analysisBody(analysis)
+                                : _overview(report)
                           : _Details(this, report, filter!),
                     ),
                   ),

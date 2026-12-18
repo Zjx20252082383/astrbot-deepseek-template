@@ -32,6 +32,9 @@ extension LedgerRemoval on BillRepository {
 
   RemovalPreview previewClearLedger() {
     final preview = _removal(_book.rows.keys.toSet(), single: false);
+    preview._next.removed
+      ..clear()
+      ..['*'] = version + 1;
     preview._next.rules.clear();
     preview._next.details.clear();
     return preview;
@@ -79,6 +82,9 @@ extension LedgerRemoval on BillRepository {
         next.batches.remove(item.key);
       }
     }
+    for (final m in affected) {
+      next.removed[m.toIso8601String()] = version + 1;
+    }
     return RemovalPreview._(
       this,
       version,
@@ -93,10 +99,12 @@ extension LedgerRemoval on BillRepository {
     if (!identical(this, preview._owner) || preview._version != version) {
       throw StateError('请重新预览删除范围');
     }
-    if (preview.rowCount != 0 ||
+    if (preview._next.removed['*'] == version + 1 ||
+        preview.rowCount != 0 ||
         preview._next.rules.length != _book.rules.length ||
         preview._next.details.length != _book.details.length) {
       await _commit(preview._next);
+      await syncArchive();
     }
   }
 }
