@@ -1,7 +1,10 @@
+import base64
+import contextlib
 import io
 import json
 import os
 import secrets
+import socket
 import ssl
 import sys
 import unittest
@@ -11,6 +14,13 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import zhizhang_service as service
+
+CONFIG = ("https://model.invalid/v1", "test-key", "test-model")
+ENV = {"ZHIZHANG_VERIFIED": "1", "ZHIZHANG_OWNER_TOKEN": "x"*40,
+       "ZHIZHANG_APPROVED_PROVIDER": CONFIG[0], "ZHIZHANG_APPROVED_MODEL": CONFIG[2],
+       "ZHIZHANG_RETENTION": "仅本机测试"}
+POLICY = base64.b64encode(f"{CONFIG[0]}\n{CONFIG[2]}\n仅本机测试".encode()).decode()
+ANSWER = '{"refs":["M0"],"style":"plain","insight":"pace"}'
 
 
 def payload(**changes):
@@ -23,12 +33,13 @@ def payload(**changes):
 
 class AnalysisTests(unittest.TestCase):
     def test_stateless(self):
-        model = Mock(return_value='{"refs":["M0"],"style":"plain"}')
+        model = Mock(return_value='{"refs":["M0"],"style":"plain","insight":"period"}')
         data = payload(rows=[{"category": "food", "period": 2, "band": 2}])
         result = service.analyze(data, model)
         self.assertEqual(result["version"], 4)
         with self.assertRaises(ValueError):
             service.analyze(data, model)
+        model.return_value = ANSWER
         service.analyze(payload(), model)
         messages = model.call_args.args[0]
         self.assertEqual(len(messages), 2)
@@ -63,12 +74,13 @@ class AnalysisTests(unittest.TestCase):
         handler.headers = Message()
         handler.headers["Content-Type"] = "application/json"
         handler.headers["Authorization"] = "Bearer " + token
+        handler.headers["X-Zhizhang-Policy"] = POLICY
         body = json.dumps(payload()).encode()
         handler.headers["Content-Length"] = str(len(body))
         handler.rfile, handler.wfile = io.BytesIO(body), io.BytesIO()
         return handler
 
-    @patch.dict(os.environ, {"ZHIZHANG_VERIFIED": "1", "ZHIZHANG_OWNER_TOKEN": "x"*40})
+    @patch.dict(os.environ, ENV)
     @patch.object(service, "provider")
     def test_owner_tls_and_no_transcript(self, provider):
         for h in [self.handler(False), self.handler(token="y"*40)]:
@@ -76,13 +88,77 @@ class AnalysisTests(unittest.TestCase):
             h.send_response_only.assert_called_once_with(403)
             self.assertEqual(h.rfile.tell(), 0)
         provider.assert_not_called()
-        provider.return_value = '{"refs":["M0"],"style":"plain"}'
+        provider.return_value = ANSWER
         h = self.handler()
-        service.handle(h, None)
+        service.handle(h, lambda: CONFIG)
         h.send_response_only.assert_called_once_with(200)
         self.assertNotIn(b"33600", h.wfile.getvalue())
         provider.side_effect = RuntimeError("private-marker")
         h = self.handler()
-        service.handle(h, None)
+        service.handle(h, lambda: CONFIG)
         h.send_response_only.assert_called_once_with(502)
         self.assertNotIn(b"private-marker", h.wfile.getvalue())
+
+    @patch.dict(os.environ, ENV)
+    @patch.object(service, "provider")
+    def test_changed_policy_denied_before_reading_bill(self, provider):
+        for field in ("ZHIZHANG_APPROVED_PROVIDER", "ZHIZHANG_APPROVED_MODEL",
+                      "ZHIZHANG_RETENTION", "ZHIZHANG_VERIFIED"):
+            with patch.dict(os.environ, {field: "changed"}):
+                h = self.handler()
+                service.handle(h, lambda: CONFIG)
+                h.send_response_only.assert_called_once_with(403)
+                self.assertEqual(h.rfile.tell(), 0)
+        provider.assert_not_called()
+
+    def test_grounded_explanations(self):
+        first = payload()["metrics"][0]
+        second = dict(first, id="M1", code="food", count=4, amount=10000)
+        change = payload(intent="change", metrics=[dict(first, code="previous"), dict(second, code="current")])
+        summary = payload(type="deep", intent="summary", topic="all", metrics=[first, second])
+        for data, mode in [(summary, "share"), (change, "drivers")]:
+            answer = dict(refs=["M0", "M1"], style="focus", insight=mode)
+            self.assertEqual(service.analyze(data, lambda _: json.dumps(answer))["insight"], mode)
+            for bad in [dict(answer, refs=["M0"]), dict(answer, refs=["M1","M0"]),
+                        dict(answer, amount=0), dict(answer, insight="period")]:
+                with self.assertRaises(ValueError):
+                    service.analyze(dict(data, request_id=payload()["request_id"]),
+                                    lambda _: json.dumps(bad))
+
+    @patch.dict(os.environ, ENV)
+    @patch.object(service, "provider", return_value=ANSWER)
+    def test_dashboard_route_cannot_forward_to_chat(self, provider):
+        # Loading the dashboard normally installs a process-wide DNS hook.
+        with patch.object(socket, "getaddrinfo", socket.getaddrinfo):
+            import serve
+        with contextlib.ExitStack() as stack:
+            hooks = [stack.enter_context(patch.object(serve, name)) for name in (
+                "_chat_append", "_chat_save", "_bridge_chat", "_bridge_inject",
+                "_bridge_append", "_remember_memory", "_recall_memory", "_notice_push",
+                "_append_action_log", "_live_log_append", "_llm_chat", "call_plugin",
+            )]
+            stack.enter_context(patch.object(serve, "_llm_config", return_value=CONFIG))
+            for tls, status in [(False, 403), (True, 200)]:
+                h = self.handler(tls)
+                serve.Handler.do_POST(h)
+                h.send_response_only.assert_called_once_with(status)
+                h._check_access.assert_not_called()
+                h._chat_api.assert_not_called()
+                h.log_message.assert_not_called()
+            chat = Mock(path="/api/chat")
+            chat._check_access.return_value = True
+            serve.Handler.do_POST(chat)
+            chat._chat_api.assert_called_once_with()
+            ping = Mock(path="/api/ping")
+            ping._check_access.return_value = True
+            serve.Handler.do_GET(ping)
+            self.assertEqual(ping._send.call_args.args[1]["service"], "console")
+            for method in (serve.Handler.do_GET, serve.Handler.do_POST,
+                           serve.Handler.do_PATCH, serve.Handler.do_DELETE):
+                denied = Mock(path="/api/cron/jobs/test")
+                denied._check_access.return_value = False
+                method(denied)
+                self.assertEqual(denied._send.call_args.args[0], 401)
+            provider.assert_called_once()
+            for hook in hooks:
+                hook.assert_not_called()

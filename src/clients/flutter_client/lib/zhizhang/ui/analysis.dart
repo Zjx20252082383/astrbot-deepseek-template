@@ -1,6 +1,83 @@
 part of 'zhizhang_page.dart';
 
 extension _Insights on _PageState {
+  Future<bool> _previewAnalysis(Analysis a, String who, String body) async {
+    final data = jsonDecode(body) as Map<String, dynamic>;
+    final rows = data['rows'] as List?;
+    final terms = data['terms'] as List?;
+    final topic = data['topic'] == 'all' ? a.basis : data['topic'];
+    final purpose = switch (data['type']) {
+      'deep' => '生成深度报告',
+      'query_intent' => '理解你的问题',
+      _ => '回答你对$topic的追问',
+    };
+    String label(String code) => switch (code) {
+      'previous' => '上月$topic',
+      'current' => '本月$topic',
+      _ => Category.values.byName(code).label,
+    };
+    return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: Text(
+              rows != null
+                  ? '单次脱敏明细'
+                  : terms != null
+                  ? '确认发送关键词'
+                  : '确认发送汇总',
+            ),
+            content: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('用于$purpose。取消后仍可查看本地统计。'),
+                const SizedBox(height: 12),
+                Text('发给谁', style: Theme.of(ctx).textTheme.titleSmall),
+                Text(who),
+                const SizedBox(height: 12),
+                Text('本次发送', style: Theme.of(ctx).textTheme.titleSmall),
+                Text(
+                  '${_month(a.now.month)} · ${_platform(a.platform)} · ${a.basis}',
+                ),
+                if (terms != null) Text('关键词“${terms.join("、")}”。不发送消费金额。'),
+                for (final metric in data['metrics'] as List)
+                  Text(
+                    '${label(metric["code"])} · ${metric["count"]} 笔 · ${yuan(metric["amount"])}',
+                  ),
+                if (rows != null) ...[
+                  const SizedBox(height: 8),
+                  Text('另发 ${rows.length} 笔的类别、时段和金额区间。只允许这一次。'),
+                  for (final row in rows)
+                    Text(
+                      '${label(row["category"])} · ${row["period"] * 6}–${row["period"] * 6 + 6} 时 · ${row["band"] * 10} 至不足 ${row["band"] * 10 + 10} 元',
+                    ),
+                ],
+                const SizedBox(height: 12),
+                const Text('不发送问题原文、商家、备注或订单号。'),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('查看完整发送内容'),
+                  children: [
+                    Text(const JsonEncoder.withIndent('  ').convert(data)),
+                  ],
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(rows == null ? '确认发送' : '仅允许本次'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<void> _request(
     PurposeOfRequest type, {
     String question = '',
@@ -14,15 +91,7 @@ extension _Insights on _PageState {
         type: type,
         question: question,
         details: details,
-        preview: (who, body) async {
-          final data = jsonDecode(body);
-          return _ask(
-            context,
-            details ? '单次脱敏明细' : '确认发送汇总',
-            '接收方 · $who\n用途 · ${type == PurposeOfRequest.deep ? "深度分析" : "解释本次问题"}\n仅发送下列内容。金额单位为分，明细按 10 元区间、6 小时时段分组，最多 10 笔。问题只发送标准分类和意图。\n\n${const JsonEncoder.withIndent("  ").convert(data)}',
-            action: details ? '仅允许本次' : '确认发送',
-          );
-        },
+        preview: (who, body) => _previewAnalysis(a, who, body),
       );
       _update(() {
         notice = null;
@@ -522,6 +591,9 @@ extension _Insights on _PageState {
                 Expanded(
                   child: TextField(
                     controller: input,
+                    enableIMEPersonalizedLearning: false,
+                    enableSuggestions: false,
+                    autocorrect: false,
                     maxLength: 300,
                     decoration: const InputDecoration(
                       hintText: '询问本月消费…',

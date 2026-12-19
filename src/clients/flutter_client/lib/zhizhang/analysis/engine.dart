@@ -67,6 +67,10 @@ class Group {
   );
   int get count => rows.length;
   int get mean => count == 0 ? 0 : ratio(amount, count);
+  int countEffectFrom(Group old) =>
+      ((BigInt.from(count - old.count) * BigInt.from(old.amount)) ~/
+              BigInt.from(old.count))
+          .toInt();
   Group where(bool Function(Entry) test) => Group(report, rows.where(test));
   Evidence evidence(String title) => Evidence(report, title, rows);
   Map<String, Group> split(String Function(Entry) key) {
@@ -262,10 +266,7 @@ class Analysis {
         final refs = [old.evidence(name), g.evidence(name)];
         String attribution = '';
         if (old.count > 0 && g.count > 0) {
-          final countPart =
-              ((BigInt.from(g.count - old.count) * BigInt.from(old.amount)) ~/
-                      BigInt.from(old.count))
-                  .toInt();
+          final countPart = g.countEffectFrom(old);
           attribution =
               '按上月均价拆分，笔数影响 ${yuan(countPart)}，均价影响 ${yuan(delta - countPart)}。';
         }

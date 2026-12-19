@@ -1,4 +1,5 @@
 """Stateless, owner-only analysis. No chat APIs, memory, tools or transcripts."""
+import base64
 import hmac
 import json
 import os
@@ -19,12 +20,20 @@ TOPICS = {"all", "外卖", "食堂", "奶茶", "聚餐", "购物", "生活缴费
           "购物消费", "交通出行", "学习教育", "休闲娱乐", "日常生活", "人情社交", "其他"}
 INTENTS = {"amount", "change", "previous", "summary"}
 STYLES = {"focus", "gentle", "plain", "compare"}
-PROMPT = """你是大肥鱼，只分析本轮授权的消费统计，不调用任何工具，不推断生活动机。
-以分为单位。优先选择对问题重要的证据，按影响排序。简评最多两项，深度分析可多选。
-只返回 JSON 对象 {"refs":["M0"],"style":"plain"}，refs 只能引用给出的指标。
-风格限 focus、gentle、plain、compare，compare 仅用于变化。要求精简时用 plain。
-若 type 为 query_intent，只返回 {"intent":"amount"}，从 amount、change、previous、summary
-中根据给出的标准问题词选择意图。不要输出金额、身份、自由文本或额外字段。"""
+PROMPT = """你是识海的大肥鱼，像陪同学对账的朋友。只分析本轮授权的消费统计，金额为分。
+不要推测动机、评价好坏、要求节省或调用工具。手机用原始数据核算并填入数字。
+若 type 为 query_intent，只返回 {"intent":"amount"}，按标准问题词从 amount（金额）、
+change（两月变化）、previous（上月）、summary（总览）选一项。
+其他请求只返回 JSON 对象，例如 {"refs":["M0","M1"],"style":"focus","insight":"share"}。
+refs 必须先列 M0。style 仅限 focus（直接说重点）、gentle（温和陪伴）、plain（精简）、
+compare（仅用于 change）。calm 和 numbers 均选 plain。按以下规则选择解释方式：
+summary：M0 是合计，再选有解释价值的分类，短评只选一个，深度报告最多三个。
+分类金额集中选 share（合计占比），笔数与金额排序不同可选 average（各类每笔均价）。
+change：必须引用 M0 上月和 M1 本月。两月均有消费时选 drivers（拆分笔数和均价影响），
+否则选 delta（只比较变化）。同额也要关注笔数变化。
+amount 或 previous：只引用 M0。无 rows 选 average 或 pace（每个自然日平均金额）。
+有 rows 时仅从 period（时段集中）和 band（金额区间集中）选更有代表性的一个。
+禁止返回其他字段、金额、身份、自由文本或未给出的指标。"""
 _seen = {}
 _lock = threading.Lock()
 
@@ -41,7 +50,7 @@ def integer(n, maximum=9007199254740991):
 def validate(data):
     check(isinstance(data, dict) and set(data) in (FIELDS, FIELDS | {"rows"}, FIELDS | {"terms"}))
     check(re.fullmatch(r"[A-Za-z0-9_-]{22}==", data["request_id"]))
-    check(integer(data["version"]) and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", data["month"]))
+    check(integer(data["version"]) and re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", data["month"]))
     check(data["type"] in {"brief", "deep", "follow_up", "query_intent"})
     check(data["platform"] in {"wechat", "alipay", "combined"})
     check(data["basis"] in {"daily", "total"} and data["voice"] in {"friendly", "calm", "numbers"})
@@ -66,7 +75,10 @@ def validate(data):
     if data["intent"] == "change":
         check(codes == ["previous", "current"])
     elif data["intent"] == "summary":
+        check(data["topic"] == "all")
         check(codes[0] == "current" and set(codes[1:]) <= CATEGORIES and len(codes) == len(set(codes)))
+        for field in ("amount", "count"):
+            check(sum(m[field] for m in metrics[1:]) <= metrics[0][field])
     else:
         check(codes == ["previous" if data["intent"] == "previous" else "current"])
     if "rows" in data:
@@ -75,6 +87,26 @@ def validate(data):
         for row in data["rows"]:
             check(type(row) is dict and set(row) == {"category", "period", "band"})
             check(row["category"] in CATEGORIES and integer(row["period"], 3) and integer(row["band"], 9007199254740))
+
+
+def validate_explanation(data, answer):
+    check(set(answer) == {"refs", "style", "insight"} and answer["style"] in STYLES)
+    check(answer["style"] != "compare" or data["intent"] == "change")
+    check(data["voice"] == "friendly" or answer["style"] == "plain")
+    refs, insight = answer["refs"], answer["insight"]
+    metrics = data["metrics"]
+    check(type(refs) is list and refs and refs[0] == "M0" and len(set(refs)) == len(refs))
+    check(set(refs) <= {m["id"] for m in metrics})
+    if data["intent"] == "summary":
+        check(2 <= len(refs) <= (4 if data["type"] == "deep" else 2))
+        check(insight in {"share", "average"})
+    elif data["intent"] == "change":
+        check(refs == ["M0", "M1"] and insight in {"drivers", "delta"})
+        check(insight != "drivers" or all(m["count"] for m in metrics))
+    elif "rows" in data:
+        check(insight in {"period", "band"})
+    else:
+        check(insight in {"average", "pace"})
 
 
 def analyze(data, model):
@@ -93,11 +125,7 @@ def analyze(data, model):
     if data["type"] == "query_intent":
         check(set(answer) == {"intent"} and answer["intent"] in INTENTS)
     else:
-        check(set(answer) == {"refs", "style"} and answer["style"] in STYLES)
-        check(answer["style"] != "compare" or data["intent"] == "change")
-        refs = answer["refs"]
-        check(type(refs) is list and refs and len(set(refs)) == len(refs))
-        check(set(refs) <= {m["id"] for m in data["metrics"]})
+        validate_explanation(data, answer)
     return {"request_id": data["request_id"], "version": data["version"], **answer}
 
 
@@ -106,17 +134,31 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def provider(config, messages):
+def approved_config(config):
     base, key, model = config()
     url = urlsplit(base)
     check(url.scheme == "https" and url.hostname and not url.username and not url.password
           and not url.query and not url.fragment and key and model
-          and base == os.environ.get("ZHIZHANG_APPROVED_PROVIDER"))
-    payload = {"model": model, "messages": messages, "max_tokens": 300, "temperature": 0.2}
+          and base == os.environ.get("ZHIZHANG_APPROVED_PROVIDER")
+          and model == os.environ.get("ZHIZHANG_APPROVED_MODEL"))
+    retention = os.environ.get("ZHIZHANG_RETENTION", "").strip()
+    check(retention)
+    return base, key, model, retention
+
+
+def provider(approved, messages):
+    base, key, model, _ = approved
+    payload = {"model": model, "messages": messages, "max_tokens": 300, "temperature": 0.2,
+               "stream": False}
     req = Request(base + "/chat/completions", json.dumps(payload).encode(),
                   {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     with build_opener(NoRedirect).open(req, timeout=15) as response:
-        return json.loads(response.read(32768))["choices"][0]["message"]["content"]
+        check(response.status == 200)
+        body = response.read(32769)
+        check(len(body) <= 32768)
+        choice = json.loads(body)["choices"][0]
+        check(choice.get("finish_reason") == "stop" and not choice["message"].get("tool_calls"))
+        return choice["message"]["content"]
 
 
 def handle(handler, config):
@@ -129,6 +171,12 @@ def handle(handler, config):
         if (handler.path == PATH and isinstance(handler.connection, ssl.SSLSocket)
                 and os.environ.get("ZHIZHANG_VERIFIED") == "1" and len(secret) >= 32
                 and len(auth) == 1 and hmac.compare_digest(auth[0], "Bearer " + secret)):
+            # Bind the exact destination, model and disclosed retention policy
+            # to this request. Never re-read a changed config after validation.
+            approved = approved_config(config)
+            base, _, model, retention = approved
+            policy = base64.b64encode(f"{base}\n{model}\n{retention}".encode()).decode()
+            check(handler.headers.get_all("X-Zhizhang-Policy", []) == [policy])
             status, result = 400, {"error": "invalid"}
             check(handler.headers.get_content_type() == "application/json")
             check(len(handler.headers.get_all("Content-Length", [])) == 1 and not handler.headers.get("Transfer-Encoding"))
@@ -137,7 +185,7 @@ def handle(handler, config):
             data = json.loads(handler.rfile.read(length))
             validate(data)
             status, result = 502, {"error": "unavailable"}
-            result = analyze(data, lambda messages: provider(config, messages))
+            result = analyze(data, lambda messages: provider(approved, messages))
             status = 200
     except Exception:
         pass  # Do not log provider exceptions, bodies, credentials or raw questions.
@@ -154,6 +202,7 @@ def start_if_verified(config):
     """Optional dedicated TLS listener. Never enable for an ordinary LAN deployment."""
     if os.environ.get("ZHIZHANG_VERIFIED") != "1":
         return
+    approved_config(config)
 
     class RestrictedHandler(BaseHTTPRequestHandler):
         timeout = 25
@@ -171,3 +220,4 @@ def start_if_verified(config):
                                   int(os.environ.get("ZHIZHANG_PORT", "6192"))), RestrictedHandler)
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server

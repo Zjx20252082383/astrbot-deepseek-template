@@ -2455,6 +2455,34 @@ def _graph_payload(max_nodes: int = 2500, max_edges: int = 5000) -> dict:
     }
 
 
+_AUDIT_CACHE = {"ts": 0.0, "data": None}
+
+
+def _audit_payload(compact=True):
+    """审计看板数据：复用 ops/audit_board.py 的聚合函数，30 秒缓存。
+
+    账本里 audit 已近千行，手机端会周期性刷，不缓存等于每两秒重读一遍磁盘。
+    compact=True 给手机端：条数砍到 40、长文截断，payload 约 14 KB。
+    """
+    now = time.time()
+    if _AUDIT_CACHE["data"] is not None and now - _AUDIT_CACHE["ts"] < 30:
+        return _AUDIT_CACHE["data"]
+    import importlib.util
+
+    src = ROOT / "ops" / "audit_board.py"
+    if not src.exists():
+        raise RuntimeError("找不到 ops/audit_board.py")
+    spec = importlib.util.spec_from_file_location("shihai_audit_board", str(src))
+    if spec is None or spec.loader is None:
+        raise RuntimeError("audit_board.py 无法加载")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    data = mod.build_payload(compact=compact)
+    _AUDIT_CACHE["ts"] = now
+    _AUDIT_CACHE["data"] = data
+    return data
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ShihaiConsole/1.0"
 
@@ -3087,35 +3115,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"status": "error", "message": f"翻唱服务 HTTP {exc.code}: {body}"})
         except Exception as exc:  # noqa: BLE001
             self._send(200, {"status": "error", "message": f"翻唱没成：{exc}"})
-
-
-_AUDIT_CACHE = {"ts": 0.0, "data": None}
-
-
-def _audit_payload(compact=True):
-    """审计看板数据：复用 ops/audit_board.py 的聚合函数，30 秒缓存。
-
-    账本里 audit 已近千行，手机端会周期性刷，不缓存等于每两秒重读一遍磁盘。
-    compact=True 给手机端：条数砍到 40、长文截断，payload 约 14 KB。
-    """
-    now = time.time()
-    if _AUDIT_CACHE["data"] is not None and now - _AUDIT_CACHE["ts"] < 30:
-        return _AUDIT_CACHE["data"]
-    import importlib.util
-
-    src = ROOT / "ops" / "audit_board.py"
-    if not src.exists():
-        raise RuntimeError("找不到 ops/audit_board.py")
-    spec = importlib.util.spec_from_file_location("shihai_audit_board", str(src))
-    if spec is None or spec.loader is None:
-        raise RuntimeError("audit_board.py 无法加载")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    data = mod.build_payload(compact=compact)
-    _AUDIT_CACHE["ts"] = now
-    _AUDIT_CACHE["data"] = data
-    return data
-
 
     def do_GET(self):
         if not self._check_access():

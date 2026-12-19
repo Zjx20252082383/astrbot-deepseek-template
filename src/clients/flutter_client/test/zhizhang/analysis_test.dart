@@ -23,6 +23,7 @@ class Simulated implements AnalysisClient {
   final sent = <Map>[];
   Completer<void>? block;
   bool timeout = false, invalid = false;
+  Map<String, dynamic>? replacement;
   @override
   Future<Map<String, dynamic>> send(String body) async {
     final m = jsonDecode(body);
@@ -35,8 +36,19 @@ class Simulated implements AnalysisClient {
       if (m['type'] == 'query_intent')
         'intent': 'amount'
       else ...{
-        'refs': [invalid ? 'M99' : 'M0'],
-        'style': 'gentle',
+        'refs': [
+          invalid ? 'M99' : 'M0',
+          if (['summary', 'change'].contains(m['intent'])) 'M1',
+        ],
+        'style': m['voice'] == 'friendly' ? 'gentle' : 'plain',
+        'insight': m.containsKey('rows')
+            ? 'period'
+            : switch (m['intent']) {
+                'summary' => 'share',
+                'change' => 'drivers',
+                _ => 'pace',
+              },
+        ...?replacement,
       },
     };
   }
@@ -197,9 +209,11 @@ void main() {
     );
     expect(
       () => ProtectedClient(
-        Uri.parse('http://localhost/api/zhizhang/analysis'),
-        'test',
-        () async => '',
+        endpoint: Uri.parse('http://localhost/api/zhizhang/analysis'),
+        provider: Uri.parse('https://example.invalid/v1'),
+        model: 'test',
+        retention: '仅测试',
+        credential: () async => '',
       ),
       throwsArgumentError,
     );
@@ -248,6 +262,55 @@ void main() {
       expect(why.refs.map((r) => r.ids.length), [20, 14]);
       expect(chat.local(analysis, '哪里能少花一点？').text, contains('预计相差'));
     });
+    test('T11 占比以同月同口径为分母，购物包含二级分类和一次性支出', () {
+      final ledger = sample()..link('12-退款-1', '11-耳机-1', 10000);
+      final pair = ledger.compare(dec, goalCents: 0);
+      final all = Analysis(pair, platform: null);
+      final daily = Analysis(pair, platform: null, daily: true);
+      final share = chat.local(all, '上月购物占比');
+      expect(share.text, contains('620.00元'));
+      expect(share.text, contains('37.80%'));
+      expect(share.refs.first.ids, contains('11-耳机-1'));
+      expect(chat.local(daily, '上月购物占比').text, contains('29.17%'));
+      expect(chat.local(all, '外卖占比').text, contains('25.11%'));
+    });
+    test('T11 追问在本地承接类别，报告不沿用对话主题，跨范围不串话', () async {
+      await enable();
+      await chat.run(a, question: '外卖多少', preview: approve);
+      expect(chat.records(a).last['message'], contains('日均 0.80元'));
+      await chat.run(a, type: PurposeOfRequest.deep, preview: approve);
+      expect(service.sent.last['topic'], 'all');
+      expect(chat.records(a).last['message'], contains('餐饮美食合计 24.01元'));
+      await chat.run(a, question: '占比呢？', preview: approve);
+      expect(chat.records(a).last['message'], contains('100.00%'));
+      expect(service.sent, hasLength(2));
+      expect(chat.local(chat.analyze(nov, wx, true), '几笔').topic, 'all');
+      chat.invalidate();
+      expect(chat.local(a, '几笔').topic, 'all');
+    });
+    test('T09/T18 拒绝多余金额、无效解释、错误版本与不完整的分类证据', () async {
+      await enable();
+      for (final invalid in <Map<String, dynamic>>[
+        {'amount': 99999},
+        {'insight': 'drivers'},
+        {'version': 2.0},
+        {
+          'refs': ['M0'],
+        },
+        {
+          'refs': ['M1', 'M0'],
+        },
+        {
+          'refs': ['M0', 'M0'],
+        },
+      ]) {
+        service.replacement = invalid;
+        await chat.run(a, type: PurposeOfRequest.brief);
+        final record = chat.records(a).last;
+        expect(record['source'], contains('未通过校验'));
+        expect(record['message'], a.summary);
+      }
+    });
     test('T18 接收方变更、语气、明细预览撤销和反复点击', () async {
       await chat.configure(
         Consent(
@@ -278,6 +341,36 @@ void main() {
       expect(chat.allowed, isFalse);
       await chat.run(a, question: '外卖', preview: approve);
       expect(service.sent, hasLength(2));
+    });
+    test('T09/T11 连续追问均价与笔数、上月占比及保留偏好', () async {
+      await enable();
+      final extra = file(
+        '起始时间：[2026-12-01 00:00:00] 终止时间：[2026-12-31 23:59:59]\n'
+        '交易时间,交易类型,收/支,金额(元),当前状态,交易单号,商品\n'
+        '2026-12-02 12:00:00,商户消费,支出,20.00,支付成功,00002,午饭\n'
+        '2026-12-03 12:00:00,商户消费,支出,20.00,支付成功,00003,午饭',
+        header: '',
+        days: null,
+      );
+      await book.confirm(book.preview(extra));
+      await book.review({for (final id in book.rows.keys) id: expense});
+      final current = chat.analyze(dec, wx, false);
+      Future<String> ask(String q) async {
+        await chat.run(current, question: q, preview: approve);
+        return chat.records(current).last['message'];
+      }
+
+      expect(await ask('外卖贵吗？'), contains('40.00元'));
+      final why = await ask('为什么多了？');
+      expect(why, contains('多花 24.01元'));
+      expect(why, contains('少花 8.02元'));
+      expect(why, contains('增加 15.99元'));
+      expect(chat.records(current).last['refs'], hasLength(2));
+      expect(await ask('占比呢'), contains('本月外卖 40.00元'));
+      expect(await ask('那上个月呢'), contains('上月外卖 24.01元'));
+      expect(await ask('奶茶不动'), contains('不会替你改预算'));
+      expect(service.sent.map((m) => m['type']), ['query_intent', 'follow_up']);
+      expect(service.sent.last['topic'], '外卖');
     });
     test('T22 跨库清理中断后，账本重开继续清理', () async {
       await chat.run(a, question: '外卖');
@@ -452,6 +545,9 @@ void main() {
       await tap(find.text('问问大肥鱼'));
       await t.enterText(find.byType(TextField), 'private-marker 外卖多少');
       await tap(find.byTooltip('单次脱敏明细'));
+      expect(find.textContaining('本月外卖 · 1 笔 · 24.01元'), findsOneWidget);
+      expect(find.textContaining('20 至不足 30 元'), findsOneWidget);
+      await tap(find.text('查看完整发送内容'));
       expect(find.textContaining('"rows"'), findsOneWidget);
       await tap(find.text('取消'));
       expect(service.sent, isEmpty);

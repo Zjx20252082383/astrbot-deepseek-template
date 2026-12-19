@@ -14,11 +14,12 @@ class Answer {
     this.refs, {
     this.topic = 'all',
     this.group,
+    this.previous,
     this.intent = 'summary',
   });
   final String text, topic, intent;
   final List<Evidence> refs;
-  final Group? group;
+  final Group? group, previous;
 }
 
 class Conversation {
@@ -32,6 +33,11 @@ class Conversation {
   Consent consent;
   int _epoch = 0;
   String topic = 'all';
+  String? _contextScope;
+  int? _contextVersion;
+  String? _lastIntent;
+  bool _sameScope(Analysis a) =>
+      _contextScope == a.scope && _contextVersion == a.now.version;
   bool waiting = false;
   bool get allowed =>
       book.archiveReady &&
@@ -43,6 +49,9 @@ class Conversation {
     _epoch++;
     waiting = false;
     topic = 'all';
+    _contextScope = null;
+    _contextVersion = null;
+    _lastIntent = null;
   }
 
   Future<void> configure(Consent next) async {
@@ -97,20 +106,31 @@ class Conversation {
     };
     final matches = labels.where((s) => s.isNotEmpty && q.contains(s)).toList()
       ..sort((x, y) => y.length.compareTo(x.length));
+    final continuation = _sameScope(a);
     final name =
         matches.firstOrNull ??
         (asks('吃饭') ? '餐饮' : null) ??
-        (asks('总共|全部消费|整体|所有|钱花|主要花|总消费|日常开销|吃饭') || q.isEmpty ? 'all' : topic);
+        (asks('总共|全部消费|整体|所有|钱花|主要花|总消费|日常开销|消费结构|总结|账单概览') ||
+                q.isEmpty ||
+                (_contextScope != null && !continuation)
+            ? 'all'
+            : topic);
     final all = name == 'all';
+    if (asks('奶茶不动|保留奶茶|不想少喝奶茶|别动奶茶') && !asks('多少|占比|几笔|变化')) {
+      return Answer(
+        '好，奶茶先留着。这轮只看账，不会替你改预算或创建计划。',
+        [],
+        topic: '奶茶',
+        intent: 'preference',
+      );
+    }
     bool include(Entry e) =>
         all ||
         (name == '奶茶' && e.decision.detail == '奶茶咖啡') ||
         e.decision.detail == name ||
         categoryOf(e) == name ||
         (name == '餐饮' && e.decision.category == Category.food) ||
-        (name == '购物' &&
-            e.decision.category == Category.shopping &&
-            e.decision.detail == null);
+        (name == '购物' && e.decision.category == Category.shopping);
     final g = a.current.where(include), old = a.previous.where(include);
     final title = all ? a.basis : name;
     final refs = [old.evidence(title), g.evidence(title)];
@@ -123,8 +143,17 @@ class Conversation {
         intent: 'review',
       );
     }
+    final explicitMonth = asks('本月|这个月|这月|上个月|上月|前一个月');
+    final inherit =
+        continuation &&
+        !all &&
+        (explicitMonth || matches.isNotEmpty) &&
+        !asks('占比|比例|几笔|几次|多少|均价|平均|明细|固定|订阅|高频|时段|周末|收入|结余|省钱|替代');
     if (!asks('哪里能省|少花一点|节省空间|省钱|替代') &&
-        asks('为什么|变化|比上|相比|差多少|多花|少花|环比|怎么少|怎么多|差异')) {
+        (asks(
+              '为什么|变化|比上|相比|差多少|多花|少花|环比|怎么少|怎么多|差异|贵了|便宜了|次数变|笔数变|多了|少了|原因|对比',
+            ) ||
+            (inherit && !explicitMonth && _lastIntent == 'change'))) {
       if (!a.pair.comparable) {
         return Answer(
           a.gap(Dimension.change),
@@ -152,8 +181,10 @@ class Conversation {
         }
       }
       if (all) {
-        description +=
-            '日常变化 ${yuan(-a.pair.dailySavedCents!)}，一次性变化 ${yuan(a.now.oneOffCents - a.before.oneOffCents)}。';
+        if (!a.daily) {
+          description +=
+              '日常变化 ${yuan(-a.pair.dailySavedCents!)}，一次性变化 ${yuan(a.now.oneOffCents - a.before.oneOffCents)}。';
+        }
         for (final f in parts.take(3)) {
           description += '\n${f.title} · ${f.text.split("。").first}';
         }
@@ -166,21 +197,41 @@ class Conversation {
             for (final f in parts.take(3)) ...f.sources,
         ],
         group: g,
+        previous: old,
         topic: name,
         intent: 'change',
       );
     }
-    if (asks('上个月|上月|前一个月')) {
-      if (!a.before.ready) {
-        return Answer(
-          '上月范围不完整或仍需核对，暂不能确定。',
-          [],
-          topic: name,
-          intent: 'previous',
-        );
-      }
+    final previous =
+        asks('上个月|上月|前一个月') ||
+        (continuation &&
+            (_lastIntent == 'previous' || _lastIntent == 'previousShare') &&
+            !explicitMonth &&
+            !all &&
+            (matches.isNotEmpty || asks('占比|比例|平均|均价|几笔|几次|明细')));
+    if (previous && !a.before.ready) {
+      return Answer('上月范围不完整或仍需核对，暂不能确定。', [], topic: name, intent: 'previous');
+    }
+    final selected = previous ? old : g;
+    final total = previous ? a.previous : a.current;
+    final when = previous ? '上月' : '本月';
+    if (!all &&
+        (asks('占比|比例|占多少|几成') ||
+            (inherit &&
+                (_lastIntent == 'share' || _lastIntent == 'previousShare')))) {
+      final shareText = total.amount == 0
+          ? '该月没有已确认支出，无法计算占比。'
+          : '占$when${a.basis} ${yuan(total.amount)} 的 ${share(selected.amount, total.amount)}。';
       return Answer(
-        '上月$title ${old.count} 笔，合计 ${yuan(old.amount)}。',
+        '$when$title ${yuan(selected.amount)}，$shareText',
+        [selected.evidence(title), total.evidence(a.basis)],
+        topic: name,
+        intent: previous ? 'previousShare' : 'share',
+      );
+    }
+    if (previous) {
+      return Answer(
+        '上月$title ${old.count} 笔，合计 ${yuan(old.amount)}。${old.count == 0 ? "" : "平均每笔 ${yuan(old.mean)}。"}',
         [refs.first],
         group: old,
         topic: name,
@@ -207,7 +258,7 @@ class Conversation {
         intent: entry.value.name,
       );
     }
-    if (!all || asks('几笔|多少|明细|哪些|哪几|几次')) {
+    if (!all || asks('几笔|多少|明细|哪些|哪几|几次|均价|平均')) {
       return Answer(
         g.count == 0
             ? '没有找到已确认的$title记录，请检查分类和范围。'
@@ -247,15 +298,8 @@ class Conversation {
     }
 
     if (answer.intent == 'change') {
-      for (final ref in answer.refs.take(2)) {
-        metric(
-          ref.report == a.now ? 'current' : 'previous',
-          Group(
-            ref.report,
-            ref.report.entries.where((e) => ref.ids.contains(e.id)),
-          ),
-        );
-      }
+      metric('previous', answer.previous!);
+      metric('current', answer.group!);
     } else if (answer.group != null) {
       metric(
         answer.intent == 'previous' ? 'previous' : 'current',
@@ -287,51 +331,117 @@ class Conversation {
   }
 
   String _render(Analysis a, Answer answer, Map request, Map result) {
-    if (result.length != 4 ||
+    if (result.length != 5 ||
         result['request_id'] != request['request_id'] ||
+        result['version'] is! int ||
         result['version'] != a.now.version ||
-        result['refs'] is! List) {
+        result['refs'] is! List ||
+        result['insight'] is! String) {
       throw const FormatException();
     }
     final refs = result['refs'] as List, metrics = request['metrics'] as List;
-    if (refs.isEmpty ||
-        refs.length > metrics.length ||
-        refs.toSet().length != refs.length) {
-      throw const FormatException();
+    final insight = result['insight'];
+    final friendly = consent.voice == Voice.friendly;
+    final compact = consent.voice == Voice.numbers;
+    final style = result['style'];
+    void require(bool condition) {
+      if (!condition) throw const FormatException();
     }
+
+    require(
+      refs.isNotEmpty &&
+          refs.first == 'M0' &&
+          refs.length <= metrics.length &&
+          refs.toSet().length == refs.length,
+    );
+    require(
+      {'focus', 'compare', 'gentle', 'plain'}.contains(style) &&
+          (style != 'compare' || answer.intent == 'change') &&
+          (friendly || style == 'plain'),
+    );
+    final group = answer.group!;
     final lines = <String>[];
-    for (final id in refs) {
-      final m = metrics.singleWhere((m) => m['id'] == id);
-      final code = m['code'];
-      if (code == 'current' || code == 'previous') continue;
-      final label = Category.values.byName(code).label;
-      lines.add('$label · ${yuan(m["amount"])}（${m["count"]} 笔）');
-    }
-    if (request['rows'] case final List rows) {
-      final bands = <int, int>{}, times = <int, int>{};
-      for (final row in rows) {
-        bands.update(row['band'], (n) => n + 1, ifAbsent: () => 1);
-        times.update(row['period'], (n) => n + 1, ifAbsent: () => 1);
+    if (answer.intent == 'summary') {
+      require(
+        refs.length >= 2 &&
+            refs.length <= (request['type'] == 'deep' ? 4 : 2) &&
+            {'share', 'average'}.contains(insight),
+      );
+      final selected = [
+        for (final id in refs.skip(1))
+          metrics.singleWhere((m) => m['id'] == id),
+      ];
+      final names = <String>[];
+      var amount = 0;
+      for (final m in selected) {
+        final label = Category.values.byName(m['code']).label;
+        names.add(label);
+        amount += m['amount'] as int;
+        if (insight == 'average') {
+          lines.add(
+            '$label · ${m["count"]} 笔，平均每笔 ${yuan(a.categories[label]!.mean)}。',
+          );
+        }
       }
-      final group = result['style'] == 'focus' ? times : bands;
-      final top = group.entries.reduce((x, y) => x.value > y.value ? x : y);
-      final range = identical(group, times)
+      if (insight == 'share') {
+        lines.add(
+          '${names.join("、")}合计 ${yuan(amount)}，占${a.basis}的 ${share(amount, group.amount)}。',
+        );
+      }
+    } else if (answer.intent == 'change') {
+      require(
+        refs.length == 2 &&
+            refs.last == 'M1' &&
+            {'delta', 'drivers'}.contains(insight),
+      );
+      final old = answer.previous!;
+      if (insight == 'drivers') {
+        require(old.count > 0 && group.count > 0);
+        final count = group.countEffectFrom(old);
+        final price = group.amount - old.amount - count;
+        String difference(int n) =>
+            n == 0 ? '持平' : '${n > 0 ? "多花" : "少花"} ${yuan(n.abs())}';
+        lines.add(
+          compact
+              ? '笔数影响 ${yuan(count)} · 均价影响 ${yuan(price)}'
+              : '按上月均价算，笔数变化让支出${difference(count)}。再看每笔均价的影响，${difference(price)}。',
+        );
+      } else {
+        lines.add('支付笔数变化 · ${group.count - old.count} 笔');
+      }
+    } else if (request['rows'] case final List rows) {
+      require({'period', 'band'}.contains(insight));
+      final counts = <int, int>{};
+      for (final row in rows) {
+        counts.update(row[insight], (n) => n + 1, ifAbsent: () => 1);
+      }
+      final top = counts.entries.reduce((x, y) => x.value >= y.value ? x : y);
+      final range = insight == 'period'
           ? '${top.key * 6}–${top.key * 6 + 6} 时'
           : '${top.key * 10} 至不足 ${top.key * 10 + 10} 元';
       lines.add('本次预览的 ${rows.length} 笔中，有 ${top.value} 笔在 $range 区间。');
+    } else {
+      require({'pace', 'average'}.contains(insight));
+      if (insight == 'pace') {
+        final m = group.report.month;
+        final days = DateTime.utc(m.year, m.month + 1, 0).day;
+        lines.add('按全月 $days 天算，日均 ${yuan(ratio(group.amount, days))}。');
+      } else {
+        final days = group.rows.map((e) => e.at.day).toSet().length;
+        lines.add('$days 个消费日，平均每个消费日 ${yuan(ratio(group.amount, days))}。');
+      }
     }
-    final phrase = switch (result['style']) {
-      'focus' => '先看看这几项。',
-      'compare' when answer.intent == 'change' => '把两个月放一起看，变化就清楚了。',
-      'gentle' => '我帮你理了一下，慢慢看就好。',
-      'plain' => '',
-      _ => throw const FormatException(),
+    final subject = answer.topic == 'all' ? a.basis : answer.topic;
+    final opener = switch (style) {
+      'focus' when answer.intent == 'summary' => '我帮你圈了个重点。',
+      'compare' ||
+      'focus' when answer.intent == 'change' => '咱们把两个月的$subject摊开看。',
+      'focus' => '我把$subject这部分单拎出来了。',
+      'gentle' when answer.intent == 'change' => '咱们先看$subject的变化，再看是怎么变的。',
+      'gentle' => '大肥鱼对过账啦，咱们慢慢看。',
+      _ => '',
     };
-    return [
-      if (consent.voice == Voice.friendly && phrase.isNotEmpty) phrase,
-      answer.text,
-      ...lines,
-    ].join('\n');
+    return [if (opener.isNotEmpty) opener, ...lines, answer.text].join('\n');
   }
 
   Future<Map<String, dynamic>> _send(
@@ -350,6 +460,7 @@ class Conversation {
   Future<Answer?> _resolve(
     Analysis a,
     String question,
+    String subject,
     Future<bool> Function(String, String) preview,
     bool Function() current,
   ) async {
@@ -385,14 +496,11 @@ class Conversation {
         !allowed ||
         result.length != 3 ||
         result['request_id'] != request['request_id'] ||
+        result['version'] is! int ||
         result['version'] != a.now.version) {
       return null;
     }
-    final key = selected.contains('吃饭')
-        ? '餐饮'
-        : topic == 'all'
-        ? '全部消费'
-        : topic;
+    final key = subject == 'all' ? '全部消费' : subject;
     final q = switch (result['intent']) {
       'amount' => '$key多少',
       'summary' => '钱花在哪里',
@@ -442,10 +550,16 @@ class Conversation {
     bool current() =>
         epoch == _epoch && book.version == a.now.version && book.archiveReady;
     try {
+      final followUp = type == PurposeOfRequest.followUp;
+      if (type == PurposeOfRequest.queryIntent ||
+          (!followUp && (details || question.isNotEmpty))) {
+        return;
+      }
       var answer = local(a, question);
       final complex =
           answer.intent == 'unknown' ||
-          RegExp('对比|以前|过去|吃饭').hasMatch(question);
+          (answer.intent == 'amount' &&
+              RegExp('以前|过去|贵吗|贵不贵').hasMatch(question));
       var interpreted = false;
       if (complex &&
           allowed &&
@@ -453,7 +567,13 @@ class Conversation {
           !details &&
           type == PurposeOfRequest.followUp) {
         try {
-          final parsed = await _resolve(a, question, preview, current);
+          final parsed = await _resolve(
+            a,
+            question,
+            answer.topic,
+            preview,
+            current,
+          );
           if (!current()) return;
           if (parsed != null) {
             answer = parsed;
@@ -463,7 +583,6 @@ class Conversation {
           if (!current()) return;
         }
       }
-      topic = answer.topic;
       if (type == PurposeOfRequest.deep) {
         final primary = [
           for (final kind in Dimension.values) a.forKind(kind).firstOrNull,
@@ -489,7 +608,7 @@ class Conversation {
           allowed &&
           a.now.ready &&
           answer.group != null &&
-          answer.group!.count > 0 &&
+          (answer.group!.count > 0 || (answer.previous?.count ?? 0) > 0) &&
           safeTopic(answer.topic) == answer.topic &&
           answer.intent != 'review';
       if (canSend) {
@@ -552,10 +671,16 @@ class Conversation {
         'question': question,
         'source': source,
         'type': type.wire,
-        'topic': topic,
+        'topic': answer.topic,
         'message': [if (a.warning.isNotEmpty) a.warning, message].join('\n'),
         'refs': _evidence(references),
       }, current);
+      if (followUp && current() && answer.intent != 'unknown') {
+        topic = answer.topic;
+        _contextScope = a.scope;
+        _contextVersion = a.now.version;
+        _lastIntent = answer.intent;
+      }
     } finally {
       if (epoch == _epoch) waiting = false;
     }
