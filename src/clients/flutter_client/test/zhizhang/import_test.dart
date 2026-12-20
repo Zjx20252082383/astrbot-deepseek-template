@@ -412,6 +412,32 @@ void main() {
     expect(result.met, isNull);
   });
 
+  test('Android 通道返回只读密钥缓冲区时能打开并重读加密账本', () async {
+    const channel = MethodChannel('shihai/zhizhang');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final previous = databaseFactoryOrNull;
+    databaseFactoryOrNull = factory;
+    addTearDown(() {
+      messenger.setMockMessageHandler(channel.name, null);
+      databaseFactoryOrNull = previous;
+    });
+    final bytes = Uint8List.fromList(await key.extractBytes());
+    messenger.setMockMessageHandler(channel.name, (message) async {
+      expect(channel.codec.decodeMethodCall(message!).method, 'storage');
+      return channel.codec.encodeSuccessEnvelope({
+        'path': path,
+        'key': bytes,
+      }).asUnmodifiableView();
+    });
+    await book.close();
+    book = await openLocalBills();
+    await import(file(paid));
+    await book.close();
+    book = await openLocalBills();
+    expect(book.rows.values.single.source.cents, 2401);
+  });
+
   test('Android 通道模拟取消及返回文件，确认前不入账', () async {
     const channel = MethodChannel('shihai/zhizhang');
     final messenger =

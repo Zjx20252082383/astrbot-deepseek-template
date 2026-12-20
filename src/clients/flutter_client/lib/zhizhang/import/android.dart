@@ -10,16 +10,18 @@ const _channel = MethodChannel('shihai/zhizhang');
 
 Future<BillRepository> openLocalBills() async {
   final config = (await _channel.invokeMapMethod<String, dynamic>('storage'))!;
-  final key = config['key'] as Uint8List;
+  final bytes = config['key'] as Uint8List;
+  final key = SecretKey(Uint8List.fromList(bytes));
   try {
-    return await BillRepository.open(
-      path: config['path'] as String,
-      key: SecretKey(Uint8List.fromList(key)),
-      factory: databaseFactory,
-    );
-  } finally {
-    key.fillRange(0, key.length, 0);
+    bytes.fillRange(0, bytes.length, 0);
+  } on UnsupportedError {
+    // Android 引擎可能返回只读视图，仅可写的通道缓冲区能就地清零。
   }
+  return BillRepository.open(
+    path: config['path'] as String,
+    key: key,
+    factory: databaseFactory,
+  );
 }
 
 /// 用户取消返回 null。预览之后仍须显式调用 confirm。
