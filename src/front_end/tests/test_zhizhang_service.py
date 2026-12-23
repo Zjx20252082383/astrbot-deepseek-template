@@ -37,6 +37,32 @@ def payload(**changes):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_consult_only_current_question_and_approved_aggregates(self):
+        query = payload(type="consult", question="我只能换五顿，还有办法吗？",
+                        constraints={"goal": 10000, "limit": 10, "keep": ["奶茶"]},
+                        metrics=[{"code": "food", "amount": 72000, "count": 35}])
+        del query["intent"]
+        response = dict(action="save", focus="外卖", goal=None, limit=5,
+                        protect=[], method="auto", comment="可以先看看有没有能推迟的购物。")
+        model = Mock(return_value=json.dumps(response))
+        answer = service.analyze(query, model, lambda: "gentle")
+        self.assertEqual(answer["limit"], 5)
+        self.assertEqual(answer["style"], "gentle")
+        sent = json.loads(model.call_args.args[0][1]["content"])
+        self.assertEqual(sent, {k: v for k, v in query.items() if k not in {"version", "request_id"}})
+        for changes in (dict(question="联系我13812345678"), dict(question="我的订单"),
+                        dict(rows=[]), dict(history=[]), dict(constraints={"goal": -1}),
+                        dict(constraints={"keep": ["私人商家"]})):
+            with self.assertRaises(ValueError):
+                service.validate({**query, **changes})
+        for changes in (dict(limit=True), dict(goal=-10), dict(focus="张三"), dict(amount=10)):
+            with self.assertRaises(ValueError):
+                service.consultation_result({**response, **changes}, query, None)
+        for comment in ("预计节省999元", "已创建计划", "支出偏高"):
+            safe = service.consultation_result({**response, "comment": comment}, query, None)
+            self.assertEqual(safe["comment"], "")
+            self.assertEqual(safe["limit"], 5)
+
     def test_core_style_is_local_and_user_voice_wins(self):
         state = MindState("unused")
         state.last_ego = {"private-marker": "private-marker"}

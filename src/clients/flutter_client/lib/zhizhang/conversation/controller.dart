@@ -9,6 +9,7 @@ import '../privacy/consent.dart';
 import 'client.dart';
 
 part 'meal_estimate.dart';
+part 'consultation.dart';
 
 class Answer {
   Answer(
@@ -19,15 +20,16 @@ class Answer {
     this.previous,
     this.intent = 'summary',
     this.trialGoal,
+    this.plan,
   });
   final String text, topic, intent;
   final List<Evidence> refs;
   final Group? group, previous;
   final int? trialGoal;
+  final Map<String, dynamic>? plan;
 }
 
-// A voice request can be part of a question. Only the remaining words are
-// used to resolve the question, and neither text is sent to the model.
+// Strip voice controls before preparing a separately previewed demo consultation.
 ({String question, Voice? voice}) parseTurn(String input) {
   final numbers = RegExp('(?:只看|只说|直接说|只要)数字');
   final calm = RegExp('别调侃我?|停止调侃|少调侃|别开玩笑');
@@ -46,13 +48,14 @@ class Answer {
 }
 
 class Conversation {
-  Conversation(this.book, this.client)
+  Conversation(this.book, this.client, {this.syntheticDemo = false})
     : consent = Consent.load(
         book.archiveReady ? book.archive.settings : {},
         client?.recipient ?? '',
       );
   final BillRepository book;
   final AnalysisClient? client;
+  final bool syntheticDemo;
   Consent consent;
   int _epoch = 0;
   String topic = 'all';
@@ -164,8 +167,6 @@ class Conversation {
   Answer local(Analysis a, String input, {Voice? voice}) {
     final q = input.trim();
     bool asks(String pattern) => RegExp(pattern).hasMatch(q);
-    final trial = _mealEstimate(a, q);
-    if (trial != null) return trial;
     final requested = RegExp(r'(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月').allMatches(q);
     if (requested.any(
       (m) =>
@@ -178,6 +179,8 @@ class Conversation {
         intent: 'scope',
       );
     }
+    final trial = _localAdvice(a, q);
+    if (trial != null) return trial;
     final labels = <String>{
       for (final e in [...a.current.rows, ...a.previous.rows])
         if (e.decision.detail != null) e.decision.detail!,
@@ -699,6 +702,7 @@ class Conversation {
     PurposeOfRequest type = PurposeOfRequest.followUp,
     Future<bool> Function(String, String)? preview,
     bool details = false,
+    bool manual = false,
   }) async {
     if (waiting || book.version != a.now.version || !book.archiveReady) return;
     final epoch = ++_epoch;
@@ -718,10 +722,33 @@ class Conversation {
       var answer = voiceOnly
           ? Answer('这次对话会用「${voice.label}」，开启新对话后恢复默认设置。', [], intent: 'voice')
           : local(a, turn.question, voice: voice);
+      final consult =
+          manual &&
+          syntheticDemo &&
+          followUp &&
+          !details &&
+          !voiceOnly &&
+          turn.question.isNotEmpty &&
+          _needsAdvice(turn.question, answer);
+      String? consultationSource;
+      if (consult) {
+        final result = await _consult(
+          a,
+          turn.question,
+          voice,
+          answer,
+          preview,
+          current,
+        );
+        if (!current()) return;
+        answer = result.answer;
+        consultationSource = result.source;
+      }
       final complex =
-          answer.intent == 'unknown' ||
-          (answer.intent == 'amount' &&
-              RegExp('以前|过去|贵吗|贵不贵').hasMatch(question));
+          !consult &&
+          (answer.intent == 'unknown' ||
+              (answer.intent == 'amount' &&
+                  RegExp('以前|过去|贵吗|贵不贵').hasMatch(question)));
       var interpreted = false;
       if (complex &&
           allowed &&
@@ -765,8 +792,10 @@ class Conversation {
         );
       }
       var message = answer.text,
-          source = interpreted ? 'AI 辅助理解 · 本地统计' : '本地分析';
+          source =
+              consultationSource ?? (interpreted ? 'AI 辅助理解 · 本地统计' : '本地分析');
       final canSend =
+          !consult &&
           !complex &&
           allowed &&
           a.now.ready &&
@@ -837,6 +866,7 @@ class Conversation {
         'topic': answer.topic,
         'intent': answer.intent,
         if (answer.trialGoal != null) 'trialGoal': answer.trialGoal,
+        if (answer.plan != null) 'plan': answer.plan,
         if (turn.voice != null) 'voice': turn.voice!.name,
         'message': [
           if (a.warning.isNotEmpty && !voiceOnly) a.warning,

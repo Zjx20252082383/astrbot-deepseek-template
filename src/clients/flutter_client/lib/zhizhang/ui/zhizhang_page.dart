@@ -172,7 +172,11 @@ class _PageState extends State<ZhizhangPage> {
         return;
       }
       _book = opened;
-      dialog = Conversation(book, widget.analysisClient);
+      dialog = Conversation(
+        book,
+        widget.analysisClient,
+        syntheticDemo: widget.demo,
+      );
       if (widget.demo) analyzing = chat = daily = true;
       setState(_refresh);
     } catch (_) {
@@ -327,7 +331,13 @@ class _PageState extends State<ZhizhangPage> {
       dialog.invalidate();
       input.clear();
       await book.confirmRemoval(p);
-      if (title == '清空本地账本') dialog = Conversation(book, widget.analysisClient);
+      if (title == '清空本地账本') {
+        dialog = Conversation(
+          book,
+          widget.analysisClient,
+          syntheticDemo: widget.demo,
+        );
+      }
       notice = '已删除并更新本地账本';
     });
   }

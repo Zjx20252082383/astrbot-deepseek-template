@@ -62,8 +62,8 @@ enum PurposeOfRequest {
   };
 }
 
-/// Outbound data is constructed exclusively from fixed codes and computed numbers.
-/// Free text, account aliases, user-defined labels and raw IDs have no serialization path.
+/// Only standard topics are shared. Demo consultations additionally preview
+/// the filtered current question, separately from the aggregate-only protocol.
 const topics = [
   'all',
   '外卖',

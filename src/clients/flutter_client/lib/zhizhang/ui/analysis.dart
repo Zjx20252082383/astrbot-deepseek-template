@@ -5,13 +5,17 @@ extension _Insights on _PageState {
     final data = jsonDecode(body) as Map<String, dynamic>;
     final rows = data['rows'] as List?;
     final terms = data['terms'] as List?;
+    final consulting = data['type'] == 'consult';
+    final limits = data['constraints'] as Map?;
     final topic = data['topic'] == 'all' ? a.basis : data['topic'];
     final purpose = switch (data['type']) {
       'deep' => '生成深度报告',
+      'consult' => '分析合成账本，回答这次提问',
       'query_intent' => '理解你的问题',
       _ => '回答你对$topic的追问',
     };
     String label(String code) => switch (code) {
+      _ when consulting => consultationLabel(code),
       'previous' => '上月$topic',
       'current' => '本月$topic',
       _ => Category.values.byName(code).label,
@@ -21,7 +25,9 @@ extension _Insights on _PageState {
           builder: (ctx) => AlertDialog(
             scrollable: true,
             title: Text(
-              rows != null
+              consulting
+                  ? '确认本次问题与汇总'
+                  : rows != null
                   ? '单次脱敏明细'
                   : terms != null
                   ? '确认发送关键词'
@@ -36,6 +42,23 @@ extension _Insights on _PageState {
                 Text(who),
                 const SizedBox(height: 12),
                 Text('本次发送', style: Theme.of(ctx).textTheme.titleSmall),
+                if (consulting) ...[
+                  Text('问题“${data['question']}”'),
+                  const Text('请先检查问题中没有真实姓名、商家或其他私人信息。取消后可改写。'),
+                  if (data['topic'] != 'all') Text('上轮话题 · ${data['topic']}'),
+                  if (limits?['goal'] != null)
+                    Text('原目标 · 少花 ${yuan(limits!['goal'])}'),
+                  if (limits?['limit'] != null)
+                    Text('原换餐上限 · ${limits!['limit']} 次'),
+                  if (limits?['keep']?.isNotEmpty == true)
+                    Text('保留 · ${limits!['keep'].join("、")}'),
+                  if (limits?['method'] != null)
+                    Text('原可调范围 · ${_methodLabel(limits!['method'])}'),
+                  if (limits?['option'] != null)
+                    Text('上轮试算 · ${_methodLabel(limits!['option'])}'),
+                  if (limits?['pendingShop'] == true) const Text('待确认是否考虑购物'),
+                  const Text('以下为分类汇总，外卖、食堂和奶茶已计入餐饮。'),
+                ],
                 Text(
                   '${_month(a.now.month)} · ${_platform(a.platform)} · ${a.basis} · ${Voice.values.byName(data["voice"]).label}',
                 ),
@@ -53,7 +76,11 @@ extension _Insights on _PageState {
                     ),
                 ],
                 const SizedBox(height: 12),
-                const Text('不发送问题原文、商家、备注或订单号。'),
+                Text(
+                  consulting
+                      ? '仅本次发送上面的问题与汇总，不附历史聊天或交易明细。'
+                      : '不发送问题原文、商家、备注或订单号。',
+                ),
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   title: const Text('查看完整发送内容'),
@@ -70,7 +97,7 @@ extension _Insights on _PageState {
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: Text(rows == null ? '确认发送' : '仅允许本次'),
+                child: Text(rows == null && !consulting ? '确认发送' : '仅允许本次'),
               ),
             ],
           ),
@@ -78,10 +105,18 @@ extension _Insights on _PageState {
         false;
   }
 
+  String _methodLabel(String code) => switch (code) {
+    'shop' => '购物',
+    'meal' => '外卖换食堂',
+    'both' => '换餐和购物',
+    _ => '待定',
+  };
+
   Future<void> _request(
     PurposeOfRequest type, {
     String question = '',
     bool details = false,
+    bool manual = false,
   }) async {
     if (dialog.waiting || !book.archiveReady) return;
     final a = analysis;
@@ -91,6 +126,7 @@ extension _Insights on _PageState {
         type: type,
         question: question,
         details: details,
+        manual: manual,
         preview: (who, body) => _previewAnalysis(a, who, body),
       );
       _update(() {
@@ -98,6 +134,8 @@ extension _Insights on _PageState {
       });
       await task;
       if (mounted &&
+          (!manual ||
+              dialog.records(a).lastOrNull?['source'] != '本地分析 · 未发送') &&
           a.now.version == book.version &&
           input.text.trim() == question) {
         input.clear();
@@ -128,7 +166,12 @@ extension _Insights on _PageState {
         return;
       }
     }
-    await _request(PurposeOfRequest.followUp, question: text, details: details);
+    await _request(
+      PurposeOfRequest.followUp,
+      question: text,
+      details: details,
+      manual: true,
+    );
     if (mounted &&
         turn.voice != null &&
         notice == null &&
@@ -191,7 +234,11 @@ extension _Insights on _PageState {
                     ? null
                     : (v) => change(() => c.enabled = v),
               ),
-              const Text('明细须逐次预览授权。不会发送原文件、姓名、订单号、商家、备注或原始问题。'),
+              Text(
+                widget.demo
+                    ? '明细和自由咨询须逐次授权。咨询会预览本轮问题和汇总，请勿输入私人信息。不会附带原账单或历史对话。'
+                    : '明细须逐次预览授权。不会发送原文件、姓名、订单号、商家、备注或原始问题。',
+              ),
               const Divider(height: 32),
               const Text('大肥鱼的默认表达方式'),
               Wrap(
@@ -354,9 +401,32 @@ extension _Insights on _PageState {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (record['question'] != '')
-              Text(
-                record['question'],
-                style: const TextStyle(fontWeight: FontWeight.bold),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      record['question'],
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  if (widget.demo && chat && !stale)
+                    IconButton(
+                      tooltip: '改写这条提问',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: dialog.waiting
+                          ? null
+                          : () {
+                              final text = record['question'] as String;
+                              input.value = TextEditingValue(
+                                text: text,
+                                selection: TextSelection.collapsed(
+                                  offset: text.length,
+                                ),
+                              );
+                            },
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                    ),
+                ],
               ),
             Text(
               stale ? '历史记录 · 数据已变化，请重新分析' : record['source'],
@@ -411,6 +481,10 @@ extension _Insights on _PageState {
     var step = 0;
     for (final turn in turns.toList().reversed) {
       if (turn['version'] == book.version &&
+          turn['question'] != prompts[step]) {
+        return const Text('可以继续追问，或点明细查看依据', style: TextStyle(color: _sea));
+      }
+      if (turn['version'] == book.version &&
           turn['question'] == prompts[step]) {
         step++;
       }
@@ -443,7 +517,7 @@ extension _Insights on _PageState {
       children: [
         Expanded(
           child: ListView(
-            key: PageStorageKey('analysis-$chat-${a.scope}'),
+            key: ValueKey((chat, a.scope, active.firstOrNull?['time'])),
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
             children: [
               if (!compact)
