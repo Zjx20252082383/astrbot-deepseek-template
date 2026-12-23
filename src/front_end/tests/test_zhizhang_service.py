@@ -37,6 +37,155 @@ def payload(**changes):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_guided_judgment_is_preserved_but_figures_stay_local(self):
+        data = dict(format="guided", constraints={}, metrics=[
+            dict(code="delivery", amount=48000, count=20),
+            dict(code="canteen", amount=12000, count=10)])
+        parts = dict(answer="我觉得外卖点得太多了。", reason="赶时间另说，顺路也点就不太划算。",
+                     step="挑不忙的午餐去食堂。", ask="这两块开销里，你更在意哪项？",
+                     facts=["delivery.sum", "delivery.mean", "canteen.mean"], swaps=5, idea="meal")
+        answer = dict(action="review", goal=None, limit=None, protect=[], method="auto", focus="外卖")
+
+        def render(changes=None, **constraints):
+            return service.consultation_result({**answer, "comment": {**parts, **(changes or {})}},
+                                               {**data, "constraints": constraints}, "gentle")
+
+        result = render()
+        self.assertTrue(result["comment"].startswith(parts["answer"]))
+        self.assertIn("[delivery.sum]", result["comment"])
+        self.assertIn("[swap.5]", result["comment"])
+        self.assertNotIn("delivery.mean", result["comment"])
+        self.assertEqual(result["idea"], "meal")
+        self.assertEqual(render({"ask": "你要省两块钱吗？"})["comment"].splitlines()[0], parts["answer"])
+        for invalid in ("省下999元", "同样的钱能吃得更饱。", "每单价格有高有低。"):
+            cleaned = render({"reason": invalid})["comment"]
+            self.assertTrue(cleaned.startswith(parts["answer"]))
+            self.assertNotIn(invalid, cleaned)
+            self.assertIn("[swap.5]", cleaned)
+        self.assertEqual(service._normalize_units("最不划算的一块。"), "最不划算的一项。")
+        for changes in ({"facts": ["unknown"]}, {"swaps": 21}, {"swaps": True},
+                        {"answer": "这次会省八百元。"}, {"idea": "private-marker"}):
+            with self.assertRaises(ValueError):
+                render(changes)
+        for limits in ({"limit": 3}, {"keep": ["外卖"]}, {"rejected": ["meal"]}):
+            with self.assertRaises(ValueError):
+                render(**limits)
+        self.assertTrue(service._grounded_text("我觉得这两块偏多了。[delivery.sum]。", data, "review")
+                        .startswith("我觉得这两项偏多了"))
+
+    def test_guided_preserves_choices_and_does_not_defer_bills(self):
+        data = dict(format="guided", question="不想降低生活质量，有什么省钱办法？",
+                    constraints={"keepQuality": True}, metrics=[
+                        dict(code="shopping", amount=42000, count=1),
+                        dict(code="living", amount=30000, count=1)])
+        parts = dict(answer="把购物那笔先放一放。", reason="日常生活占了大头；而购物单笔金额也高。",
+                     step="不急用的先记下来。", ask="", facts=["shopping.sum"], swaps=0, idea="pause")
+        text = service._advice_text(parts, data, "review", [])
+        self.assertIn("下次不急着买的东西", text)
+        self.assertNotIn("占了大头", text)
+        self.assertIn("购物单笔金额也高", text)
+        for change in ({"facts": ["living.sum"]}, {"idea": "portion"}, {"idea": "meal"}):
+            with self.assertRaises(ValueError):
+                service._advice_text({**parts, **change}, data, "review", [])
+        with self.assertRaises(ValueError):
+            service._advice_text(parts, data, "review", ["购物消费"])
+
+    def test_rejecting_canteen_is_not_a_request_to_swap_meals(self):
+        data = dict(format="guided", voice="friendly",
+                    question="主要是图方便，我平时比较忙，不太想去食堂，而且我也不想戒奶茶，你还有什么别的省钱建议吗？",
+                    constraints=dict(lastIdea="meal", keepQuality=True, keep=["奶茶"], rejected=["meal"]),
+                    metrics=[dict(code="delivery", amount=48000, count=20),
+                             dict(code="living", amount=30000, count=1)])
+        prompt, _ = service.grounded_prompt(data, None)
+        self.assertIn("已排除换餐", prompt)
+        self.assertIn("奶茶保留", prompt)
+        self.assertIn("实付价", prompt)
+        self.assertTrue(service._preserve_experience(data))
+        self.assertFalse(service._preserve_experience({**data, "question": "想省100元，有别的办法吗？"}))
+        parts = dict(answer="看看同一份餐的实付价。", reason="不用去食堂，也不用戒奶茶。",
+                     step="把包装和配送费都算进去。", ask="", facts=["delivery.sum"], swaps=0, idea="price")
+        self.assertIn("[delivery.sum]", service._advice_text(parts, data, "review", []))
+        for changes in (dict(idea="meal"), dict(idea="pause", facts=["living.sum"])):
+            with self.assertRaises(ValueError):
+                service._advice_text({**parts, **changes}, data, "review", [])
+
+    def test_guided_continuation_accepts_only_disclosed_choices(self):
+        data = payload(type="consult", format="guided", question="还有别的办法吗？",
+                       constraints={"lastIdea": "price", "rejected": ["price"], "keepQuality": True},
+                       metrics=[dict(code="food", amount=72000, count=35)])
+        del data["intent"]
+        service.validate(data)
+        for change in ({"lastIdea": "原文"}, {"keepQuality": 1}, {"rejected": ["旧对话"]}):
+            with self.assertRaises(ValueError):
+                service.validate({**data, "constraints": change})
+
+    def test_citations_expand_with_a_single_subject(self):
+        self.assertEqual(service._separate_facts("比如外卖平均每笔[delivery.mean]，合计[delivery.sum]。"),
+                         "比如[delivery.mean]，[delivery.sum]。")
+        self.assertEqual(service._separate_facts("食堂和奶茶也各有[tea.sum]。"), "[tea.sum]。")
+        self.assertEqual(service._separate_facts("食堂方便时可以少点外卖。[canteen.mean]。"),
+                         "食堂方便时可以少点外卖。[canteen.mean]。")
+
+    def test_only_standalone_evidence_survives_unverified_numbers(self):
+        data = {"format": "grounded", "metrics": [{"code": "delivery"}]}
+        answer = dict(action="review", focus="外卖", goal=None, limit=None, protect=[], method="auto")
+
+        def clean(text):
+            return service.consultation_result({**answer, "comment": text}, data, "gentle")["comment"]
+
+        safe = "优先看外卖的累计开销，[delivery.sum]。"
+        self.assertEqual(clean(safe + "每餐便宜十元。这样肯定能省够。"), safe)
+        passage = "优先调整外卖，点餐频率容易忽略。[delivery.sum]。"
+        self.assertEqual(clean(passage + "每餐便宜十元。这样肯定能省够。"), passage)
+        self.assertEqual(clean("每餐便宜十元。因此你得少点外卖，[delivery.sum]。"), "")
+        self.assertEqual(clean("少花两块钱，[delivery.mean]。"), "")
+        self.assertEqual(clean("先看看这一块开销，[delivery.sum]。"), "先看看这部分开销，[delivery.sum]。")
+        self.assertEqual(clean("这次不需要账单依据。"), "")
+
+    def test_grounded_review_uses_only_current_facts_and_public_style(self):
+        def query(voice="friendly"):
+            data = payload(type="consult", format="grounded", question="为什么总觉得没花多少？",
+                           voice=voice, constraints={"pendingPrice": True},
+                           metrics=[{"code": "food", "amount": 72000, "count": 35}])
+            del data["intent"]
+            return data
+
+        reply = dict(action="review", focus="all", goal=None, limit=None, protect=[],
+                     method="auto", comment="单次不显眼，累积起来就多了。[food.sum]。\n每周看看总数试试？")
+        model = Mock(return_value=json.dumps(reply))
+        state = MindState("unused")
+        state.last_ego = {"private-marker": "private-marker"}
+        state.psi.update(A=.1, E=.9, O=.9)
+        snapshot = Mock(side_effect=lambda: core.expression_snapshot(state, style_params))
+        expression = service.ExpressionSource(snapshot)
+        first = service.analyze(query(), model, expression)
+        self.assertEqual(first["comment"], reply["comment"])
+        by_code = service.consultation_result({**reply, "focus": "food"}, query(), None)
+        self.assertEqual(by_code["focus"], "餐饮美食")
+        with self.assertRaises(ValueError):
+            service.consultation_result({**reply, "focus": "shopping"}, query(), None)
+        self.assertIn("[food.sum]", model.call_args.args[0][0]["content"].split("本轮可选引用：")[-1])
+        self.assertNotIn("[shopping.sum]", model.call_args.args[0][0]["content"].split("本轮可选引用：")[-1])
+        self.assertIn(service.EXPRESSION_CUES["focus"], model.call_args.args[0][0]["content"])
+        self.assertIn(service.WRITING_CUES["compare"], model.call_args.args[0][0]["content"])
+        self.assertIn(service.WRITING_CUES["brief"], model.call_args.args[0][0]["content"])
+        state.e["sad"] = .8
+        state.psi.update(O=.1)
+        second = service.analyze(query(), model, expression)
+        self.assertEqual(second["style"], "gentle")
+        self.assertIn(service.EXPRESSION_CUES["gentle"], model.call_args.args[0][0]["content"])
+        self.assertNotIn(service.WRITING_CUES["compare"], model.call_args.args[0][0]["content"])
+        service.analyze(query("calm"), model, expression)
+        self.assertIn("不要调侃", model.call_args.args[0][0]["content"])
+        service.analyze(query("numbers"), model, expression)
+        self.assertEqual(snapshot.call_count, 2)
+        self.assertNotIn("private-marker", str(model.call_args_list))
+        for text in ("合计999元[food]", "多花了八百元[food]", "[food][food]", "[unknown]", "已创建计划"):
+            self.assertEqual(service.consultation_result({**reply, "comment": text}, query(), None)["comment"], "")
+        for changes in ({"format": "other"}, {"constraints": {"priceChoice": "text"}}, {"history": []}):
+            with self.assertRaises(ValueError):
+                service.validate({**query(), **changes})
+
     def test_consult_only_current_question_and_approved_aggregates(self):
         query = payload(type="consult", question="我只能换五顿，还有办法吗？",
                         constraints={"goal": 10000, "limit": 10, "keep": ["奶茶"]},

@@ -25,7 +25,7 @@ Map<String, dynamic> _constraints(String q) {
   final keep = <String>{};
   for (final item in ['奶茶', '外卖', '食堂', '购物', '餐饮', '聚餐', '游戏', '娱乐']) {
     if (RegExp(
-      '(?:保留|不动|别动|不想少喝|不能动|不想减少)$item|$item(?:和.{1,5})?(?:不动|别动|不能动|不减|照旧|不想少)',
+      '(?:保留|不动|别动|不能动|不太?想(?:少喝|减少|戒掉?|放弃)|不愿意?戒掉?)$item|$item(?:和.{1,5})?(?:的钱|支出|预算)?我?也?(?:不动|别动|不能动|不减|照旧|不想少|不想减|不太?想戒|不想动|不愿减)',
     ).hasMatch(q)) {
       keep.add(switch (item) {
         '购物' => '购物消费',
@@ -51,7 +51,9 @@ Map<String, dynamic> _constraints(String q) {
 extension _MealEstimate on Conversation {
   bool _declinedShopping(Map<String, dynamic> prior, String q) =>
       prior['pendingShop'] == true &&
-      RegExp(r'^(不行|算了|不要|不可以|不愿意|不同意|不考虑购物|购物不动|购物不能动)$').hasMatch(q);
+      (RegExp(r'^(不行|算了|不要|不可以|不愿意|不同意|不考虑购物|购物不动|购物不能动)(还有|换个|有别的|$)')
+              .hasMatch(q) ||
+          (_constraints(q)['keep'] as List?)?.contains('购物消费') == true);
 
   Map<String, dynamic> _plan(Analysis a) {
     for (final r in _active(a)) {
@@ -75,18 +77,25 @@ extension _MealEstimate on Conversation {
     }
     if (has('上月|上个月|去年|环比|比上')) return null;
     final input = _constraints(q);
-    final prior = _plan(a);
-    if (_declinedShopping(prior, q)) {
-      return _estimate(a, q, prior, 'save', {
-        'keep': ['购物消费'],
-      });
+    final history = _plan(a);
+    final prior = _adviceState(history, q, input);
+    if (_declinedShopping(prior, q) || _priceAnswer(prior, q) != null) {
+      if (_declinedShopping(prior, q)) {
+        input['keep'] = <String>{
+          ...List<String>.from(input['keep'] ?? []),
+          '购物消费',
+        }.toList();
+      }
+      return _estimate(a, q, prior, 'save', input);
     }
     if (input['goal'] == null && input['limit'] == null) {
       if (has('不合理|值得.*(调整|考虑|注意)|浪费|没必要|不必要|不该花|冤枉|花得值')) {
         return _review(a, 'all', prior);
       }
       if (!has('怎么省|如何省|怎么节约|怎么节省|省点钱|少花点|省钱建议|想省钱') &&
-          !(prior.isNotEmpty &&
+          !_asksForDifferentAdvice(q) &&
+          !_declinesCanteen(q) &&
+          !(history.isNotEmpty &&
               has(
                 '换一个|换个|换一套|别的方案|为什么|怎么得|不接受|不愿意|不动|保留|可以.*购物|购物.*可以|其他办法|同意|就按|^可以',
               ))) {
@@ -111,7 +120,7 @@ extension _MealEstimate on Conversation {
         delivery.count > 0 &&
         canteen.count > 0 &&
         delivery.mean > canteen.mean &&
-        !keep.any(['外卖', '食堂', '餐饮美食'].contains);
+        !_blocksSwap(state);
     final lines = <String>[];
     final refs = <Evidence>[];
     if (canSwap && ['all', '外卖', '餐饮美食', '食堂'].contains(focus)) {
@@ -167,6 +176,16 @@ extension _MealEstimate on Conversation {
     return Answer(lines.join('\n'), refs, topic: focus, intent: 'reviewSpend');
   }
 
+  bool? _priceAnswer(Map<String, dynamic> prior, String q) {
+    if (prior['pendingPrice'] != true) return null;
+    if (RegExp(r'^(行|好|可以|愿意|同意|可以试试|试试吧)$').hasMatch(q)) return true;
+    if (RegExp(r'^(算了|不行|不愿意|不可以|不要|不同意|不想|太难|做不到)(降低?外卖均价|还有|换个|有别的|$)')
+        .hasMatch(q)) {
+      return false;
+    }
+    return null;
+  }
+
   Answer _estimate(
     Analysis a,
     String q,
@@ -201,10 +220,28 @@ extension _MealEstimate on Conversation {
     Answer reply(String s) =>
         Answer(s, evidence, intent: 'trial', trialGoal: target, plan: state);
     if (target == null) {
+      final rejected = List<String>.from(state['rejected'] ?? []);
+      if (rejected.contains('meal') &&
+          !rejected.contains('price') &&
+          state['priceChoice'] != false &&
+          state['method'] != 'shop' &&
+          !keep.any(['外卖', '餐饮美食'].contains) &&
+          delivery.count > 0) {
+        state['lastIdea'] = 'price';
+        final teaNote = keep.contains('奶茶') ? '奶茶照常喝，' : '';
+        return Answer(
+          '$teaNote外卖也可以照常点。下次在常点的店里，看看同一份餐单点和套餐哪个实付更低，把包装费和配送费都算上，不用为凑单多买。\n'
+          '本月外卖 ${delivery.count} 笔，平均每单 ${yuan(delivery.mean)}。${delivery.mean > 100 ? "${_priceExample(delivery)}。" : ""}',
+          [delivery.evidence('可比外卖')],
+          topic: '外卖',
+          intent: 'reviewSpend',
+          plan: state,
+        );
+      }
       if (limit != null) return ask('还没有试算目标。下月想少花多少元？');
       final review = _review(a, 'all', state);
       return Answer(
-        '${review.text}\n下月想少花多少？哪些开销希望保留？',
+        '${review.text}\n下月想少花多少？${keep.isEmpty ? "哪些开销希望保留？" : ""}',
         review.refs,
         intent: 'trial',
         plan: state,
@@ -219,13 +256,14 @@ extension _MealEstimate on Conversation {
         .map((s) => s == '奶茶' ? '奶茶 ${yuan(tea.amount)}' : s)
         .join('、');
     final preserve = protected.isEmpty ? '' : '$protected不动。';
-    final mealBlocked = keep.any(['外卖', '餐饮美食', '食堂'].contains);
+    final mealBlocked = _blocksSwap(state);
     final shopOK = shopping.count > 0 && !keep.contains('购物消费');
     if (prior['pendingShop'] == true &&
         RegExp(r'^(可以|同意|行|好|加上购物)$').hasMatch(q)) {
       state['method'] = 'both';
     }
     state.remove('pendingShop');
+    state.remove('pendingPrice');
     final method = state['method'] ?? 'auto';
     final onlyMeal = method == 'meal';
     if (mealBlocked && onlyMeal) return ask('保留项和换餐要求有冲突，你愿意调整哪一项？');
@@ -234,11 +272,21 @@ extension _MealEstimate on Conversation {
         !mealBlocked && delivery.count > 0 && canteen.count > 0 && saving > 0;
     final prices =
         '按本月外卖均价 ${yuan(delivery.mean)}、食堂均价 ${yuan(canteen.mean)} 算，每次预计省 ${yuan(saving)}。';
-    final signature = jsonEncode([target, limit, state['keep'], method]);
+    final signature = jsonEncode([
+      target,
+      limit,
+      state['keep'],
+      method,
+      if (mealBlocked) 'noMeal',
+    ]);
     if (state['conditions'] != signature) {
       state['conditions'] = signature;
       state['shown'] = <String>[];
       state.remove('option');
+      state.remove('priceChoice');
+    } else {
+      final choice = _priceAnswer(prior, q);
+      if (choice != null) state['priceChoice'] = choice;
     }
     final shown = List<String>.from(state['shown'] ?? []);
     var option =
@@ -298,6 +346,30 @@ extension _MealEstimate on Conversation {
       final prefix =
           '最多换 $available 次，预计省 ${yuan(available * saving)}，离 ${yuan(target)} 还差 ${yuan(gap)}。$preserve\n$prices';
       state['option'] = 'meal';
+      // Only reduce the price of orders that were NOT swapped. A quote
+      // is conditional: the app has no evidence these prices are available.
+      final remaining = delivery.count - available;
+      if (keep.contains('购物消费') &&
+          method == 'auto' &&
+          remaining > 0 &&
+          state['priceChoice'] != false &&
+          action != 'alternative') {
+        final cap = delivery.mean - (gap + remaining - 1) ~/ remaining;
+        if (cap > 0) {
+          final price =
+              '如果下月点餐总次数和本月一样，剩下的 $remaining 次外卖平均每单控制在 ${yuan(cap)} 以内，就有机会补上差额。';
+          if (state['priceChoice'] == true) {
+            final combined =
+                available * saving + remaining * (delivery.mean - cap);
+            return propose(
+              '$prefix\n$price按这个均价，两项合计预计省 ${yuan(combined)}。',
+              'meal',
+            );
+          }
+          state['pendingPrice'] = true;
+          return reply('$prefix\n$price比如优先选免配送费的同类套餐，这个均价你觉得行吗？');
+        }
+      }
       if (!shopOK ||
           (onlyMeal &&
               !RegExp('其他|还有|别的|别处|另外').hasMatch(q) &&

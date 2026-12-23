@@ -83,4 +83,24 @@ Future<void> main(List<String> args) async {
       throw StateError('Invalid analysis response');
     }
   }
+  final consult = jsonDecode(body('brief')) as Map<String, dynamic>;
+  consult.remove('intent');
+  consult.addAll({
+    'type': 'consult',
+    'format': 'grounded',
+    'question': '为什么感觉花不多？',
+    'constraints': {
+      'keep': ['奶茶'],
+      'pendingPrice': true,
+    },
+    'metrics': [
+      {'code': 'food', 'amount': 2400, 'count': 1},
+    ],
+  });
+  final review = await target.send(jsonEncode(consult));
+  if (review['request_id'] != consult['request_id'] ||
+      review['style'] != 'gentle' ||
+      review['comment'] != '每餐看着不贵，合起来再看。[food.sum]。') {
+    throw StateError('Invalid consultation response');
+  }
 }

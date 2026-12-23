@@ -44,8 +44,11 @@ class LoopbackTests(unittest.TestCase):
                 answer = {"style": "plain", "refs": ["M0"], "insight": "pace"}
                 if "rows" in query:
                     answer["insight"] = "band"
-                if query["intent"] == "summary":
+                if query.get("intent") == "summary":
                     answer.update(insight="share", refs=["M0", "M1"])
+                if query["type"] == "consult":
+                    answer = dict(action="review", focus="all", goal=None, limit=None,
+                                  protect=[], method="auto", comment="每餐看着不贵，合起来再看。[food.sum]。")
                 result = {"choices": [{"finish_reason": "stop",
                                        "message": {"content": json.dumps(answer)}}]}
                 self.send_response(200)
@@ -88,12 +91,19 @@ class LoopbackTests(unittest.TestCase):
                                     env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertEqual(logs.getvalue(), "")
-            self.assertEqual(len(calls), 4)
+            self.assertEqual(len(calls), 5)
             for i, (path, data) in enumerate(calls):
                 self.assertEqual(path, "/v1/chat/completions")
                 self.assertEqual(data["model"], "synthetic")
                 self.assertEqual([m["role"] for m in data["messages"]], ["system", "user"])
                 query = json.loads(data["messages"][1]["content"])
+                if i == 4:
+                    self.assertEqual(query["format"], "grounded")
+                    self.assertEqual(data["max_tokens"], 650)
+                    self.assertIn(service.EXPRESSION_CUES["gentle"], data["messages"][0]["content"])
+                    self.assertNotIn("history", query)
+                else:
+                    self.assertEqual(data["max_tokens"], 300)
                 self.assertEqual("rows" in query, i == 2)
                 self.assertNotIn("request_id", query)
                 self.assertNotIn("version", query)

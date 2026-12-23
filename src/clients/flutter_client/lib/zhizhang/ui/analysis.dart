@@ -44,8 +44,19 @@ extension _Insights on _PageState {
                 Text('本次发送', style: Theme.of(ctx).textTheme.titleSmall),
                 if (consulting) ...[
                   Text('问题“${data['question']}”'),
+                  if (data['format'] == 'guided' && data['voice'] == 'friendly')
+                    const Text(
+                      '本机根据大肥鱼的人格和心智选择表达提示（如温和、直接或简洁）给模型，不发送人设原文或心智数值。',
+                    ),
                   const Text('请先检查问题中没有真实姓名、商家或其他私人信息。取消后可改写。'),
                   if (data['topic'] != 'all') Text('上轮话题 · ${data['topic']}'),
+                  if (limits?['lastIdea'] != null)
+                    Text('上轮建议方向 · ${adviceLabels[limits!['lastIdea']]}'),
+                  if (limits?['keepQuality'] == true) const Text('保留生活质量与便利性'),
+                  if (limits?['rejected'] != null)
+                    Text(
+                      '这次避开 · ${(limits!['rejected'] as List).map((k) => adviceLabels[k]).join("、")}',
+                    ),
                   if (limits?['goal'] != null)
                     Text('原目标 · 少花 ${yuan(limits!['goal'])}'),
                   if (limits?['limit'] != null)
@@ -57,6 +68,10 @@ extension _Insights on _PageState {
                   if (limits?['option'] != null)
                     Text('上轮试算 · ${_methodLabel(limits!['option'])}'),
                   if (limits?['pendingShop'] == true) const Text('待确认是否考虑购物'),
+                  if (limits?['pendingPrice'] == true)
+                    const Text('待确认是否降低剩余外卖均价'),
+                  if (limits?['priceChoice'] != null)
+                    Text(limits!['priceChoice'] ? '愿意降低剩余外卖均价' : '不接受降低剩余外卖均价'),
                   const Text('以下为分类汇总，外卖、食堂和奶茶已计入餐饮。'),
                 ],
                 Text(
@@ -77,9 +92,7 @@ extension _Insights on _PageState {
                 ],
                 const SizedBox(height: 12),
                 Text(
-                  consulting
-                      ? '仅本次发送上面的问题与汇总，不附历史聊天或交易明细。'
-                      : '不发送问题原文、商家、备注或订单号。',
+                  consulting ? '仅本次使用以上信息，不附历史聊天或交易明细。' : '不发送问题原文、商家、备注或订单号。',
                 ),
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
