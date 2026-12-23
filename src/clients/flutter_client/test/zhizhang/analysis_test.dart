@@ -293,6 +293,7 @@ void main() {
       final estimate = await ask(request);
       expect(estimate, contains('9 次外卖'));
       expect(estimate, contains('预计少花 108.00元'));
+      expect(estimate, contains('换 8 次只能省 96.00元'));
       expect(estimate, contains('1332.00元'));
       expect(estimate, contains('奶茶 60.00元'));
       expect(chat.records(a).last['refs'], hasLength(4));
@@ -325,6 +326,11 @@ void main() {
       expect(calls.single.method, 'protect');
       expect(calls.single.arguments, isTrue);
       expect(find.text('合成账本 · 离线演示'), findsOneWidget);
+      await t.binding.setSurfaceSize(const Size(920, 410));
+      await t.pumpAndSettle();
+      expect(find.textContaining('提问 1/4').hitTestable(), findsOneWidget);
+      await t.binding.setSurfaceSize(const Size(360, 740));
+      await t.pumpAndSettle();
       Future<void> tap(String label) async {
         final f = find.textContaining(label).first;
         await t.ensureVisible(f);
@@ -616,6 +622,9 @@ void main() {
         'query_intent',
       ]);
       expect(jsonEncode(service.sent), isNot(contains('private-marker')));
+      for (final report in chat.records(a).take(2)) {
+        expect(report['message'], isNot(contains(a.summary)));
+      }
       for (final k in Dimension.values) {
         expect(chat.records(a)[1]['message'], contains(k.label));
       }

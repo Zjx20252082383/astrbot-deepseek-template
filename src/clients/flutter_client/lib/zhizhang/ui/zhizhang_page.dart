@@ -445,7 +445,14 @@ class _PageState extends State<ZhizhangPage> {
                 children: [
                   if (busy) const LinearProgressIndicator(),
                   if (widget.demo)
-                    const Text('合成账本 · 离线演示', style: TextStyle(color: _sea)),
+                    Text(
+                      widget.analysisClient == null
+                          ? const bool.hasEnvironment('ZHIZHANG_CERT')
+                                ? '离线 · 请在电脑运行「启动知帐演示」'
+                                : '合成账本 · 离线演示'
+                          : '合成账本 · 大肥鱼专属对话',
+                      style: const TextStyle(color: _sea),
+                    ),
                   if (notice != null)
                     Material(
                       color: const Color(0xffe2eafa),

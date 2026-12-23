@@ -588,7 +588,14 @@ class Conversation {
       'compare' => '拆开看，',
       _ => '',
     };
-    return [answer.text, '$lead${lines.join("\n")}'].join('\n');
+    final insightText = '$lead${lines.join("\n")}';
+    // Report cards already sit underneath the summary. Keep the complete
+    // local answer for chat, which can be read independently of that card.
+    if (request['type'] == 'brief') return insightText;
+    if (request['type'] == 'deep') {
+      return [insightText, ...answer.text.split('\n').skip(1)].join('\n');
+    }
+    return [answer.text, insightText].join('\n');
   }
 
   Future<Map<String, dynamic>> _send(

@@ -1,8 +1,9 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import 'zhizhang/conversation/client.dart';
 import 'zhizhang/import/android.dart';
 import 'zhizhang/import/bill.dart';
 import 'zhizhang/import/repository.dart';
@@ -84,7 +85,24 @@ Future<BillRepository> _demo() async {
   }
 }
 
-void main() {
+Future<void> main() async {
+  const certificate = String.fromEnvironment('ZHIZHANG_CERT');
+  ProtectedClient? client;
+  if (certificate.isNotEmpty) {
+    WidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('shihai/demo');
+    final token = await channel.invokeMethod<String>('takeSession');
+    if (token != null && RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(token)) {
+      client = ProtectedClient(
+        endpoint: Uri.parse('https://127.0.0.1:6192/api/zhizhang/analysis'),
+        provider: Uri.parse('https://api.deepseek.com'),
+        model: 'deepseek-v4-pro',
+        retention: '服务商保留期未核实，仅限合成账单',
+        trustedCertificate: base64Decode(certificate),
+        credential: () async => token,
+      );
+    }
+  }
   runApp(
     MaterialApp(
       title: '知帐合成演示',
@@ -92,7 +110,7 @@ void main() {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff465bbc)),
       ),
-      home: const ZhizhangPage(open: _demo, demo: true),
+      home: ZhizhangPage(open: _demo, demo: true, analysisClient: client),
     ),
   );
 }

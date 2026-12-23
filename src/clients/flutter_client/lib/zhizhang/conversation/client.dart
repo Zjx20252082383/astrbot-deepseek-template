@@ -15,7 +15,12 @@ class ProtectedClient implements AnalysisClient {
     required this.model,
     required this.retention,
     required this._credential,
+    List<int>? trustedCertificate,
   }) {
+    if (trustedCertificate != null) {
+      _trust = SecurityContext(withTrustedRoots: false)
+        ..setTrustedCertificatesBytes(trustedCertificate);
+    }
     bool secure(Uri u) =>
         u.scheme == 'https' &&
         u.host.isNotEmpty &&
@@ -35,6 +40,7 @@ class ProtectedClient implements AnalysisClient {
     }
   }
   final Uri endpoint, provider;
+  SecurityContext? _trust;
   final String model, retention;
   @override
   String get recipient =>
@@ -51,7 +57,9 @@ class ProtectedClient implements AnalysisClient {
     if (!active() || !RegExp(r'^[!-~]{32,}$').hasMatch(token)) {
       throw StateError('未验证身份');
     }
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    final client = HttpClient(context: _trust)
+      ..connectionTimeout = const Duration(seconds: 5);
+    if (endpoint.host == '127.0.0.1') client.findProxy = (_) => 'DIRECT';
     try {
       final req = await client.postUrl(endpoint);
       final bytes = utf8.encode(body);

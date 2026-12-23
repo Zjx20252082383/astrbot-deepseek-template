@@ -43,7 +43,7 @@ extension _MealEstimate on Conversation {
     ];
     Answer reply(String message) =>
         Answer(message, evidence, intent: 'trial', trialGoal: target);
-    final keep = tea.count == 0 ? '其他开销不动' : '奶茶 ${yuan(tea.amount)} 和其他开销都不动';
+    final keep = tea.count == 0 ? '其他开销不动' : '奶茶 ${yuan(tea.amount)}和其他开销都不动';
     final baseline =
         '${a.now.month.month}月日常消费 ${yuan(a.current.amount)}，下月想少花 ${yuan(target)}，对应上限 ${yuan(a.current.amount - target)}。';
     if (delivery.count == 0 || canteen.count == 0) {
@@ -68,7 +68,7 @@ extension _MealEstimate on Conversation {
     }
     final saved = times * saving;
     return reply(
-      '下月把 $times 次外卖换成食堂，预计少花 ${yuan(saved)}，日常开销约 ${yuan(a.current.amount - saved)}。$keep。\n$prices\n这是试算，尚未创建计划。',
+      '下月把 $times 次外卖换成食堂，预计少花 ${yuan(saved)}，日常开销约 ${yuan(a.current.amount - saved)}。$keep。\n$prices${times > 1 ? "换 ${times - 1} 次只能省 ${yuan((times - 1) * saving)}。" : ""}\n这是试算，尚未创建计划。',
     );
   }
 }

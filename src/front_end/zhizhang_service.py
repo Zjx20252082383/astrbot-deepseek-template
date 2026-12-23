@@ -7,9 +7,10 @@ import re
 import ssl
 import threading
 import time
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 PATH = "/api/zhizhang/analysis"
 FIELDS = {"request_id", "type", "version", "month", "platform", "basis",
@@ -153,7 +154,7 @@ def approved_config(config):
     return base, key, model, retention
 
 
-def provider(approved, messages, *, budget=None):
+def provider(approved, messages, *, budget=None, network_scope=nullcontext):
     base, key, model, _ = approved
     payload = {"model": model, "messages": messages, "max_tokens": 300, "temperature": 0.2,
                "stream": False}
@@ -168,7 +169,8 @@ def provider(approved, messages, *, budget=None):
         # Same micro-CNY ceiling and reservation policy as the local text core.
         # Keep the reservation on timeout or missing usage. Never retry.
         row = budget.reserve((len(body) + 2048) * 9 + payload["max_tokens"] * 27 + 1000)
-    with build_opener(NoRedirect).open(req, timeout=15) as response:
+    opener = build_opener(NoRedirect, ProxyHandler({})) if budget is not None else build_opener(NoRedirect)
+    with network_scope(), opener.open(req, timeout=15) as response:
         check(response.status == 200)
         body = response.read(32769)
         check(len(body) <= 32768)
@@ -180,7 +182,7 @@ def provider(approved, messages, *, budget=None):
         return choice["message"]["content"]
 
 
-def handle(handler, config, *, expression=None, budget=None):
+def handle(handler, config, *, expression=None, budget=None, network_scope=nullcontext):
     # Never use the dashboard's private-network bypass or its cookie-setting response.
     status, result = 403, {"error": "denied"}
     handler.close_connection = True
@@ -204,8 +206,9 @@ def handle(handler, config, *, expression=None, budget=None):
             data = json.loads(handler.rfile.read(length))
             validate(data)
             status, result = 502, {"error": "unavailable"}
-            result = analyze(data, lambda messages: provider(approved, messages, budget=budget),
-                             expression=expression)
+            def ask(messages):
+                return provider(approved, messages, budget=budget, network_scope=network_scope)
+            result = analyze(data, ask, expression=expression)
             status = 200
     except Exception:
         pass  # Do not log provider exceptions, bodies, credentials or raw questions.
@@ -218,7 +221,7 @@ def handle(handler, config, *, expression=None, budget=None):
     handler.wfile.write(body)
 
 
-def start_if_verified(config, *, expression=None, budget=None):
+def start_if_verified(config, *, expression=None, budget=None, network_scope=nullcontext):
     """Optional dedicated TLS listener. Never enable for an ordinary LAN deployment."""
     if os.environ.get("ZHIZHANG_VERIFIED") != "1":
         return
@@ -231,7 +234,7 @@ def start_if_verified(config, *, expression=None, budget=None):
             pass
 
         def do_POST(self):
-            handle(self, config, expression=expression, budget=budget)
+            handle(self, config, expression=expression, budget=budget, network_scope=network_scope)
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2

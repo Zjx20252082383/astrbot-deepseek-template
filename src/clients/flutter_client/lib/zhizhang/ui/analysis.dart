@@ -339,11 +339,17 @@ extension _Insights on _PageState {
   );
   Widget _turn(Analysis a, Map<String, dynamic> record) {
     final stale = record['version'] != book.version;
+    final message = record['message'] as String;
+    // Older brief reports included the entire summary already visible above.
+    final brief =
+        !stale &&
+        record['type'] == 'brief' &&
+        message.startsWith('${a.summary}\n');
     return Card(
       color: Colors.white,
       elevation: 0,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(widget.demo && chat ? 10 : 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -360,7 +366,7 @@ extension _Insights on _PageState {
               ),
             ),
             Text(
-              record['message'],
+              brief ? message.substring(a.summary.length + 1) : message,
               style: TextStyle(height: 1.55, color: stale ? Colors.grey : _ink),
             ),
             if (!stale)
@@ -422,6 +428,7 @@ extension _Insights on _PageState {
   }
 
   Widget _analysisBody(Analysis a) {
+    final compact = widget.demo && chat && a.daily && a.platform == null;
     final history = dialog.records(a).reversed;
     final turns = history.where(
       (r) => r['type'] == 'follow_up' || r['type'] == 'new_chat',
@@ -439,42 +446,46 @@ extension _Insights on _PageState {
             key: PageStorageKey('analysis-$chat-${a.scope}'),
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
             children: [
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  DropdownButton<DateTime>(
-                    value: month,
-                    items: [
-                      for (final m in months)
-                        DropdownMenuItem(value: m, child: Text(_month(m))),
-                    ],
-                    onChanged: (v) => _scope(v, platform),
-                  ),
-                  DropdownButton<int>(
-                    value: platform == null ? 0 : platform!.index + 1,
-                    items: [
-                      for (final (i, p) in [null, ...Platform.values].indexed)
-                        DropdownMenuItem(value: i, child: Text(_platform(p))),
-                    ],
-                    onChanged: (v) =>
-                        _scope(month, v == 0 ? null : Platform.values[v! - 1]),
-                  ),
-                ],
-              ),
-              SegmentedButton<bool>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: false, label: Text('实际总消费')),
-                  ButtonSegment(value: true, label: Text('日常消费')),
-                ],
-                selected: {daily},
-                onSelectionChanged: (v) => _update(() {
-                  dialog.invalidate();
-                  daily = v.first;
-                  input.clear();
-                }),
-              ),
+              if (!compact)
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    DropdownButton<DateTime>(
+                      value: month,
+                      items: [
+                        for (final m in months)
+                          DropdownMenuItem(value: m, child: Text(_month(m))),
+                      ],
+                      onChanged: (v) => _scope(v, platform),
+                    ),
+                    DropdownButton<int>(
+                      value: platform == null ? 0 : platform!.index + 1,
+                      items: [
+                        for (final (i, p) in [null, ...Platform.values].indexed)
+                          DropdownMenuItem(value: i, child: Text(_platform(p))),
+                      ],
+                      onChanged: (v) => _scope(
+                        month,
+                        v == 0 ? null : Platform.values[v! - 1],
+                      ),
+                    ),
+                  ],
+                ),
+              if (!compact)
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('实际总消费')),
+                    ButtonSegment(value: true, label: Text('日常消费')),
+                  ],
+                  selected: {daily},
+                  onSelectionChanged: (v) => _update(() {
+                    dialog.invalidate();
+                    daily = v.first;
+                    input.clear();
+                  }),
+                ),
               if (a.warning.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 10),
@@ -483,34 +494,35 @@ extension _Insights on _PageState {
                     style: const TextStyle(color: Color(0xff95481b)),
                   ),
                 ),
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: _ink,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      dialog.allowed ? '大肥鱼 · 汇总分析已授权' : '本地摘要 · 不联网',
-                      style: const TextStyle(color: Color(0xffb2eae0)),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      a.summary,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        height: 1.5,
+              if (!compact)
+                Container(
+                  margin: const EdgeInsets.symmetric(vertical: 12),
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: _ink,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        dialog.allowed ? '大肥鱼 · 汇总分析已授权' : '本地摘要 · 不联网',
+                        style: const TextStyle(color: Color(0xffb2eae0)),
                       ),
-                    ),
-                    if (a.current.count > 0 && !(widget.demo && chat))
-                      _ref(a.current.evidence(a.basis)),
-                  ],
+                      const SizedBox(height: 8),
+                      Text(
+                        a.summary,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          height: 1.5,
+                        ),
+                      ),
+                      if (a.current.count > 0)
+                        _ref(a.current.evidence(a.basis)),
+                    ],
+                  ),
                 ),
-              ),
               if (dialog.waiting)
                 const Padding(
                   padding: EdgeInsets.all(8),
@@ -567,7 +579,11 @@ extension _Insights on _PageState {
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text('专属对话 · ${dialog.voiceFor(a).label} · 仅保存在本机'),
+                    Text(
+                      compact
+                          ? '${_month(a.now.month)} · 合并 · ${a.basis} ${yuan(a.current.amount)} · ${dialog.voiceFor(a).label}'
+                          : '专属对话 · ${dialog.voiceFor(a).label} · 仅保存在本机',
+                    ),
                     TextButton.icon(
                       icon: const Icon(Icons.add_comment_outlined, size: 18),
                       label: const Text('开启新对话'),
@@ -583,9 +599,15 @@ extension _Insights on _PageState {
                     ),
                   ],
                 ),
-                if (widget.demo)
-                  _demoPrompt(a, active)
-                else
+                if (widget.demo) ...[
+                  if (widget.analysisClient != null && !dialog.allowed)
+                    TextButton.icon(
+                      onPressed: _preferences,
+                      icon: const Icon(Icons.shield_outlined),
+                      label: const Text('启用大肥鱼汇总分析'),
+                    ),
+                  _demoPrompt(a, active),
+                ] else
                   Wrap(
                     spacing: 6,
                     children: [

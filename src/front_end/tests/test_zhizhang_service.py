@@ -83,9 +83,20 @@ class AnalysisTests(unittest.TestCase):
     def test_budget_before_request_and_usage_settlement(self, opener):
         budget = Mock(HOST="model.invalid/v1", MODEL="test-model")
         approved = (*CONFIG, "test")
+        events = []
+
+        @contextlib.contextmanager
+        def network():
+            events.append("open")
+            try:
+                yield
+            finally:
+                events.append("close")
+
         budget.reserve.side_effect = ValueError()
         with self.assertRaises(ValueError):
-            service.provider(approved, [], budget=budget)
+            service.provider(approved, [], budget=budget, network_scope=network)
+        self.assertEqual(events, [])
         opener.assert_not_called()
         budget.reserve.side_effect = None
         response = opener.return_value.open.return_value.__enter__.return_value
@@ -94,11 +105,15 @@ class AnalysisTests(unittest.TestCase):
         response.read.return_value = json.dumps({
             "usage": usage, "choices": [{"finish_reason": "stop", "message": {"content": ANSWER}}]
         }).encode()
-        self.assertEqual(service.provider(approved, [], budget=budget), ANSWER)
+        self.assertEqual(service.provider(approved, [], budget=budget, network_scope=network), ANSWER)
+        self.assertEqual(events, ["open", "close"])
+        self.assertTrue(any(isinstance(item, service.ProxyHandler) and item.proxies == {}
+                            for item in opener.call_args.args))
         budget.settle.assert_called_once_with(budget.reserve.return_value, usage)
         opener.return_value.open.side_effect = TimeoutError()
         with self.assertRaises(TimeoutError):
-            service.provider(approved, [], budget=budget)
+            service.provider(approved, [], budget=budget, network_scope=network)
+        self.assertEqual(events, ["open", "close"] * 2)
         self.assertEqual(opener.return_value.open.call_count, 2)
         self.assertEqual(budget.settle.call_count, 1)
 

@@ -1,7 +1,17 @@
 # Run with PowerShell 7. Requires cached Flutter and Gradle dependencies.
 [CmdletBinding()]
-param([string]$WorkRoot = [IO.Path]::GetTempPath(), [switch]$Demo)
+param([string]$WorkRoot = [IO.Path]::GetTempPath(), [switch]$Demo, [string]$LiveCertificate)
 $ErrorActionPreference = 'Stop'
+$defines = @()
+if ($LiveCertificate) {
+    if (!$Demo) { throw 'Live mode requires the synthetic demo.' }
+    $cert = Get-Content -LiteralPath $LiveCertificate -Raw
+    if ($cert.Trim() -notmatch '^-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----$') {
+        throw 'Provide one public PEM certificate only.'
+    }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($cert))
+    $defines = @('-Pdart-defines=' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("ZHIZHANG_CERT=$encoded")))
+}
 $client = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 # AOT builds can fail under non-ASCII paths. Never edit the original Android project.
 $stage = Join-Path $WorkRoot ('zhizhang-' + [guid]::NewGuid().ToString('N'))
@@ -22,12 +32,15 @@ try {
     $gradle = Get-Content -Raw -LiteralPath 'android/app/build.gradle.kts'
     $original = 'applicationId = "com.example.shihai_client"'
     if (!$gradle.Contains($original)) { throw 'Check the base application ID before building.' }
-    $variant = if ($Demo) { 'demo' } else { 'offline' }
+    $variant = if ($LiveCertificate) { 'live' } elseif ($Demo) { 'demo' } else { 'offline' }
     $target = if ($Demo) { 'lib/main_zhizhang_demo.dart' } else { 'lib/main_zhizhang.dart' }
     if ($Demo) {
         $manifest = "$stage/android/app/src/main/AndroidManifest.xml"
-        (Get-Content -LiteralPath $manifest -Raw).Replace('知帐离线核验', '知帐合成演示') |
-            Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
+        $xml = (Get-Content -LiteralPath $manifest -Raw).Replace('知帐离线核验', '知帐合成演示')
+        if ($LiveCertificate) {
+            $xml = $xml.Replace('知帐合成演示','知帐 · 大肥鱼').Replace(' tools:node="remove"', '')
+        }
+        Set-Content -LiteralPath $manifest -Value $xml -Encoding utf8NoBOM
     }
     $gradle.Replace($original, ('applicationId = "com.example.shihai_client.zhizhang.' + $variant + '"')) |
         Set-Content -LiteralPath "$stage/android/app/build.gradle.kts" -Encoding utf8NoBOM
@@ -35,7 +48,7 @@ try {
     flutter pub get --offline --enforce-lockfile
     if ($LASTEXITCODE) { throw 'Flutter dependency check failed.' }
     Set-Location -LiteralPath "$stage/android"
-    .\gradlew.bat --offline :app:assembleRelease "-Ptarget=$target" --quiet
+    .\gradlew.bat --offline :app:assembleRelease "-Ptarget=$target" @defines --quiet
     if ($LASTEXITCODE) { throw 'Android build failed.' }
     $out = New-Item -ItemType Directory -Force -Path "$client/build/zhizhang"
     Copy-Item -LiteralPath "$stage/build/app/outputs/flutter-apk/app-release.apk" -Destination "$($out.FullName)/zhizhang-$variant.apk"

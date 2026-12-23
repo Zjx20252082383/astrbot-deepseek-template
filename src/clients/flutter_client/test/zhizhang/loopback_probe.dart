@@ -8,13 +8,15 @@ import 'package:shihai_client/zhizhang/conversation/client.dart';
 Future<void> main(List<String> args) async {
   final port = int.parse(args[1]), providerPort = int.parse(args[2]);
   final token = Platform.environment['ZHIZHANG_OWNER_TOKEN']!;
-  ProtectedClient client(String secret, String policy) => ProtectedClient(
-    endpoint: Uri.parse('https://127.0.0.1:$port/api/zhizhang/analysis'),
-    provider: Uri.parse('https://127.0.0.1:$providerPort/v1'),
-    model: 'synthetic',
-    retention: policy,
-    credential: () async => secret,
-  );
+  ProtectedClient client(String secret, String policy, {bool pinned = true}) =>
+      ProtectedClient(
+        trustedCertificate: pinned ? File(args.first).readAsBytesSync() : null,
+        endpoint: Uri.parse('https://127.0.0.1:$port/api/zhizhang/analysis'),
+        provider: Uri.parse('https://127.0.0.1:$providerPort/v1'),
+        model: 'synthetic',
+        retention: policy,
+        credential: () async => secret,
+      );
   final target = client(token, '仅本机测试');
   final random = Random.secure();
   String body(String type, {bool rows = false}) {
@@ -43,12 +45,11 @@ Future<void> main(List<String> args) async {
   }
 
   try {
-    await target.send(body('brief'));
+    await client(token, '仅本机测试', pinned: false).send(body('brief'));
     throw StateError('Untrusted certificate accepted');
   } on HandshakeException {
-    // Only the probe process will trust the temporary certificate.
+    // Only the provisioned client trusts the temporary certificate.
   }
-  SecurityContext.defaultContext.setTrustedCertificates(args.first);
   for (final sender in [client('x' * 40, '仅本机测试'), client(token, 'changed')]) {
     try {
       await sender.send(body('brief'));

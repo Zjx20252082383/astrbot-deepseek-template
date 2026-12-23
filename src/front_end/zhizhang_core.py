@@ -1,6 +1,7 @@
 """Opt-in bridge for the single-owner text core. No chat/graph/memory hooks."""
 import math
 import os
+from contextlib import nullcontext
 
 from zhizhang_service import check, start_if_verified
 
@@ -25,7 +26,7 @@ def expression_for(state, style_params):
     return None
 
 
-def start_for_owner(mind_engine, style_params, budget):
+def start_for_owner(mind_engine, style_params, budget, *, network_scope=nullcontext):
     """Called explicitly by the local owner runtime with its existing model module.
 
     style_params is guard.persona.style_params. The engine is read on each
@@ -40,5 +41,5 @@ def start_for_owner(mind_engine, style_params, budget):
     def config():
         return "https://" + budget.HOST, budget.credential(), budget.MODEL
 
-    return start_if_verified(config, budget=budget,
+    return start_if_verified(config, budget=budget, network_scope=network_scope,
                              expression=lambda: expression_for(mind_engine.state, style_params))
