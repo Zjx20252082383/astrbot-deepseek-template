@@ -78,7 +78,8 @@ class LoopbackTests(unittest.TestCase):
             logs = io.StringIO()
             stack.enter_context(contextlib.redirect_stderr(logs))
             stack.enter_context(contextlib.redirect_stdout(logs))
-            server = service.start_if_verified(lambda: (base, "test-key", "synthetic"))
+            server = service.start_if_verified(lambda: (base, "test-key", "synthetic"),
+                                               expression=lambda: "gentle")
             stack.callback(server.server_close)
             stack.callback(server.shutdown)
             probe = SRC / "clients/flutter_client/test/zhizhang/loopback_probe.dart"

@@ -8,6 +8,8 @@ import '../ledger.dart';
 import '../privacy/consent.dart';
 import 'client.dart';
 
+part 'meal_estimate.dart';
+
 class Answer {
   Answer(
     this.text,
@@ -16,10 +18,31 @@ class Answer {
     this.group,
     this.previous,
     this.intent = 'summary',
+    this.trialGoal,
   });
   final String text, topic, intent;
   final List<Evidence> refs;
   final Group? group, previous;
+  final int? trialGoal;
+}
+
+// A voice request can be part of a question. Only the remaining words are
+// used to resolve the question, and neither text is sent to the model.
+({String question, Voice? voice}) parseTurn(String input) {
+  final numbers = RegExp('(?:只看|只说|直接说|只要)数字');
+  final calm = RegExp('别调侃我?|停止调侃|少调侃|别开玩笑');
+  final voice = numbers.hasMatch(input)
+      ? Voice.numbers
+      : calm.hasMatch(input)
+      ? Voice.calm
+      : null;
+  final text = input.replaceAll(numbers, '').replaceAll(calm, '');
+  return (
+    question: voice == null
+        ? text.trim()
+        : text.replaceAll(RegExp(r'^[\s，。！？、,.!?]+|[\s，。！？、,.!?]+$'), ''),
+    voice: voice,
+  );
 }
 
 class Conversation {
@@ -90,9 +113,71 @@ class Conversation {
   List<Map<String, dynamic>> records(Analysis a) => book.archiveReady
       ? book.archive.history.where((e) => e['scope'] == a.scope).toList()
       : [];
-  Answer local(Analysis a, String input) {
+
+  // A boundary is written immediately, even if the app is closed before
+  // the first new question. Reports never supply conversation context.
+  Future<void> startNew(Analysis a) async {
+    if (!book.archiveReady || book.version != a.now.version) return;
+    invalidate();
+    final epoch = _epoch;
+    waiting = true;
+    try {
+      await book.archive.save(
+        {
+          'type': 'new_chat',
+          'version': a.now.version,
+          'scope': a.scope,
+          'months': [a.now.month.toIso8601String()],
+        },
+        () =>
+            epoch == _epoch &&
+            book.archiveReady &&
+            book.version == a.now.version,
+      );
+    } finally {
+      if (epoch == _epoch) waiting = false;
+    }
+  }
+
+  Iterable<Map<String, dynamic>> _active(Analysis a) => records(a).reversed
+      .takeWhile(
+        (r) => r['type'] != 'new_chat' && r['version'] == a.now.version,
+      )
+      .where((r) => r['type'] == PurposeOfRequest.followUp.wire);
+
+  Voice voiceFor(Analysis a) {
+    final saved = _active(a).where((r) => r['voice'] != null).firstOrNull;
+    return saved == null ? consent.voice : Voice.values.byName(saved['voice']);
+  }
+
+  void resume(Analysis a) {
+    if (_sameScope(a)) return;
+    final last = _active(a)
+        .where((r) => !{'voice', 'unknown'}.contains(r['intent']))
+        .firstOrNull;
+    topic = last?['topic'] ?? 'all';
+    _lastIntent = last?['intent'];
+    _contextScope = last == null ? null : a.scope;
+    _contextVersion = last == null ? null : a.now.version;
+  }
+
+  Answer local(Analysis a, String input, {Voice? voice}) {
     final q = input.trim();
     bool asks(String pattern) => RegExp(pattern).hasMatch(q);
+    final trial = _mealEstimate(a, q);
+    if (trial != null) return trial;
+    final requested = RegExp(r'(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月').allMatches(q);
+    if (requested.any(
+      (m) =>
+          int.parse(m[2]!) != a.now.month.month ||
+          (m[1] != null && int.parse(m[1]!) != a.now.month.year),
+    )) {
+      return Answer(
+        '当前选中的是${a.now.month.year}年${a.now.month.month}月。请切换到要看的月份，再查询这笔开销。',
+        [],
+        intent: 'scope',
+      );
+    }
     final labels = <String>{
       for (final e in [...a.current.rows, ...a.previous.rows])
         if (e.decision.detail != null) e.decision.detail!,
@@ -107,10 +192,15 @@ class Conversation {
     final matches = labels.where((s) => s.isNotEmpty && q.contains(s)).toList()
       ..sort((x, y) => y.length.compareTo(x.length));
     final continuation = _sameScope(a);
+    final recent =
+        asks('最近|这阵子|这段时间|近来') &&
+        asks('猛|凶|多了|太多|花得多|花的多|厉害|超支|变多|花多|花超|大手大脚|花钱多|有点多') &&
+        !asks(r'上月|上个月|[一二三四五六七八九十两0-9]+[天周月个]|本周|这周|上周');
     final name =
         matches.firstOrNull ??
         (asks('吃饭') ? '餐饮' : null) ??
-        (asks('总共|全部消费|整体|所有|钱花|主要花|总消费|日常开销|消费结构|总结|账单概览') ||
+        (recent ||
+                asks('总共|全部消费|整体|所有|钱花|主要花|总消费|日常开销|消费结构|总结|账单概览') ||
                 q.isEmpty ||
                 (_contextScope != null && !continuation)
             ? 'all'
@@ -144,6 +234,55 @@ class Conversation {
       );
     }
     final explicitMonth = asks('本月|这个月|这月|上个月|上月|前一个月');
+    if (recent) {
+      String month(DateTime d) => '${d.year}年${d.month}月';
+      final current = month(a.now.month), prior = month(a.before.month);
+      final platform = switch (a.platform) {
+        Platform.wechat => '微信',
+        Platform.alipay => '支付宝',
+        null => '微信和支付宝合并',
+      };
+      final scope = '$platform · ${a.basis}';
+      if (!a.pair.comparable) {
+        String? gap(MonthReport r) {
+          if (r.coverage.isEmpty) return '${month(r.month)}缺少账单';
+          if (!r.complete) return '${month(r.month)}账单覆盖不完整';
+          if (!r.ready) return '${month(r.month)}还有交易需要核对';
+          return null;
+        }
+
+        final gaps = [gap(a.now), gap(a.before)].nonNulls.join('，');
+        return Answer(
+          '暂时看不出有没有多花。按$scope比较$current和$prior，${gaps.isEmpty ? "两个月的账号或平台范围不同" : gaps}。',
+          [],
+          topic: name,
+          intent: 'change',
+        );
+      }
+      final delta = g.amount - old.amount;
+      final difference = delta == 0
+          ? '持平'
+          : '${delta > 0 ? "多花" : "少花"}了 ${yuan(delta.abs())}';
+      final drivers =
+          a
+              .forKind(Dimension.change)
+              .where((f) => f.title != '全部消费' && f.impact > 0)
+              .toList()
+            ..sort((x, y) => y.impact.compareTo(x.impact));
+      final top = all ? drivers.firstOrNull : null;
+      return Answer(
+        [
+          '$current的$title比$prior$difference。按$scope算，两个月分别是 ${yuan(g.amount)} 和 ${yuan(old.amount)}。',
+          if (top != null) '变化最大的是${top.title}，${top.text.split("。").first}。',
+          if (!all) '支付笔数从 ${old.count} 笔变为 ${g.count} 笔。',
+        ].join('\n'),
+        [...refs, if (top != null) ...top.sources],
+        topic: name,
+        intent: 'change',
+        group: g,
+        previous: old,
+      );
+    }
     final inherit =
         continuation &&
         !all &&
@@ -259,11 +398,22 @@ class Conversation {
       );
     }
     if (!all || asks('几笔|多少|明细|哪些|哪几|几次|均价|平均')) {
+      final compare = !all && a.pair.comparable && g.count > 0 && old.count > 0;
+      final delta = g.amount - old.amount;
       return Answer(
         g.count == 0
             ? '没有找到已确认的$title记录，请检查分类和范围。'
-            : '$title ${g.count} 笔，合计 ${yuan(g.amount)}，平均每笔 ${yuan(g.mean)}。',
-        [refs.last],
+            : [
+                if (voice == Voice.numbers)
+                  '${a.now.month.month}月$title · ${g.count} 笔 · ${yuan(g.amount)} · 均价 ${yuan(g.mean)}'
+                else
+                  '${a.now.month.month}月$title ${g.count} 笔，合计 ${yuan(g.amount)}，平均每笔 ${yuan(g.mean)}。',
+                if (compare)
+                  delta == 0
+                      ? '和上月持平。'
+                      : '比上月${delta > 0 ? "多花" : "少花"}了 ${yuan(delta.abs())}。',
+              ].join('\n'),
+        [refs.last, if (compare) refs.first],
         group: g,
         topic: name,
         intent: 'amount',
@@ -285,6 +435,7 @@ class Conversation {
     Answer answer,
     PurposeOfRequest type,
     bool detail,
+    Voice voice,
   ) {
     final safe = safeTopic(answer.topic);
     final metrics = <Map<String, Object>>[];
@@ -322,7 +473,7 @@ class Conversation {
       'month': period(a.now.month),
       'platform': scopeName(a.platform),
       'basis': a.daily ? 'daily' : 'total',
-      'voice': consent.voice.name,
+      'voice': voice.name,
       'intent': answer.intent,
       'topic': safe,
       'metrics': metrics,
@@ -341,8 +492,8 @@ class Conversation {
     }
     final refs = result['refs'] as List, metrics = request['metrics'] as List;
     final insight = result['insight'];
-    final friendly = consent.voice == Voice.friendly;
-    final compact = consent.voice == Voice.numbers;
+    final friendly = request['voice'] == Voice.friendly.name;
+    final compact = request['voice'] == Voice.numbers.name;
     final style = result['style'];
     void require(bool condition) {
       if (!condition) throw const FormatException();
@@ -431,17 +582,13 @@ class Conversation {
         lines.add('$days 个消费日，平均每个消费日 ${yuan(ratio(group.amount, days))}。');
       }
     }
-    final subject = answer.topic == 'all' ? a.basis : answer.topic;
-    final opener = switch (style) {
-      'focus' when answer.intent == 'summary' => '我帮你圈了个重点。',
-      'compare' ||
-      'focus' when answer.intent == 'change' => '咱们把两个月的$subject摊开看。',
-      'focus' => '我把$subject这部分单拎出来了。',
-      'gentle' when answer.intent == 'change' => '咱们先看$subject的变化，再看是怎么变的。',
-      'gentle' => '大肥鱼对过账啦，咱们慢慢看。',
+    final lead = switch (style) {
+      'gentle' => '我还帮你看了一眼，',
+      'focus' => '重点在这儿，',
+      'compare' => '拆开看，',
       _ => '',
     };
-    return [if (opener.isNotEmpty) opener, ...lines, answer.text].join('\n');
+    return [answer.text, '$lead${lines.join("\n")}'].join('\n');
   }
 
   Future<Map<String, dynamic>> _send(
@@ -461,6 +608,7 @@ class Conversation {
     Analysis a,
     String question,
     String subject,
+    Voice voice,
     Future<bool> Function(String, String) preview,
     bool Function() current,
   ) async {
@@ -486,6 +634,7 @@ class Conversation {
       Answer('', [], intent: 'amount'),
       PurposeOfRequest.queryIntent,
       false,
+      voice,
     )..['terms'] = selected;
     final body = jsonEncode(request);
     if (!await preview(consent.recipient, body) || !current() || !allowed) {
@@ -555,7 +704,13 @@ class Conversation {
           (!followUp && (details || question.isNotEmpty))) {
         return;
       }
-      var answer = local(a, question);
+      if (followUp) resume(a);
+      final turn = parseTurn(question);
+      final voice = followUp ? turn.voice ?? voiceFor(a) : consent.voice;
+      final voiceOnly = turn.voice != null && turn.question.isEmpty;
+      var answer = voiceOnly
+          ? Answer('这次对话会用「${voice.label}」，开启新对话后恢复默认设置。', [], intent: 'voice')
+          : local(a, turn.question, voice: voice);
       final complex =
           answer.intent == 'unknown' ||
           (answer.intent == 'amount' &&
@@ -569,8 +724,9 @@ class Conversation {
         try {
           final parsed = await _resolve(
             a,
-            question,
+            turn.question,
             answer.topic,
+            voice,
             preview,
             current,
           );
@@ -618,7 +774,7 @@ class Conversation {
                 type != PurposeOfRequest.followUp)) {
           return;
         }
-        final request = _request(a, answer, type, details);
+        final request = _request(a, answer, type, details, voice);
         final body = jsonEncode(request);
         final approved =
             type == PurposeOfRequest.brief && !details ||
@@ -672,10 +828,16 @@ class Conversation {
         'source': source,
         'type': type.wire,
         'topic': answer.topic,
-        'message': [if (a.warning.isNotEmpty) a.warning, message].join('\n'),
+        'intent': answer.intent,
+        if (answer.trialGoal != null) 'trialGoal': answer.trialGoal,
+        if (turn.voice != null) 'voice': turn.voice!.name,
+        'message': [
+          if (a.warning.isNotEmpty && !voiceOnly) a.warning,
+          message,
+        ].join('\n'),
         'refs': _evidence(references),
       }, current);
-      if (followUp && current() && answer.intent != 'unknown') {
+      if (followUp && current() && !voiceOnly && answer.intent != 'unknown') {
         topic = answer.topic;
         _contextScope = a.scope;
         _contextVersion = a.now.version;

@@ -77,6 +77,7 @@ Future<void> main(List<String> args) async {
     final reply = await target.send(request);
     if (reply['request_id'] != jsonDecode(request)['request_id'] ||
         reply['version'] != 2 ||
+        reply['style'] != 'gentle' ||
         reply['insight'] != insight) {
       throw StateError('Invalid analysis response');
     }

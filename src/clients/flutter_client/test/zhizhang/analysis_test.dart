@@ -4,7 +4,9 @@ import 'dart:io' as io;
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shihai_client/main_zhizhang_demo.dart' show seedNovember;
 import 'package:shihai_client/zhizhang/analysis/engine.dart';
 import 'package:shihai_client/zhizhang/conversation/client.dart';
 import 'package:shihai_client/zhizhang/conversation/controller.dart';
@@ -247,6 +249,187 @@ void main() {
     tearDown(() async {
       await book.close();
       await dir.delete(recursive: true);
+    });
+
+    Future<void> demo() async {
+      await book.close();
+      book = await BillRepository.open(
+        path: '${dir.path}/demo.db',
+        key: key,
+        factory: databaseFactoryFfiNoIsolate,
+      );
+      await seedNovember(book);
+      chat = Conversation(book, service);
+      a = chat.analyze(nov, null, true);
+    }
+
+    test('T11/T12 合成演示查账、语气、重开、试算与证据，全程不创建计划', () async {
+      await demo();
+      expect(a.now.ready, isTrue);
+      expect(a.now.totalCents, 174000);
+      expect(a.now.incomeCents, 200000);
+      expect(a.current.amount, 144000);
+      expect(a.now.links, hasLength(3));
+      final version = book.version;
+      await enable();
+      Future<String> ask(String q) async {
+        await chat.run(a, question: q, preview: approve);
+        return chat.records(a).last['message'];
+      }
+
+      expect(await ask('11 月日常开销里，外卖花了多少？'), contains('20 笔，合计 480.00元'));
+      expect(
+        await ask('那食堂呢？别调侃我，直接说数字。'),
+        contains('10 笔 · 120.00元 · 均价 12.00元'),
+      );
+      expect(service.sent.last['voice'], 'numbers');
+      final trial = await ask('下月日常开销想少 100 元，奶茶不动。');
+      expect(trial, contains('1340.00元'));
+      expect(trial, contains('奶茶 60.00元'));
+      await demo();
+      expect(book.version, version);
+      expect(await ask('只把外卖换成食堂，最多换 8 次。'), contains('还差 4.00元'));
+      const request = '只把外卖换成食堂，最多换 10 次。';
+      final estimate = await ask(request);
+      expect(estimate, contains('9 次外卖'));
+      expect(estimate, contains('预计少花 108.00元'));
+      expect(estimate, contains('1332.00元'));
+      expect(estimate, contains('奶茶 60.00元'));
+      expect(chat.records(a).last['refs'], hasLength(4));
+      expect(service.sent, hasLength(2));
+      expect(book.version, version);
+      await chat.startNew(a);
+      expect(await ask(request), contains('还没有试算目标'));
+      expect(await ask('下月想省 0 元'), contains('大于零'));
+      expect(await ask('下月想省 100 元，外卖不动'), contains('只会试算'));
+      expect(await ask(request), contains('还没有试算目标'));
+      expect(service.sent, hasLength(2));
+    });
+
+    testWidgets('T11 合成演示入口按顺序提问，回查可比外卖并重开', (t) async {
+      await t.runAsync(demo);
+      await t.binding.setSurfaceSize(const Size(360, 740));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      const channel = MethodChannel('shihai/zhizhang');
+      final messenger = t.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await t.pumpWidget(
+        MaterialApp(home: ZhizhangPage(open: () async => book, demo: true)),
+      );
+      await t.pumpAndSettle();
+      expect(calls.single.method, 'protect');
+      expect(calls.single.arguments, isTrue);
+      expect(find.text('合成账本 · 离线演示'), findsOneWidget);
+      Future<void> tap(String label) async {
+        final f = find.textContaining(label).first;
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      for (int i = 1; i <= 4; i++) {
+        await tap('提问 $i/4');
+      }
+      expect(find.textContaining('试算完成'), findsOneWidget);
+      expect(find.textContaining('预计少花 108.00元'), findsOneWidget);
+      await tap('可比外卖 20 笔');
+      expect(find.text('账单明细'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.drag(find.byType(ListView).first, const Offset(0, 700));
+      await t.pumpAndSettle();
+      await tap('开启新对话');
+      expect(find.textContaining('提问 1/4'), findsOneWidget);
+    });
+
+    test('T11 最近花钱猛不猛按所选月比较，给出范围和可回查的变化', () async {
+      final ledger = sample()..link('12-退款-1', '11-耳机-1', 10000);
+      final pair = ledger.compare(dec, goalCents: 0);
+      const question = '最近是不是花钱有点猛？';
+      chat.topic = '奶茶';
+      final total = chat.local(Analysis(pair, platform: null), question);
+      expect(total.text, contains('2026年12月的实际总消费比2026年11月少花了 302.00元'));
+      expect(total.text, contains('耳机'));
+      expect(total.refs[2].ids, contains('11-耳机-1'));
+      final daily = Analysis(pair, platform: null, daily: true);
+      expect(chat.local(daily, question).text, contains('少花了 102.00元'));
+      final food = chat.local(daily, '最近外卖花得有点猛吗？');
+      expect(food.text, contains('少花了 144.00元'));
+      expect(food.refs.map((e) => e.ids.length), [20, 14]);
+      await enable();
+      await chat.run(a, question: question, preview: approve);
+      expect(chat.records(a).last['message'], contains('2026年10月缺少账单'));
+      expect(service.sent, isEmpty);
+      final partial = Analysis(
+        sample(halfMonth: true).compare(dec, goalCents: 0),
+        platform: null,
+      );
+      expect(chat.local(partial, question).text, contains('覆盖不完整'));
+    });
+
+    test('T11/T20 重开仅续接同一范围的追问，语气与新对话边界持久化', () async {
+      await enable();
+      await chat.run(a, question: '外卖占比');
+      await chat.run(a, question: '那食堂呢？别调侃我，直接说数字', preview: approve);
+      expect(chat.records(a).last['message'], contains('食堂 0.00元'));
+      expect(chat.voiceFor(a), Voice.numbers);
+      expect(chat.consent.voice, Voice.friendly);
+      await chat.run(a, type: PurposeOfRequest.deep, preview: approve);
+      expect(service.sent.last['voice'], 'friendly');
+      await book.close();
+      book = await open();
+      chat = Conversation(book, service);
+      a = chat.analyze(nov, wx, false);
+      await chat.run(a, question: '那外卖呢？');
+      expect(chat.records(a).last['message'], contains('100.00%'));
+      await chat.run(a, question: '几笔', preview: approve);
+      expect(service.sent.last['voice'], 'numbers');
+      expect(service.sent.last['topic'], '外卖');
+      expect(jsonEncode(service.sent), isNot(contains('调侃')));
+      final daily = chat.analyze(nov, wx, true);
+      expect(chat.voiceFor(daily), Voice.friendly);
+      await chat.run(daily, question: '几笔');
+      expect(chat.topic, 'all');
+      await chat.startNew(a);
+      await book.close();
+      book = await open();
+      chat = Conversation(book, service);
+      a = chat.analyze(nov, wx, false);
+      expect(chat.voiceFor(a), Voice.friendly);
+      await chat.run(a, question: '几笔');
+      expect(chat.topic, 'all');
+      expect(chat.records(a).first['question'], '外卖占比');
+      await chat.clear();
+      expect(book.archive.history, isEmpty);
+    });
+
+    test('T11/T18 新对话丢弃迟到的旧回答，改账后不复用旧主题', () async {
+      await enable();
+      service.block = Completer();
+      final pending = chat.run(a, question: '外卖', preview: approve);
+      await Future<void>.delayed(Duration.zero);
+      await chat.startNew(a);
+      service.block!.complete();
+      await pending;
+      expect(chat.records(a).single['type'], 'new_chat');
+      await chat.run(a, question: '外卖只说数字');
+      await book.review({
+        book.rows.keys.single: const Decision(
+          Purpose.expense,
+          category: Category.food,
+          detail: '食堂',
+        ),
+      });
+      final changed = chat.analyze(nov, wx, false);
+      await chat.run(changed, question: '几笔');
+      expect(chat.topic, 'all');
+      expect(chat.voiceFor(changed), Voice.friendly);
     });
 
     test('T11 同一类别连续问金额、上月与变化，比较证据指向两个月', () async {
@@ -593,6 +776,11 @@ void main() {
       await t.enterText(find.byType(TextField), '只看数字');
       await tap(find.byTooltip('发送问题'));
       expect(find.textContaining('表达方式 · 只看数字'), findsOneWidget);
+      await tap(find.text('开启新对话'));
+      expect(find.textContaining('专属对话 · 默认陪伴'), findsOneWidget);
+      expect(find.text('外卖多少'), findsNothing);
+      await tap(find.text('以前的对话'));
+      expect(find.text('外卖多少'), findsOneWidget);
       await tap(find.byTooltip('分析与隐私'));
       await t.scrollUntilVisible(
         find.text('清空分析记录'),

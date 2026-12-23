@@ -150,6 +150,14 @@ class Analysis {
     () => report.entries.toList()..sort((x, y) => x.id.compareTo(y.id)),
   );
   late final categories = current.split(categoryOf);
+  late final _linkedPayments = now.links.map((l) => l.paymentId).toSet();
+  Group comparableMeals(String name) => current.where(
+    (e) =>
+        e.decision.category == Category.food &&
+        e.decision.detail == name &&
+        !e.decision.oneOff &&
+        !_linkedPayments.contains(e.id),
+  );
   final findings = <Finding>[];
   List<Finding> forKind(Dimension d) =>
       findings.where((f) => f.kind == d).toList();
@@ -335,15 +343,7 @@ class Analysis {
       '收入 ${yuan(now.incomeCents)}，支出 ${yuan(now.totalCents)}，归属月结余 ${yuan(now.balanceCents)}。${now.ready && now.incomeCents > 0 ? "支出占收入 ${share(now.totalCents, now.incomeCents)}" : "收入为零或数据不足，无法计算占比。"}',
       [Evidence(now, '收入', income), Evidence(now, '实际总消费', all)],
     );
-    final linked = now.links.map((l) => l.paymentId).toSet();
-    Group price(String name) => current.where(
-      (e) =>
-          e.decision.category == Category.food &&
-          e.decision.detail == name &&
-          !e.decision.oneOff &&
-          !linked.contains(e.id),
-    );
-    final a = price('外卖'), b = price('食堂');
+    final a = comparableMeals('外卖'), b = comparableMeals('食堂');
     if (a.count > 0 && b.count > 0 && a.mean > b.mean) {
       add(
         Dimension.opportunity,

@@ -37,7 +37,7 @@ extension _Insights on _PageState {
                 const SizedBox(height: 12),
                 Text('本次发送', style: Theme.of(ctx).textTheme.titleSmall),
                 Text(
-                  '${_month(a.now.month)} · ${_platform(a.platform)} · ${a.basis}',
+                  '${_month(a.now.month)} · ${_platform(a.platform)} · ${a.basis} · ${Voice.values.byName(data["voice"]).label}',
                 ),
                 if (terms != null) Text('关键词“${terms.join("、")}”。不发送消费金额。'),
                 for (final metric in data['metrics'] as List)
@@ -111,27 +111,10 @@ extension _Insights on _PageState {
   Future<void> _askQuestion({bool details = false}) async {
     final text = input.text.trim();
     if (text.isEmpty) return;
-    final voice = text.contains('只看数字') || text.contains('只说数字')
-        ? Voice.numbers
-        : RegExp('别调侃|停止调侃|少调侃|别开玩笑').hasMatch(text)
-        ? Voice.calm
-        : null;
-    if (voice != null) {
-      final c = Consent.load(
-        dialog.consent.toMap(book.version),
-        dialog.consent.recipient,
-      )..voice = voice;
-      await _savePreferences(c);
-      if (mounted && dialog.consent.voice == voice) {
-        input.clear();
-        _update(() {
-          notice = '表达方式 · ${voice.label}';
-        });
-      }
-      return;
-    }
+    final turn = parseTurn(text);
     if (details) {
-      final answer = dialog.local(analysis, text);
+      dialog.resume(analysis);
+      final answer = dialog.local(analysis, turn.question);
       if (!dialog.allowed ||
           !analysis.now.ready ||
           answer.group == null ||
@@ -146,6 +129,12 @@ extension _Insights on _PageState {
       }
     }
     await _request(PurposeOfRequest.followUp, question: text, details: details);
+    if (mounted &&
+        turn.voice != null &&
+        notice == null &&
+        dialog.voiceFor(analysis) == turn.voice) {
+      _update(() => notice = '表达方式 · ${turn.voice!.label}');
+    }
   }
 
   Future<void> _savePreferences(Consent c) async {
@@ -204,7 +193,7 @@ extension _Insights on _PageState {
               ),
               const Text('明细须逐次预览授权。不会发送原文件、姓名、订单号、商家、备注或原始问题。'),
               const Divider(height: 32),
-              const Text('大肥鱼的表达方式'),
+              const Text('大肥鱼的默认表达方式'),
               Wrap(
                 spacing: 6,
                 children: [
@@ -403,8 +392,44 @@ extension _Insights on _PageState {
     ];
   }
 
+  Widget _demoPrompt(Analysis a, Iterable<Map<String, dynamic>> turns) {
+    const prompts = [
+      '11 月日常开销里，外卖花了多少？',
+      '那食堂呢？别调侃我，直接说数字。',
+      '下月日常开销想少 100 元，奶茶不动。',
+      '只把外卖换成食堂，最多换 10 次。',
+    ];
+    if (!a.daily || a.platform != null || !a.now.ready) {
+      return const Text('演示使用核对完整的合并账单，请选择「日常消费」。');
+    }
+    var step = 0;
+    for (final turn in turns.toList().reversed) {
+      if (turn['version'] == book.version &&
+          turn['question'] == prompts[step]) {
+        step++;
+      }
+      if (step == prompts.length) {
+        return const Text('试算完成 · 点下方明细可回查依据', style: TextStyle(color: _sea));
+      }
+    }
+    return FilledButton.tonalIcon(
+      icon: const Icon(Icons.chat_outlined, size: 18),
+      onPressed: dialog.waiting
+          ? null
+          : () => _request(PurposeOfRequest.followUp, question: prompts[step]),
+      label: Text('提问 ${step + 1}/4　${prompts[step]}'),
+    );
+  }
+
   Widget _analysisBody(Analysis a) {
     final history = dialog.records(a).reversed;
+    final turns = history.where(
+      (r) => r['type'] == 'follow_up' || r['type'] == 'new_chat',
+    );
+    final active = turns.takeWhile((r) => r['type'] != 'new_chat');
+    final older = turns
+        .skip(active.length)
+        .where((r) => r['type'] == 'follow_up');
     final brief = history.where((r) => r['type'] == 'brief').firstOrNull;
     final deep = history.where((r) => r['type'] == 'deep').firstOrNull;
     return Column(
@@ -481,7 +506,8 @@ extension _Insights on _PageState {
                         height: 1.5,
                       ),
                     ),
-                    if (a.current.count > 0) _ref(a.current.evidence(a.basis)),
+                    if (a.current.count > 0 && !(widget.demo && chat))
+                      _ref(a.current.evidence(a.basis)),
                   ],
                 ),
               ),
@@ -537,31 +563,68 @@ extension _Insights on _PageState {
                     ],
                   ),
               ] else ...[
-                Text('专属对话 · ${dialog.consent.voice.label} · 仅保存在本机'),
                 Wrap(
-                  spacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    for (final q in [
-                      '钱花在哪里？',
-                      '外卖比上月少花多少？',
-                      '有哪些固定支出？',
-                      '查看收支平衡',
-                    ])
-                      ActionChip(
-                        label: Text(q),
-                        onPressed: () {
-                          input.text = q;
-                        },
-                      ),
+                    Text('专属对话 · ${dialog.voiceFor(a).label} · 仅保存在本机'),
+                    TextButton.icon(
+                      icon: const Icon(Icons.add_comment_outlined, size: 18),
+                      label: const Text('开启新对话'),
+                      onPressed: dialog.waiting || busy || active.isEmpty
+                          ? null
+                          : () => _run(() async {
+                              await dialog.startNew(a);
+                              if (!mounted) return;
+                              input.clear();
+                              visibleTurns = 12;
+                              notice = '已开启新对话，之前的对话仍可回看。';
+                            }),
+                    ),
                   ],
                 ),
-                for (final r in history.take(visibleTurns)) _turn(a, r),
-                if (history.length > visibleTurns)
+                if (widget.demo)
+                  _demoPrompt(a, active)
+                else
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final q in [
+                        '钱花在哪里？',
+                        '最近是不是花钱有点猛？',
+                        '外卖比上月少花多少？',
+                        '有哪些固定支出？',
+                        '查看收支平衡',
+                      ])
+                        ActionChip(
+                          label: Text(q),
+                          onPressed: () {
+                            input.text = q;
+                          },
+                        ),
+                    ],
+                  ),
+                for (final r in active.take(visibleTurns)) _turn(a, r),
+                if (active.length > visibleTurns)
                   TextButton(
                     onPressed: () => _update(() {
                       visibleTurns += 12;
                     }),
                     child: const Text('查看更早对话'),
+                  ),
+                if (older.isNotEmpty)
+                  ExpansionTile(
+                    key: PageStorageKey('previous-${a.scope}-${older.length}'),
+                    title: const Text('以前的对话'),
+                    subtitle: const Text('仅供回看，不用于当前追问'),
+                    children: [
+                      for (final r in older.take(visibleTurns)) _turn(a, r),
+                      if (older.length > visibleTurns)
+                        TextButton(
+                          onPressed: () => _update(() => visibleTurns += 12),
+                          child: const Text('查看更多历史'),
+                        ),
+                    ],
                   ),
               ],
             ],

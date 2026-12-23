@@ -10,9 +10,14 @@ import sys
 import unittest
 from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins"))
+from astrbot_plugin_shihai.mind.state import MindState
+from astrbot_plugin_shihai_guard.guard.persona import style_params
+import zhizhang_core as core
 import zhizhang_service as service
 
 CONFIG = ("https://model.invalid/v1", "test-key", "test-model")
@@ -32,6 +37,71 @@ def payload(**changes):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_core_style_is_local_and_user_voice_wins(self):
+        state = MindState("unused")
+        state.last_ego = {"private-marker": "private-marker"}
+        state.psi.update(A=0.1, E=0.9)
+        expression = Mock(side_effect=lambda: core.expression_for(state, style_params))
+        model = Mock(return_value=ANSWER)
+        first = service.analyze(payload(), model, expression)
+        self.assertEqual(first["style"], "focus")
+        state.e["sad"] = .8
+        second = service.analyze(payload(), model, expression)
+        self.assertEqual(second["style"], "gentle")
+        self.assertEqual(first["refs"], second["refs"])
+        self.assertEqual(model.call_args_list[0], model.call_args_list[1])
+        self.assertNotIn("private-marker", str(model.call_args_list))
+        state.e["sad"] = 0
+        state.psi["A"] = 1
+        self.assertEqual(service.analyze(payload(), model, expression)["style"], "gentle")
+        self.assertEqual(service.analyze(payload(voice="numbers"), model, expression)["style"], "plain")
+        self.assertEqual(expression.call_count, 3)
+        state.psi["A"] = float("nan")
+        with self.assertRaises(ValueError):
+            core.expression_for(state, style_params)
+
+    @patch.object(core, "start_if_verified")
+    def test_owner_bridge_disabled_by_default_and_reuses_core_budget(self, start):
+        budget = Mock(HOST="api.deepseek.com", MODEL="deepseek-v4-pro", LIMIT=4800000)
+        budget.credential.return_value = "synthetic"
+        engine = SimpleNamespace(state=MindState("unused"))
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(core.start_for_owner(engine, style_params, budget))
+            budget.credential.assert_not_called()
+            os.environ["ZHIZHANG_VERIFIED"] = "1"
+            budget.used.return_value = budget.LIMIT
+            with self.assertRaises(ValueError):
+                core.start_for_owner(engine, style_params, budget)
+            start.assert_not_called()
+            budget.used.return_value = 100
+            core.start_for_owner(engine, style_params, budget)
+            self.assertIs(start.call_args.kwargs["budget"], budget)
+            self.assertEqual(start.call_args.args[0](), ("https://api.deepseek.com", "synthetic", budget.MODEL))
+            self.assertEqual(start.call_args.kwargs["expression"](), "gentle")
+
+    @patch.object(service, "build_opener")
+    def test_budget_before_request_and_usage_settlement(self, opener):
+        budget = Mock(HOST="model.invalid/v1", MODEL="test-model")
+        approved = (*CONFIG, "test")
+        budget.reserve.side_effect = ValueError()
+        with self.assertRaises(ValueError):
+            service.provider(approved, [], budget=budget)
+        opener.assert_not_called()
+        budget.reserve.side_effect = None
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.status = 200
+        usage = {"prompt_tokens": 20, "completion_tokens": 12}
+        response.read.return_value = json.dumps({
+            "usage": usage, "choices": [{"finish_reason": "stop", "message": {"content": ANSWER}}]
+        }).encode()
+        self.assertEqual(service.provider(approved, [], budget=budget), ANSWER)
+        budget.settle.assert_called_once_with(budget.reserve.return_value, usage)
+        opener.return_value.open.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            service.provider(approved, [], budget=budget)
+        self.assertEqual(opener.return_value.open.call_count, 2)
+        self.assertEqual(budget.settle.call_count, 1)
+
     def test_stateless(self):
         model = Mock(return_value='{"refs":["M0"],"style":"plain","insight":"period"}')
         data = payload(rows=[{"category": "food", "period": 2, "band": 2}])

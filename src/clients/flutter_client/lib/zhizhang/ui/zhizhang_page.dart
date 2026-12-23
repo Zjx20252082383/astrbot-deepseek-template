@@ -37,11 +37,13 @@ class ZhizhangPage extends StatefulWidget {
   const ZhizhangPage({
     super.key,
     this.open = openLocalBills,
+    this.demo = false,
     this.analysisClient,
     this.pick = selectBill,
   });
   final Future<BillRepository> Function() open;
   final BillPicker pick;
+  final bool demo;
   final AnalysisClient? analysisClient;
   @override
   State<ZhizhangPage> createState() => _PageState();
@@ -134,7 +136,7 @@ class _PageState extends State<ZhizhangPage> {
   bool get android =>
       !kIsWeb &&
       defaultTargetPlatform == TargetPlatform.android &&
-      widget.open == openLocalBills;
+      (widget.open == openLocalBills || widget.demo);
   bool protected = false;
   Analysis get analysis {
     final old = snapshot;
@@ -171,6 +173,7 @@ class _PageState extends State<ZhizhangPage> {
       }
       _book = opened;
       dialog = Conversation(book, widget.analysisClient);
+      if (widget.demo) analyzing = chat = daily = true;
       setState(_refresh);
     } catch (_) {
       if (mounted) setState(() => failed = true);
@@ -267,6 +270,7 @@ class _PageState extends State<ZhizhangPage> {
   Future<T?> _route<T>(Widget child) =>
       Navigator.push<T>(context, MaterialPageRoute(builder: (_) => child));
   Future<void> _import() async {
+    if (widget.demo) return;
     bool newContent = false;
     final name = await _route<String>(
       _Account(account, batches.values.map((b) => b.account).toSet()),
@@ -402,7 +406,7 @@ class _PageState extends State<ZhizhangPage> {
                 onPressed: busy ? null : _preferences,
                 icon: const Icon(Icons.shield_outlined),
               ),
-            if (filter == null && !analyzing) ...[
+            if (filter == null && !analyzing && !widget.demo) ...[
               IconButton(
                 tooltip: '导入账单',
                 onPressed: busy ? null : _import,
@@ -440,6 +444,8 @@ class _PageState extends State<ZhizhangPage> {
               child: Column(
                 children: [
                   if (busy) const LinearProgressIndicator(),
+                  if (widget.demo)
+                    const Text('合成账本 · 离线演示', style: TextStyle(color: _sea)),
                   if (notice != null)
                     Material(
                       color: const Color(0xffe2eafa),

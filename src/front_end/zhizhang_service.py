@@ -109,7 +109,7 @@ def validate_explanation(data, answer):
         check(insight in {"average", "pace"})
 
 
-def analyze(data, model):
+def analyze(data, model, expression=None):
     validate(data)
     with _lock:
         now = time.monotonic()
@@ -126,6 +126,13 @@ def analyze(data, model):
         check(set(answer) == {"intent"} and answer["intent"] in INTENTS)
     else:
         validate_explanation(data, answer)
+        # The core sees no request or response. Its local expression choice is
+        # applied after validation, never added to the upstream model prompt.
+        if expression is not None and data["voice"] == "friendly":
+            style = expression()
+            if style is not None:
+                check(style in {"gentle", "focus", "plain"})
+                answer["style"] = style
     return {"request_id": data["request_id"], "version": data["version"], **answer}
 
 
@@ -146,22 +153,34 @@ def approved_config(config):
     return base, key, model, retention
 
 
-def provider(approved, messages):
+def provider(approved, messages, *, budget=None):
     base, key, model, _ = approved
     payload = {"model": model, "messages": messages, "max_tokens": 300, "temperature": 0.2,
                "stream": False}
-    req = Request(base + "/chat/completions", json.dumps(payload).encode(),
+    if budget is not None:
+        check(base == "https://" + budget.HOST and model == budget.MODEL)
+        payload["thinking"] = {"type": "disabled"}
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    check(len(body) <= 16000)
+    req = Request(base + "/chat/completions", body,
                   {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    if budget is not None:
+        # Same micro-CNY ceiling and reservation policy as the local text core.
+        # Keep the reservation on timeout or missing usage. Never retry.
+        row = budget.reserve((len(body) + 2048) * 9 + payload["max_tokens"] * 27 + 1000)
     with build_opener(NoRedirect).open(req, timeout=15) as response:
         check(response.status == 200)
         body = response.read(32769)
         check(len(body) <= 32768)
-        choice = json.loads(body)["choices"][0]
+        result = json.loads(body)
+        if budget is not None:
+            budget.settle(row, result.get("usage") or {})
+        choice = result["choices"][0]
         check(choice.get("finish_reason") == "stop" and not choice["message"].get("tool_calls"))
         return choice["message"]["content"]
 
 
-def handle(handler, config):
+def handle(handler, config, *, expression=None, budget=None):
     # Never use the dashboard's private-network bypass or its cookie-setting response.
     status, result = 403, {"error": "denied"}
     handler.close_connection = True
@@ -185,7 +204,8 @@ def handle(handler, config):
             data = json.loads(handler.rfile.read(length))
             validate(data)
             status, result = 502, {"error": "unavailable"}
-            result = analyze(data, lambda messages: provider(approved, messages))
+            result = analyze(data, lambda messages: provider(approved, messages, budget=budget),
+                             expression=expression)
             status = 200
     except Exception:
         pass  # Do not log provider exceptions, bodies, credentials or raw questions.
@@ -198,7 +218,7 @@ def handle(handler, config):
     handler.wfile.write(body)
 
 
-def start_if_verified(config):
+def start_if_verified(config, *, expression=None, budget=None):
     """Optional dedicated TLS listener. Never enable for an ordinary LAN deployment."""
     if os.environ.get("ZHIZHANG_VERIFIED") != "1":
         return
@@ -211,7 +231,7 @@ def start_if_verified(config):
             pass
 
         def do_POST(self):
-            handle(self, config)
+            handle(self, config, expression=expression, budget=budget)
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2

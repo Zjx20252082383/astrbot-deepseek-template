@@ -8,7 +8,10 @@ import 'repository.dart';
 
 const _channel = MethodChannel('shihai/zhizhang');
 
-Future<BillRepository> openLocalBills() async {
+Future<BillRepository> openLocalBills() => _open('');
+Future<BillRepository> openDemoBills() => _open('.synthetic');
+
+Future<BillRepository> _open(String suffix) async {
   final config = (await _channel.invokeMapMethod<String, dynamic>('storage'))!;
   final bytes = config['key'] as Uint8List;
   final key = SecretKey(Uint8List.fromList(bytes));
@@ -18,7 +21,7 @@ Future<BillRepository> openLocalBills() async {
     // Android 引擎可能返回只读视图，仅可写的通道缓冲区能就地清零。
   }
   return BillRepository.open(
-    path: config['path'] as String,
+    path: (config['path'] as String) + suffix,
     key: key,
     factory: databaseFactory,
   );
