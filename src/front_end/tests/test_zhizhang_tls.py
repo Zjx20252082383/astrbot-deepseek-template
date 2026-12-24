@@ -49,8 +49,22 @@ class LoopbackTests(unittest.TestCase):
                 if query["type"] == "consult":
                     answer = dict(action="review", focus="all", goal=None, limit=None,
                                   protect=[], method="auto", comment="每餐看着不贵，合起来再看。[food.sum]。")
-                result = {"choices": [{"finish_reason": "stop",
-                                       "message": {"content": json.dumps(answer)}}]}
+                content = json.dumps(answer)
+                finish = "stop"
+                if query.get("format") == "dialogue":
+                    content = json.dumps({"history": "private-marker"} if query["question"] == "结构异常"
+                                         else {"parts": [{"stat": "remaining"},
+                                                         {"text": "不用再比价。", "depends": [0]}],
+                                               "history": "private-marker"})
+                if query.get("format") == "guided":
+                    if query["question"] == "还有什么办法":
+                        content = "private-marker"
+                    elif query["question"] == "怎样调整":
+                        answer["comment"] = "每笔记下外卖实付价，下次对比选低价。[food.sum]。"
+                        content = json.dumps(answer)
+                    else:
+                        finish = "length"
+                result = {"choices": [{"finish_reason": finish, "message": {"content": content}}]}
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(result).encode())
@@ -91,14 +105,14 @@ class LoopbackTests(unittest.TestCase):
                                     env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertEqual(logs.getvalue(), "")
-            self.assertEqual(len(calls), 5)
+            self.assertEqual(len(calls), 10)
             for i, (path, data) in enumerate(calls):
                 self.assertEqual(path, "/v1/chat/completions")
                 self.assertEqual(data["model"], "synthetic")
                 self.assertEqual([m["role"] for m in data["messages"]], ["system", "user"])
                 query = json.loads(data["messages"][1]["content"])
-                if i == 4:
-                    self.assertEqual(query["format"], "grounded")
+                if i >= 4:
+                    self.assertEqual(query["format"], "grounded" if i == 4 else "guided" if i < 8 else "dialogue")
                     self.assertEqual(data["max_tokens"], 650)
                     self.assertIn(service.EXPRESSION_CUES["gentle"], data["messages"][0]["content"])
                     self.assertNotIn("history", query)

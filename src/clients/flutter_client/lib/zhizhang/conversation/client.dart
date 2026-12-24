@@ -1,6 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 
+enum AnalysisFailure implements Exception {
+  upstream('上游服务异常'),
+  modelFormat('模型回复格式异常'),
+  structure('服务端回复结构异常'),
+  validation('服务端回复未通过校验');
+
+  const AnalysisFailure(this.label);
+  final String label;
+}
+
 abstract interface class AnalysisClient {
   String get recipient;
   Future<Map<String, dynamic>> send(String body);
@@ -79,7 +89,7 @@ class ProtectedClient implements AnalysisClient {
       }
       req.add(bytes);
       final res = await req.close().timeout(const Duration(seconds: 20));
-      if (res.statusCode != 200 ||
+      if ((res.statusCode != 200 && res.statusCode != 502) ||
           res.headers.contentType?.mimeType != 'application/json' ||
           res.headers.value(HttpHeaders.cacheControlHeader) != 'no-store') {
         throw StateError('服务不可用');
@@ -89,7 +99,24 @@ class ProtectedClient implements AnalysisClient {
         if (output.length + chunk.length > 32768) throw const FormatException();
         output.addAll(chunk);
       }
-      return jsonDecode(utf8.decode(output)) as Map<String, dynamic>;
+      final response = jsonDecode(utf8.decode(output)) as Map<String, dynamic>;
+      if (res.statusCode == 502) {
+        final requestId = jsonDecode(body)['request_id'];
+        if (requestId != null && response['request_id'] == requestId) {
+          switch (response['error']) {
+            case 'upstream':
+              throw AnalysisFailure.upstream;
+            case 'model_format':
+              throw AnalysisFailure.modelFormat;
+            case 'dialogue_structure':
+              throw AnalysisFailure.structure;
+            case 'consult_validation':
+              throw AnalysisFailure.validation;
+          }
+        }
+        throw StateError('服务不可用');
+      }
+      return response;
     } finally {
       client.close(force: true);
     }

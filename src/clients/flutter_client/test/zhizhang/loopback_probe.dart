@@ -103,4 +103,69 @@ Future<void> main(List<String> args) async {
       review['comment'] != '每餐看着不贵，合起来再看。[food.sum]。') {
     throw StateError('Invalid consultation response');
   }
+  for (final item in {
+    '还有什么办法': AnalysisFailure.modelFormat,
+    '怎样调整': AnalysisFailure.validation,
+    '还能怎么省钱': AnalysisFailure.upstream,
+  }.entries) {
+    try {
+      await target.send(
+        jsonEncode({
+          ...consult,
+          'request_id': jsonDecode(body('brief'))['request_id'],
+          'format': 'guided',
+          'question': item.key,
+          'constraints': {
+            'keep': ['外卖'],
+            'rejected': ['price', 'track'],
+          },
+        }),
+      );
+      throw StateError('Expected a redacted error');
+    } on AnalysisFailure catch (error) {
+      if (error != item.value) throw StateError('Unexpected diagnostic');
+    }
+  }
+
+  final dialogue = {
+    ...consult,
+    'request_id': jsonDecode(body('brief'))['request_id'],
+    'format': 'dialogue',
+    'question': '那还有别的办法吗？',
+    'metrics': [
+      {'code': 'food', 'amount': 72000, 'count': 35},
+      {'code': 'dinner', 'amount': 6000, 'count': 1},
+      {'code': 'shopping', 'amount': 42000, 'count': 1},
+      {'code': 'living', 'amount': 30000, 'count': 1},
+    ],
+    'constraints': {
+      'protected': {'shopping': 'all', 'living': 'all'},
+      'keep': ['外卖', '奶茶'],
+      'rejected': ['price', 'track', 'meal'],
+      'exceptions': {'meal': '周末'},
+    },
+  };
+  final free = await target.send(jsonEncode(dialogue));
+  if (free['request_id'] != dialogue['request_id'] ||
+      free['version'] != dialogue['version'] ||
+      free['parts'][0]['text'] != '[remaining]。' ||
+      free['parts'][1]['text'] != '不用再比价。' ||
+      free['parts'][1]['depends'].single != 0 ||
+      free.containsKey('history')) {
+    throw StateError('Unexpected dialogue payload');
+  }
+  try {
+    await target.send(
+      jsonEncode({
+        ...dialogue,
+        'request_id': jsonDecode(body('brief'))['request_id'],
+        'question': '结构异常',
+      }),
+    );
+    throw StateError('Invalid reply accepted');
+  } on AnalysisFailure catch (error) {
+    if (error != AnalysisFailure.structure) {
+      throw StateError('Wrong failure stage');
+    }
+  }
 }

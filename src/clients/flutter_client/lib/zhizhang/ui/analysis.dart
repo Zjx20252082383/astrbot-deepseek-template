@@ -1,7 +1,11 @@
 part of 'zhizhang_page.dart';
 
 extension _Insights on _PageState {
-  Future<bool> _previewAnalysis(Analysis a, String who, String body) async {
+  Future<SendChoice> _previewAnalysis(
+    Analysis a,
+    String who,
+    String body,
+  ) async {
     final data = jsonDecode(body) as Map<String, dynamic>;
     final rows = data['rows'] as List?;
     final terms = data['terms'] as List?;
@@ -20,102 +24,134 @@ extension _Insights on _PageState {
       'current' => '本月$topic',
       _ => Category.values.byName(code).label,
     };
-    return await showDialog<bool>(
+    var remember = false;
+    return await showDialog<SendChoice>(
           context: context,
-          builder: (ctx) => AlertDialog(
-            scrollable: true,
-            title: Text(
-              consulting
-                  ? '确认本次问题与汇总'
-                  : rows != null
-                  ? '单次脱敏明细'
-                  : terms != null
-                  ? '确认发送关键词'
-                  : '确认发送汇总',
-            ),
-            content: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('用于$purpose。取消后仍可查看本地统计。'),
-                const SizedBox(height: 12),
-                Text('发给谁', style: Theme.of(ctx).textTheme.titleSmall),
-                Text(who),
-                const SizedBox(height: 12),
-                Text('本次发送', style: Theme.of(ctx).textTheme.titleSmall),
-                if (consulting) ...[
-                  Text('问题“${data['question']}”'),
-                  if (data['format'] == 'guided' && data['voice'] == 'friendly')
-                    const Text(
-                      '本机根据大肥鱼的人格和心智选择表达提示（如温和、直接或简洁）给模型，不发送人设原文或心智数值。',
-                    ),
-                  const Text('请先检查问题中没有真实姓名、商家或其他私人信息。取消后可改写。'),
-                  if (data['topic'] != 'all') Text('上轮话题 · ${data['topic']}'),
-                  if (limits?['lastIdea'] != null)
-                    Text('上轮建议方向 · ${adviceLabels[limits!['lastIdea']]}'),
-                  if (limits?['keepQuality'] == true) const Text('保留生活质量与便利性'),
-                  if (limits?['rejected'] != null)
-                    Text(
-                      '这次避开 · ${(limits!['rejected'] as List).map((k) => adviceLabels[k]).join("、")}',
-                    ),
-                  if (limits?['goal'] != null)
-                    Text('原目标 · 少花 ${yuan(limits!['goal'])}'),
-                  if (limits?['limit'] != null)
-                    Text('原换餐上限 · ${limits!['limit']} 次'),
-                  if (limits?['keep']?.isNotEmpty == true)
-                    Text('保留 · ${limits!['keep'].join("、")}'),
-                  if (limits?['method'] != null)
-                    Text('原可调范围 · ${_methodLabel(limits!['method'])}'),
-                  if (limits?['option'] != null)
-                    Text('上轮试算 · ${_methodLabel(limits!['option'])}'),
-                  if (limits?['pendingShop'] == true) const Text('待确认是否考虑购物'),
-                  if (limits?['pendingPrice'] == true)
-                    const Text('待确认是否降低剩余外卖均价'),
-                  if (limits?['priceChoice'] != null)
-                    Text(limits!['priceChoice'] ? '愿意降低剩余外卖均价' : '不接受降低剩余外卖均价'),
-                  const Text('以下为分类汇总，外卖、食堂和奶茶已计入餐饮。'),
-                ],
-                Text(
-                  '${_month(a.now.month)} · ${_platform(a.platform)} · ${a.basis} · ${Voice.values.byName(data["voice"]).label}',
-                ),
-                if (terms != null) Text('关键词“${terms.join("、")}”。不发送消费金额。'),
-                for (final metric in data['metrics'] as List)
-                  Text(
-                    '${label(metric["code"])} · ${metric["count"]} 笔 · ${yuan(metric["amount"])}',
-                  ),
-                if (rows != null) ...[
-                  const SizedBox(height: 8),
-                  Text('另发 ${rows.length} 笔的类别、时段和金额区间。只允许这一次。'),
-                  for (final row in rows)
-                    Text(
-                      '${label(row["category"])} · ${row["period"] * 6}–${row["period"] * 6 + 6} 时 · ${row["band"] * 10} 至不足 ${row["band"] * 10 + 10} 元',
-                    ),
-                ],
-                const SizedBox(height: 12),
-                Text(
-                  consulting ? '仅本次使用以上信息，不附历史聊天或交易明细。' : '不发送问题原文、商家、备注或订单号。',
-                ),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: const Text('查看完整发送内容'),
-                  children: [
-                    Text(const JsonEncoder.withIndent('  ').convert(data)),
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, change) => AlertDialog(
+              scrollable: true,
+              title: Text(
+                consulting
+                    ? '确认本次问题与汇总'
+                    : rows != null
+                    ? '单次脱敏明细'
+                    : terms != null
+                    ? '确认发送关键词'
+                    : '确认发送汇总',
+              ),
+              content: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('用于$purpose。取消后仍可查看本地统计。'),
+                  const SizedBox(height: 12),
+                  Text('发给谁', style: Theme.of(ctx).textTheme.titleSmall),
+                  Text(who),
+                  const SizedBox(height: 12),
+                  Text('本次发送', style: Theme.of(ctx).textTheme.titleSmall),
+                  if (consulting) ...[
+                    Text('问题“${data['question']}”'),
+                    if (data['format'] == 'dialogue' &&
+                        data['voice'] == 'friendly')
+                      const Text(
+                        '本机根据大肥鱼的人格和心智选择表达提示（如温和、直接或简洁）给模型，不发送人设原文或心智数值。',
+                      ),
+                    const Text('请先检查问题中没有真实姓名、商家或其他私人信息。取消后可改写。'),
+                    if (data['topic'] != 'all') Text('上轮话题 · ${data['topic']}'),
+                    if (limits?['keepQuality'] == true)
+                      const Text('保留生活质量与便利性'),
+                    if (limits?['rejected'] != null)
+                      Text(
+                        '这次避开 · ${(limits!['rejected'] as List).map((k) => adviceLabels[k]).join("、")}',
+                      ),
+                    if (limits?['goal'] != null)
+                      Text('原目标 · 少花 ${yuan(limits!['goal'])}'),
+                    if (limits?['limit'] != null)
+                      Text('原换餐上限 · ${limits!['limit']} 次'),
+                    if (limits?['keep']?.isNotEmpty == true)
+                      Text('保留 · ${limits!['keep'].join("、")}'),
+                    for (final entry
+                        in (limits?['protected'] as Map? ?? {}).entries)
+                      Text(
+                        '${consultationLabel(entry.key)} · ${entry.value == "all" ? "本月记录全部保留" : "部分金额或记录保留"}',
+                      ),
+                    for (final entry
+                        in (limits?['exceptions'] as Map? ?? {}).entries)
+                      Text('${adviceLabels[entry.key]}仅在${entry.value}可考虑'),
+                    if (limits?['asked'] != null)
+                      Text('待说明用途 · ${consultationLabel(limits!["asked"])}'),
+                    if (limits?['method'] != null)
+                      Text('原可调范围 · ${_methodLabel(limits!['method'])}'),
+                    if (limits?['option'] != null)
+                      Text('上轮试算 · ${_methodLabel(limits!['option'])}'),
+                    if (limits?['pendingShop'] == true) const Text('待确认是否考虑购物'),
+                    if (limits?['pendingPrice'] == true)
+                      const Text('待确认是否降低剩余外卖均价'),
+                    if (limits?['priceChoice'] != null)
+                      Text(
+                        limits!['priceChoice'] ? '愿意降低剩余外卖均价' : '不接受降低剩余外卖均价',
+                      ),
+                    const Text('以下为本机已知条件和汇总。外卖、食堂、奶茶和聚餐已计入餐饮。'),
                   ],
+                  Text(
+                    '${_month(a.now.month)} · ${_platform(a.platform)} · ${a.basis} · ${Voice.values.byName(data["voice"]).label}',
+                  ),
+                  if (terms != null) Text('关键词“${terms.join("、")}”。不发送消费金额。'),
+                  for (final metric in data['metrics'] as List)
+                    Text(
+                      '${label(metric["code"])} · ${metric["count"]} 笔 · ${yuan(metric["amount"])}',
+                    ),
+                  if (rows != null) ...[
+                    const SizedBox(height: 8),
+                    Text('另发 ${rows.length} 笔的类别、时段和金额区间。只允许这一次。'),
+                    for (final row in rows)
+                      Text(
+                        '${label(row["category"])} · ${row["period"] * 6}–${row["period"] * 6 + 6} 时 · ${row["band"] * 10} 至不足 ${row["band"] * 10 + 10} 元',
+                      ),
+                  ],
+                  const SizedBox(height: 12),
+                  Text(
+                    consulting
+                        ? '仅本次使用以上信息，不附历史聊天或交易明细。'
+                        : '不发送问题原文、商家、备注或订单号。',
+                  ),
+                  if (consulting)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('默认允许，下次不再询问'),
+                      subtitle: const Text(
+                        '仅限本机合成账本同一范围、同一接收方的主动咨询。重启和开启新对话后仍有效。可在分析与隐私中撤销。明细仍须逐次确认，不写入共享记忆。',
+                      ),
+                      value: remember,
+                      onChanged: (v) => change(() => remember = v == true),
+                    ),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('查看完整发送内容'),
+                    children: [
+                      Text(const JsonEncoder.withIndent('  ').convert(data)),
+                    ],
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, SendChoice.cancel),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(
+                    ctx,
+                    remember ? SendChoice.remember : SendChoice.once,
+                  ),
+                  child: Text(
+                    remember || rows == null && !consulting ? '确认发送' : '仅允许本次',
+                  ),
                 ),
               ],
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(rows == null && !consulting ? '确认发送' : '仅允许本次'),
-              ),
-            ],
           ),
         ) ??
-        false;
+        SendChoice.cancel;
   }
 
   String _methodLabel(String code) => switch (code) {
@@ -140,7 +176,15 @@ extension _Insights on _PageState {
         question: question,
         details: details,
         manual: manual,
-        preview: (who, body) => _previewAnalysis(a, who, body),
+        choose: (who, body) async {
+          final choice = await _previewAnalysis(a, who, body);
+          return mounted && input.text.trim() == question
+              ? choice
+              : SendChoice.cancel;
+        },
+        preview: (who, body) async =>
+            await _previewAnalysis(a, who, body) == SendChoice.once &&
+            (!manual || input.text.trim() == question),
       );
       _update(() {
         notice = null;
@@ -193,9 +237,13 @@ extension _Insights on _PageState {
     }
   }
 
-  Future<void> _savePreferences(Consent c) async {
+  Future<void> _savePreferences(Consent c, {bool? remember}) async {
     try {
-      await dialog.configure(c);
+      await dialog.configure(
+        c,
+        scope: widget.demo && month != null ? analysis : null,
+        remember: remember,
+      );
       snapshot = null;
       if (mounted) {
         _update(() {
@@ -220,6 +268,7 @@ extension _Insights on _PageState {
     }
     final who = dialog.consent.recipient;
     final c = Consent.load(dialog.consent.toMap(book.version), who);
+    var remember = widget.demo && month != null && dialog.remembered(analysis);
     final result = await _route<String>(
       StatefulBuilder(
         builder: (context, change) => Scaffold(
@@ -245,14 +294,38 @@ extension _Insights on _PageState {
                 value: c.enabled,
                 onChanged: who.isEmpty
                     ? null
-                    : (v) => change(() => c.enabled = v),
+                    : (v) => change(() {
+                        c.enabled = v;
+                        if (!v) remember = false;
+                      }),
               ),
               Text(
                 widget.demo
-                    ? '明细和自由咨询须逐次授权。咨询会预览本轮问题和汇总，请勿输入私人信息。不会附带原账单或历史对话。'
+                    ? '明细须逐次授权。自由咨询只发当前问题、必要条件和分类汇总，不附原账单或历史对话。请勿输入私人信息。'
                     : '明细须逐次预览授权。不会发送原文件、姓名、订单号、商家、备注或原始问题。',
               ),
               const Divider(height: 32),
+              if (widget.demo && month != null && c.enabled) ...[
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('AI 对话授权方式'),
+                  subtitle: Text(remember ? '默认允许，不再询问' : '每次发送前询问'),
+                  value: remember,
+                  onChanged: (v) async {
+                    if (v &&
+                        !await _ask(
+                          context,
+                          '允许同范围的后续咨询',
+                          '接收方 · $who\n仅限本机合成账本 ${_month(analysis.now.month)} · ${_platform(analysis.platform)} · ${analysis.basis}。主动提问时发送当前问题、话题、表达方式、有效条件和分类金额、笔数。重启和新对话后仍有效。明细另行确认，长期记忆关闭。保存设置后生效。',
+                          action: '确认允许',
+                        )) {
+                      return;
+                    }
+                    if (context.mounted) change(() => remember = v);
+                  },
+                ),
+                const Divider(height: 32),
+              ],
               const Text('大肥鱼的默认表达方式'),
               Wrap(
                 spacing: 6,
@@ -357,7 +430,7 @@ extension _Insights on _PageState {
       });
     } else {
       if (result == 'revoke') c.enabled = false;
-      await _savePreferences(c);
+      await _savePreferences(c, remember: widget.demo ? remember : null);
     }
   }
 
@@ -397,6 +470,42 @@ extension _Insights on _PageState {
       ],
     ),
   );
+  String _sourceLabel(Map<String, dynamic> record) {
+    final source = record['source'] as String;
+    final diagnostic = record['diagnostic'];
+    if (!widget.demo ||
+        diagnostic is! Map ||
+        !{'client', 'partial'}.contains(diagnostic['stage'])) {
+      return source;
+    }
+    const labels = {
+      'amount': '数字无法核实',
+      'reference': '依据无法核实',
+      'ref_list': '依据列表与本次汇总不符',
+      'ref_field': '统计字段无法核实',
+      'ref_target': '调整对象不在本次汇总内',
+      'ref_format': '正文引用格式有误',
+      'known_purpose': '重复询问已说明的用途',
+      'dependency': '依赖的内容无效',
+      'refusal': '与已拒绝的做法冲突',
+      'protected': '涉及保留支出',
+      'fact': '缺少事实依据',
+      'receipt': '操作未确认',
+      'privacy': '隐私限制',
+      'structure': '回复格式异常',
+      'protocol': '请求与回复不匹配',
+      'incomplete': '本机补充了未答部分',
+    };
+    final codes = diagnostic['reason'];
+    if (codes is! String) return source;
+    final reasons = codes
+        .split(',')
+        .map((c) => labels[c])
+        .whereType<String>()
+        .toSet();
+    return reasons.isEmpty ? source : '$source · ${reasons.join("、")}';
+  }
+
   Widget _turn(Analysis a, Map<String, dynamic> record) {
     final stale = record['version'] != book.version;
     final message = record['message'] as String;
@@ -442,7 +551,7 @@ extension _Insights on _PageState {
                 ],
               ),
             Text(
-              stale ? '历史记录 · 数据已变化，请重新分析' : record['source'],
+              stale ? '历史记录 · 数据已变化，请重新分析' : _sourceLabel(record),
               style: TextStyle(
                 color: stale ? Colors.deepOrange : _sea,
                 fontSize: 12,
@@ -452,6 +561,18 @@ extension _Insights on _PageState {
               brief ? message.substring(a.summary.length + 1) : message,
               style: TextStyle(height: 1.55, color: stale ? Colors.grey : _ink),
             ),
+            if (record['sent'] != null)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('查看本轮发送内容'),
+                children: [
+                  Text(record['sent']['recipient']),
+                  Text(
+                    const JsonEncoder.withIndent('  ')
+                        .convert(jsonDecode(record['sent']['body'])),
+                  ),
+                ],
+              ),
             if (!stale)
               Wrap(
                 spacing: 6,

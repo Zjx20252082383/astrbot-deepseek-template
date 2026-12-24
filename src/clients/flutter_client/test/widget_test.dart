@@ -39,7 +39,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('http://192.168.1.20:6191'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'file:///tmp/a');
-    await tester.tap(find.text('打开控制台'));
+    await tester.tap(find.text('进入识海'));
     await tester.pumpAndSettle();
     expect(find.text('请输入有效的 HTTP 或 HTTPS 地址'), findsOneWidget);
   });

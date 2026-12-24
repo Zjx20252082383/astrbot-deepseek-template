@@ -9,7 +9,13 @@ import '../import/storage.dart';
 /// Separate revision and derived key. A ledger deletion watermark survives
 /// interruption between the ledger commit and the archive cleanup.
 class AnalysisArchive {
-  AnalysisArchive._(this._open);
+  AnalysisArchive._(this._open, this._path);
+  final String _path;
+  bool sameLedger(AnalysisArchive? other) => other?._path == _path;
+  int _generation = 0;
+  int get generation => _generation;
+  bool get open => !_closed;
+  int beginTurn() => ++_generation;
   final Future<EncryptedStore> Function() _open;
   EncryptedStore? _db;
   Future<void>? _tail;
@@ -26,7 +32,7 @@ class AnalysisArchive {
             info: utf8.encode('shihai/zhizhang/analysis/v1'),
           );
       return EncryptedStore.open(factory, '$path.analysis', derived);
-    });
+    }, path);
   }
   Future<void> _serial(Future<void> Function(EncryptedStore db) task) {
     if (_closed) throw StateError('会话已关闭');
@@ -45,15 +51,40 @@ class AnalysisArchive {
     return next;
   }
 
+  // This record lives in the per-owner, no-backup database. It is neither a
+  // conversation nor an exportable preference. Missing on all legacy installs.
+  String? _permission;
+  bool permits(String scope) => _permission == scope;
+  Future<void> authorize(String? scope, int version, bool Function() valid) =>
+      _serial((db) async {
+        if (!valid()) return;
+        final data = Map.of(db.records)..remove('consult_permission');
+        if (scope != null) {
+          data['consult_permission'] = jsonEncode({
+            'scope': scope,
+            'version': version,
+            'book': _path,
+          });
+        }
+        await db.write(data, db.revision);
+        if (scope != null && !valid()) {
+          data.remove('consult_permission');
+          await db.write(data, db.revision);
+        }
+        _load(data);
+      });
+
   Map<String, dynamic> settings = {};
   List<Map<String, dynamic>> history = [];
   static String id() =>
       base64Url.encode(List.generate(16, (_) => Random.secure().nextInt(256)));
   void _load(Map<String, String> data) {
+    final grant = jsonDecode(data['consult_permission'] ?? '{}');
+    _permission = grant['book'] == _path ? grant['scope'] : null;
     settings = jsonDecode(data['settings'] ?? '{}');
     history = [
       for (final entry in data.entries)
-        if (entry.key != 'settings')
+        if (entry.key != 'settings' && entry.key != 'consult_permission')
           jsonDecode(entry.value) as Map<String, dynamic>,
     ]..sort((a, b) => (a['time'] as int).compareTo(b['time']));
   }
@@ -61,6 +92,9 @@ class AnalysisArchive {
   Future<void> sync(Map<String, int> removed) => _serial((db) async {
     final data = Map.of(db.records);
     data.removeWhere((id, value) {
+      if (id == 'consult_permission') {
+        return (removed['*'] ?? 0) > jsonDecode(value)['version'];
+      }
       final record = jsonDecode(value);
       final version = record['version'] as int;
       if ((removed['*'] ?? 0) > version) return true;
@@ -93,6 +127,8 @@ class AnalysisArchive {
   });
   Future<void> clear() => _serial((db) async {
     final data = {
+      if (db.records.containsKey('consult_permission'))
+        'consult_permission': db.records['consult_permission']!,
       if (db.records.containsKey('settings'))
         'settings': db.records['settings']!,
     };
@@ -102,6 +138,8 @@ class AnalysisArchive {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _generation++;
+    _permission = null;
     if (_tail != null) await _tail;
     await _db?.close();
     history.clear();

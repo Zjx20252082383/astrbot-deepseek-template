@@ -37,6 +37,126 @@ def payload(**changes):
 
 
 class AnalysisTests(unittest.TestCase):
+    def dialogue(self, **changes):
+        data = payload(type="consult", format="dialogue", question="那还有别的办法吗？",
+                       constraints={"protected": {"shopping": "all", "living": "all"},
+                                    "keep": ["外卖", "奶茶"], "rejected": ["price", "track", "meal"],
+                                    "exceptions": {"meal": "周末"}},
+                       metrics=[{"code": "shopping", "amount": 42000, "count": 1},
+                                {"code": "living", "amount": 30000, "count": 1},
+                                {"code": "food", "amount": 72000, "count": 35},
+                                {"code": "delivery", "amount": 48000, "count": 20},
+                                {"code": "canteen", "amount": 12000, "count": 10},
+                                {"code": "tea", "amount": 6000, "count": 4},
+                                {"code": "dinner", "amount": 6000, "count": 1}])
+        del data["intent"]
+        return {**data, **changes}
+
+    def test_dialogue_open_expression_and_one_call(self):
+        for text in ("嗯，明白了。", "外卖共480元。", "时间也有价值。", "可以把常用物品放在门口，避免临时买重。"):
+            data = self.dialogue()
+            model = Mock(return_value=json.dumps({"comment": text, "extra": "private-marker"}))
+            cues = service.ExpressionSource(lambda: ("gentle", ["brief", "private-marker"]))
+            result = service.analyze(data, model, cues)
+            self.assertEqual(result, {"request_id": data["request_id"], "version": 4, "comment": text})
+            model.assert_called_once()
+            system, user = model.call_args.args[0]
+            self.assertIn(service.EXPRESSION_CUES["gentle"], system["content"])
+            self.assertIn(service.WRITING_CUES["brief"], system["content"])
+            self.assertNotIn("private-marker", str(system))
+            self.assertNotIn("idea", system["content"])
+            self.assertEqual(json.loads(user["content"]), {k: v for k, v in data.items()
+                                                            if k not in ("request_id", "version")})
+
+    def test_dialogue_references_use_only_current_metrics(self):
+        for voice in ("friendly", "calm"):
+            data = self.dialogue(voice=voice, constraints={}, metrics=[
+                {"code": "living", "count": 1, "amount": 30000},
+                {"code": "shopping", "count": 1, "amount": 42000},
+            ])
+            model = Mock(return_value=json.dumps({"parts": [
+                {"text": "[living.sum]。", "refs": ["[living.sum]", "shopping.sum"]},
+            ]}))
+            result = service.analyze(data, model)
+            model.assert_called_once()
+            system = model.call_args.args[0][0]["content"]
+            self.assertIn("本轮可用的类别代码只有 living、shopping。", system)
+            self.assertNotIn(data["question"], system)
+            self.assertEqual(result["parts"][0]["refs"], ["[living.sum]", "shopping.sum"])
+
+    def test_followup_uses_phone_totals_without_inline_figures(self):
+        data = self.dialogue(question="那按照我前面说的这些情况，你觉得还有什么值得省的地方吗？")
+        data["constraints"].pop("exceptions")
+        analysis = {"text": "食堂是日常吃饭，聚餐也未必多余，没必要硬省。", "depends": [0]}
+        model = Mock(return_value=json.dumps({"parts": [{"stat": "remaining"}, analysis]}))
+        result = service.analyze(data, model)
+        model.assert_called_once()
+        prompt = model.call_args.args[0][0]["content"]
+        self.assertIn('{"stat":"remaining"}', prompt)
+        self.assertNotIn("swap.5", prompt)
+        self.assertNotIn("discount.100", prompt)
+        self.assertEqual(result["parts"], [{"text": "[remaining]。"}, analysis])
+
+    def test_invalid_stat_cannot_turn_into_a_valid_dependency(self):
+        for bad in ("other.sum", "remaining]。[total", ["total"], "remaining.sum"):
+            data = self.dialogue()
+            parts = [{"stat": bad}, {"text": "依赖错误金额", "depends": [0]},
+                     {"stat": "total", "text": "金额错误"}, {"stat": "food.sum", "depends": [0]},
+                     {"text": "不用再比价。"}]
+            model = Mock(return_value=json.dumps({"parts": parts}))
+            result = service.analyze(data, model)
+            self.assertEqual(result["parts"], [
+                {}, parts[1], {}, {"text": "[food.sum]。", "depends": [0]}, parts[4],
+            ])
+
+    def test_dialogue_preserves_indices_and_user_voice(self):
+        core_style = Mock(side_effect=AssertionError("must not override calm voice"))
+        model = Mock(return_value=json.dumps({"parts": [None, {"text": "不用再比价。"},
+                                                        {"text": "继续保留", "depends": [1]}],
+                                             "changes": [{"kind": "reject", "quote": "不想比价",
+                                                          "key": "price", "extra": "private-marker"}]}))
+        result = service.analyze(self.dialogue(voice="calm"), model, core_style)
+        core_style.assert_not_called()
+        self.assertEqual(result["parts"][0], {})
+        self.assertEqual(result["parts"][2]["depends"], [1])
+        self.assertNotIn("private-marker", str(result))
+        self.assertIn("不要调侃", model.call_args.args[0][0]["content"])
+
+    def test_dialogue_preserves_action_scope_even_for_a_short_comment(self):
+        data = self.dialogue(constraints={"protected": {"shopping": "some"}})
+        part = {"comment": "可先考虑其余非必需购物。", "affects": ["shopping"],
+                "conditional": True, "requires": ["check_need"]}
+        model = Mock(return_value=json.dumps(part))
+        result = service.analyze(data, model)
+        self.assertIn("conditional", model.call_args.args[0][0]["content"])
+        self.assertEqual(result["parts"], [{"text": part.pop("comment"), **part}])
+        model.assert_called_once()
+
+    def test_dialogue_limits_fields_before_model(self):
+        for update in ({"history": ["旧问题"]}, {"rows": []}, {"question": "我的学号是123 456"},
+                       {"constraints": {"protected": {"shopping": "id-123"}}},
+                       {"constraints": {"protected": {"other": "all"}}},
+                       {"constraints": {"asked": "私人备注"}},
+                       {"constraints": {"exceptions": {"track": "周末"}}},
+                       {"constraints": {"keep": ["私人项目"]}},
+                       {"constraints": {"rejected": ["private-marker"]}},
+                       {"constraints": {"facts": [{"id": "private-marker"}]}},
+                       {"metrics": [{"code": "food", "count": 1, "amount": 10},
+                                    {"code": "dinner", "count": 1, "amount": 12}]}):
+            model = Mock()
+            with self.assertRaises(ValueError):
+                service.analyze(self.dialogue(**update), model)
+            model.assert_not_called()
+
+    def test_dialogue_no_retry_or_diagnostic_leak(self):
+        for raw, code in (("private-marker", "model_format"),
+                          ('{"parts":[]}', "dialogue_structure"),
+                          ('{"text":"private-marker"}', "dialogue_structure")):
+            model = Mock(return_value=raw)
+            with self.assertRaisesRegex(service._AnalysisFailure, "^" + code + "$"):
+                service.analyze(self.dialogue(), model)
+            model.assert_called_once()
+
     def test_guided_judgment_is_preserved_but_figures_stay_local(self):
         data = dict(format="guided", constraints={}, metrics=[
             dict(code="delivery", amount=48000, count=20),
@@ -118,6 +238,73 @@ class AnalysisTests(unittest.TestCase):
         for change in ({"lastIdea": "原文"}, {"keepQuality": 1}, {"rejected": ["旧对话"]}):
             with self.assertRaises(ValueError):
                 service.validate({**data, "constraints": change})
+
+    def test_guided_rejects_disguised_actions_in_every_field(self):
+        data = dict(format="guided", voice="friendly", question="购物不能动，外卖也不能动，还有其他省钱办法吗？",
+                    constraints=dict(keep=["外卖", "购物消费", "奶茶"], keepQuality=True,
+                                     rejected=["meal", "price", "pause"]),
+                    metrics=[dict(code="delivery", amount=48000, count=20),
+                             dict(code="shopping", amount=42000, count=1),
+                             dict(code="living", amount=30000, count=1)])
+        prompt, _ = service.grounded_prompt(data, None)
+        for stale in ("拒绝换餐不等于", "只比较同一份", "可用 price", "若选 pause"):
+            self.assertNotIn(stale, prompt)
+        self.assertIn("保留外卖", prompt)
+        parts = dict(answer="先看看其他开支。", reason="仅凭汇总不能判断用途。",
+                     step="看看是否有固定缴费。", ask="", facts=["living.sum"], swaps=0, idea="other")
+        response = dict(action="review", focus="all", goal=None, limit=None, protect=[], method="auto")
+        for idea in ("track", "other"):
+            for field in ("answer", "reason", "step", "ask"):
+                with self.subTest(idea=idea, field=field), self.assertRaises(ValueError):
+                    service.consultation_result(dict(response, comment={**parts, "idea": idea,
+                        field: "记录每笔外卖实付价，下次对比选低价。"}), data, "plain")
+        data["constraints"]["rejected"].append("track")
+        for text in ("同店套餐哪个实付更低就选哪个", "每单记下金额", "把日常生活费先推迟",
+                     "购物不是日常必需", "外卖换成小份套餐", "不用比价，但要记录每笔价格"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                service.consultation_result(dict(response, action="clarify", comment=text), data, "plain")
+        ok = "不用比价，也不需要额外记账。日常生活支出主要花在哪里？"
+        result = service.consultation_result(dict(response, action="clarify", comment=ok), data, "plain")
+        self.assertEqual(result["comment"], ok)
+
+    def test_necessary_scope_is_a_closed_enum_without_transaction_data(self):
+        data = payload(type="consult", format="guided", question="还有哪些开支可以调整？",
+                       constraints={"necessaryShopping": "all"},
+                       metrics=[dict(code="shopping", amount=42000, count=1)])
+        del data["intent"]
+        service.validate(data)
+        self.assertIn("现有购物均属必要支出", service._question_guidance(data))
+        for invalid in ("学习资料", ["id"], 42000, None):
+            with self.assertRaises(ValueError):
+                service.validate(dict(data, constraints={"necessaryShopping": invalid}))
+        with self.assertRaises(ValueError):
+            service.validate(dict(data, constraints={"essentialIds": ["private-marker"]}))
+        for scope in ("some", "all"):
+            data["constraints"] = {"necessaryShopping": scope}
+            for idea in ("pause", "other"):
+                parts = dict(answer="把那笔购物推迟。", reason="先看购物。", step="晚点买。",
+                             ask="", facts=["shopping.sum"], swaps=0, idea=idea)
+                with self.assertRaises(ValueError):
+                    service._advice_text(parts, data, "review", [])
+
+    @patch.dict(os.environ, ENV)
+    @patch.object(service, "provider")
+    def test_consult_error_codes_are_correlated_and_redacted(self, provider):
+        for error, raw in (("upstream", RuntimeError("private-marker")),
+                           ("model_format", "private-marker"),
+                           ("consult_validation", '{"comment":"private-marker"}')):
+            h = self.handler()
+            data = payload(type="consult", format="guided", question="还有别的办法吗？",
+                           constraints={}, metrics=[dict(code="shopping", amount=42000, count=1)])
+            del data["intent"]
+            body = json.dumps(data).encode()
+            h.headers.replace_header("Content-Length", str(len(body)))
+            h.rfile = io.BytesIO(body)
+            provider.side_effect = raw if isinstance(raw, Exception) else None
+            provider.return_value = raw
+            service.handle(h, lambda: CONFIG)
+            h.send_response_only.assert_called_once_with(502)
+            self.assertEqual(json.loads(h.wfile.getvalue()), {"error": error, "request_id": data["request_id"]})
 
     def test_citations_expand_with_a_single_subject(self):
         self.assertEqual(service._separate_facts("比如外卖平均每笔[delivery.mean]，合计[delivery.sum]。"),

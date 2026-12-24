@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import '../analysis/archive.dart';
 import '../analysis/engine.dart';
 import '../import/repository.dart';
@@ -10,6 +12,8 @@ import 'client.dart';
 
 part 'meal_estimate.dart';
 part 'consultation.dart';
+part 'advice_policy.dart';
+part 'dialogue_state.dart';
 
 class Answer {
   Answer(
@@ -20,13 +24,11 @@ class Answer {
     this.previous,
     this.intent = 'summary',
     this.trialGoal,
-    this.plan,
   });
   final String text, topic, intent;
   final List<Evidence> refs;
   final Group? group, previous;
   final int? trialGoal;
-  final Map<String, dynamic>? plan;
 }
 
 // Strip voice controls before preparing a separately previewed demo consultation.
@@ -54,6 +56,10 @@ class Conversation {
         client?.recipient ?? '',
       );
   final BillRepository book;
+  // A version number by itself is not a ledger identity.
+  static final _owners = Expando<AnalysisArchive>();
+  bool _owns(Analysis a) =>
+      identical(_owners[a], book.archive) && book.archive.open;
   final AnalysisClient? client;
   final bool syntheticDemo;
   Consent consent;
@@ -65,14 +71,24 @@ class Conversation {
   bool _sameScope(Analysis a) =>
       _contextScope == a.scope && _contextVersion == a.now.version;
   bool waiting = false;
+  static final _demoAccount = sha256.convert(utf8.encode('合成演示')).toString();
+  bool get _demoOnly =>
+      syntheticDemo &&
+      book.batches.isNotEmpty &&
+      book.batches.values.every((b) => b.account == _demoAccount);
   bool get allowed =>
+      book.archive.open &&
       book.archiveReady &&
+      book.archive.settings['enabled'] == true &&
+      book.archive.settings['recipient'] == consent.recipient &&
       client != null &&
+      (!syntheticDemo || _demoOnly) &&
       consent.enabled &&
       consent.recipient.isNotEmpty &&
       client!.recipient == consent.recipient;
   void invalidate() {
     _epoch++;
+    book.archive.beginTurn();
     waiting = false;
     topic = 'all';
     _contextScope = null;
@@ -80,16 +96,55 @@ class Conversation {
     _lastIntent = null;
   }
 
-  Future<void> configure(Consent next) async {
+  String _permissionScope(Analysis a) => jsonEncode([
+    'consult/dialogue/v2',
+    'synthetic-owner',
+    consent.recipient,
+    a.scope,
+    book.batches.values.map((b) => b.account).toSet().toList()..sort(),
+  ]);
+  bool remembered(Analysis a) =>
+      _owns(a) &&
+      allowed &&
+      syntheticDemo &&
+      book.version == a.now.version &&
+      book.archive.permits(_permissionScope(a));
+
+  Future<void> configure(
+    Consent next, {
+    Analysis? scope,
+    bool? remember,
+  }) async {
     invalidate();
+    final keepEnabled = next.enabled;
+    final changed =
+        next.recipient != consent.recipient ||
+        book.archive.settings['recipient'] != next.recipient;
     consent.enabled = false;
     final epoch = _epoch;
+    if (changed || !keepEnabled || remember == false) {
+      await book.archive.authorize(null, book.version, () => true);
+    }
+    if (epoch != _epoch) return;
+    next.enabled = keepEnabled;
     await book.archive.save(
       next.toMap(book.version),
       () => true,
       preferences: true,
     );
     if (epoch == _epoch) consent = next;
+    if (remember == true &&
+        scope != null &&
+        _owns(scope) &&
+        syntheticDemo &&
+        allowed &&
+        epoch == _epoch) {
+      await book.archive.authorize(
+        _permissionScope(scope),
+        book.version,
+        () => epoch == _epoch && allowed && book.version == scope.now.version,
+      );
+    }
   }
 
   Future<void> clear() async {
@@ -99,7 +154,7 @@ class Conversation {
 
   Analysis analyze(DateTime month, Platform? platform, bool daily) {
     final pair = book.compare(month, platform: platform, goalCents: 0);
-    return Analysis(
+    final analysis = Analysis(
       pair,
       platform: platform,
       daily: daily,
@@ -111,16 +166,21 @@ class Conversation {
         goalCents: 0,
       ),
     );
+    _owners[analysis] = book.archive;
+    return analysis;
   }
 
-  List<Map<String, dynamic>> records(Analysis a) => book.archiveReady
+  List<Map<String, dynamic>> records(Analysis a) =>
+      book.archive.sameLedger(_owners[a]) && book.archiveReady
       ? book.archive.history.where((e) => e['scope'] == a.scope).toList()
       : [];
 
   // A boundary is written immediately, even if the app is closed before
   // the first new question. Reports never supply conversation context.
   Future<void> startNew(Analysis a) async {
-    if (!book.archiveReady || book.version != a.now.version) return;
+    if (!_owns(a) || !book.archiveReady || book.version != a.now.version) {
+      return;
+    }
     invalidate();
     final epoch = _epoch;
     waiting = true;
@@ -164,7 +224,15 @@ class Conversation {
     _contextVersion = last == null ? null : a.now.version;
   }
 
-  Answer local(Analysis a, String input, {Voice? voice}) {
+  Answer local(Analysis a, String input, {Voice? voice}) =>
+      _local(a, input, voice: voice);
+
+  Answer _local(
+    Analysis a,
+    String input, {
+    Voice? voice,
+    Map<String, dynamic>? conditions,
+  }) {
     final q = input.trim();
     bool asks(String pattern) => RegExp(pattern).hasMatch(q);
     final requested = RegExp(r'(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月').allMatches(q);
@@ -179,7 +247,7 @@ class Conversation {
         intent: 'scope',
       );
     }
-    final trial = _localAdvice(a, q);
+    final trial = _localAdvice(a, q, conditions);
     if (trial != null) return trial;
     final labels = <String>{
       for (final e in [...a.current.rows, ...a.previous.rows])
@@ -703,12 +771,22 @@ class Conversation {
     Future<bool> Function(String, String)? preview,
     bool details = false,
     bool manual = false,
+    ConsultPreview? choose,
   }) async {
-    if (waiting || book.version != a.now.version || !book.archiveReady) return;
+    if (waiting ||
+        !_owns(a) ||
+        book.version != a.now.version ||
+        !book.archiveReady) {
+      return;
+    }
+    final generation = book.archive.beginTurn();
     final epoch = ++_epoch;
     waiting = true;
     bool current() =>
-        epoch == _epoch && book.version == a.now.version && book.archiveReady;
+        epoch == _epoch &&
+        generation == book.archive.generation &&
+        book.version == a.now.version &&
+        book.archiveReady;
     try {
       final followUp = type == PurposeOfRequest.followUp;
       if (type == PurposeOfRequest.queryIntent ||
@@ -719,9 +797,19 @@ class Conversation {
       final turn = parseTurn(question);
       final voice = followUp ? turn.voice ?? voiceFor(a) : consent.voice;
       final voiceOnly = turn.voice != null && turn.question.isEmpty;
+      // Resolve this turn before preview. A response is never required to
+      // remember an explicit user constraint, including on cancel or timeout.
+      final conditions = followUp && !voiceOnly
+          ? _turnState(a, turn.question)
+          : <String, dynamic>{};
       var answer = voiceOnly
           ? Answer('这次对话会用「${voice.label}」，开启新对话后恢复默认设置。', [], intent: 'voice')
-          : local(a, turn.question, voice: voice);
+          : _local(a, turn.question, voice: voice, conditions: conditions);
+      if (followUp && answer.intent != 'trial' && !voiceOnly) {
+        conditions.remove('pendingShop');
+        conditions.remove('pendingPrice');
+      }
+      final trialInput = _constraints(_normalize(turn.question));
       final consult =
           manual &&
           syntheticDemo &&
@@ -729,20 +817,29 @@ class Conversation {
           !details &&
           !voiceOnly &&
           turn.question.isNotEmpty &&
+          answer.intent != 'trial' &&
+          !trialInput.containsKey('goal') &&
+          !trialInput.containsKey('limit') &&
           _needsAdvice(turn.question, answer);
       String? consultationSource;
+      Map<String, dynamic>? diagnostic;
+      String? sent;
       if (consult) {
         final result = await _consult(
           a,
           turn.question,
           voice,
           answer,
+          conditions,
           preview,
+          choose,
           current,
         );
         if (!current()) return;
         answer = result.answer;
         consultationSource = result.source;
+        diagnostic = result.diagnostic;
+        sent = result.sent;
       }
       final complex =
           !consult &&
@@ -796,6 +893,7 @@ class Conversation {
               consultationSource ?? (interpreted ? 'AI 辅助理解 · 本地统计' : '本地分析');
       final canSend =
           !consult &&
+          !(manual && followUp && !details && remembered(a)) &&
           !complex &&
           allowed &&
           a.now.ready &&
@@ -866,7 +964,11 @@ class Conversation {
         'topic': answer.topic,
         'intent': answer.intent,
         if (answer.trialGoal != null) 'trialGoal': answer.trialGoal,
-        if (answer.plan != null) 'plan': answer.plan,
+        if (followUp && !voiceOnly && answer.intent != 'scope')
+          'dialogue': {'schema': 3, 'state': conditions},
+        'diagnostic': ?diagnostic,
+        if (sent != null)
+          'sent': {'recipient': consent.recipient, 'body': sent},
         if (turn.voice != null) 'voice': turn.voice!.name,
         'message': [
           if (a.warning.isNotEmpty && !voiceOnly) a.warning,
