@@ -6,7 +6,6 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'chat_page.dart';
-import 'chess_page.dart';
 import 'floating.dart';
 import 'platform_storage_stub.dart'
     if (dart.library.io) 'platform_storage_io.dart';
@@ -14,7 +13,6 @@ import 'server_address.dart';
 import 'settings_page.dart';
 import 'splash_page.dart';
 import 'toolbox_page.dart';
-import 'whale_3d_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -332,9 +330,7 @@ class _ConsolePageState extends State<ConsolePage> {
       final ok = await FloatingBridge.start(_base);
       if (!mounted) return;
       setState(() => _floatingOn = ok);
-      _snack(ok
-          ? '悬浮球已开启：回桌面就能看到，点一下大肥鱼截屏问 AI'
-          : '悬浮球没能启动，请稍后再试');
+      _snack(ok ? '悬浮球已开启：回桌面就能看到，点一下大肥鱼截屏问 AI' : '悬浮球没能启动，请稍后再试');
     } finally {
       if (mounted) setState(() => _floatingBusy = false);
     }
@@ -441,33 +437,27 @@ class _ConsolePageState extends State<ConsolePage> {
           // 2026-11-23 鑫鑫圈着问过一次，所以按 tab 显示。
           if (_tab == 0)
             IconButton(
-            onPressed: () {
-              final toWeb = _nativeChat;
-              setState(() {
-                _nativeChat = !_nativeChat;
-                _error = null;
-              });
-              if (toWeb) {
-                _prepare();
-              } else {
-                _timer?.cancel();
-              }
-            },
-            tooltip: _nativeChat ? '切到网页聊天（能录音）' : '切回原生聊天',
-            icon: Icon(_nativeChat ? Icons.public : Icons.phone_android),
-          ),
+              onPressed: () {
+                final toWeb = _nativeChat;
+                setState(() {
+                  _nativeChat = !_nativeChat;
+                  _error = null;
+                });
+                if (toWeb) {
+                  _prepare();
+                } else {
+                  _timer?.cancel();
+                }
+              },
+              tooltip: _nativeChat ? '切到网页聊天（能录音）' : '切回原生聊天',
+              icon: Icon(_nativeChat ? Icons.public : Icons.phone_android),
+            ),
           IconButton(
             onPressed: _retry,
             tooltip: '重新加载',
             icon: const Icon(Icons.refresh),
           ),
           IconButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const Whale3DPage()),
-            ),
-            tooltip: '鲸鱼娘 3D',
-            icon: const Icon(Icons.view_in_ar),
-          ),          IconButton(
             onPressed: () => Navigator.of(context).pop(),
             tooltip: '更换地址',
             icon: const Icon(Icons.swap_horiz),
@@ -481,158 +471,172 @@ class _ConsolePageState extends State<ConsolePage> {
             _nativeChat
                 ? ChatPage(key: ValueKey('chat$_base'), base: _base)
                 : Column(
-              children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _tabUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (FloatingBridge.supported)
-                    TextButton.icon(
-                      onPressed: _floatingBusy ? null : _toggleFloating,
-                      icon: Icon(
-                        _floatingOn
-                            ? Icons.smart_toy
-                            : Icons.smart_toy_outlined,
-                        size: 18,
-                      ),
-                      label: Text(_floatingOn ? '悬浮球已开' : '开启悬浮球'),
-                    ),
-                ],
-              ),
-            ),
-            if (_error == null && _progress < 1)
-              LinearProgressIndicator(value: _progress == 0 ? null : _progress),
-            Expanded(
-              child: _error != null
-                  ? Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 2,
+                        ),
+                        child: Row(
                           children: [
-                            const Icon(Icons.cloud_off_outlined, size: 48),
-                            const SizedBox(height: 16),
-                            Text(_error!, textAlign: TextAlign.center),
-                            if (kIsWeb)
-                              const Padding(
-                                padding: EdgeInsets.only(top: 12),
-                                child: Text(
-                                  '浏览器端还需允许 iframe 嵌入；HTTPS 页面不能嵌入 HTTP 服务。',
-                                  textAlign: TextAlign.center,
-                                ),
+                            Expanded(
+                              child: Text(
+                                _tabUrl,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: _retry,
-                              child: const Text('重试'),
                             ),
-                            TextButton(
-                              onPressed: () => Navigator.of(context).pop(),
-                              child: const Text('更换地址'),
-                            ),
+                            if (FloatingBridge.supported)
+                              TextButton.icon(
+                                onPressed: _floatingBusy
+                                    ? null
+                                    : _toggleFloating,
+                                icon: Icon(
+                                  _floatingOn
+                                      ? Icons.smart_toy
+                                      : Icons.smart_toy_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(_floatingOn ? '悬浮球已开' : '开启悬浮球'),
+                              ),
                           ],
                         ),
                       ),
-                    )
-                  : !_ready
-                  ? const Center(child: CircularProgressIndicator())
-                  : InAppWebView(
-                      key: ValueKey(_generation),
-                      webViewEnvironment: _environment,
-                      initialUrlRequest: URLRequest(
-                        url: WebUri(_tabUrl),
+                      if (_error == null && _progress < 1)
+                        LinearProgressIndicator(
+                          value: _progress == 0 ? null : _progress,
+                        ),
+                      Expanded(
+                        child: _error != null
+                            ? Center(
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.cloud_off_outlined,
+                                        size: 48,
+                                      ),
+                                      const SizedBox(height: 16),
+                                      Text(
+                                        _error!,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      if (kIsWeb)
+                                        const Padding(
+                                          padding: EdgeInsets.only(top: 12),
+                                          child: Text(
+                                            '浏览器端还需允许 iframe 嵌入；HTTPS 页面不能嵌入 HTTP 服务。',
+                                            textAlign: TextAlign.center,
+                                          ),
+                                        ),
+                                      const SizedBox(height: 16),
+                                      FilledButton(
+                                        onPressed: _retry,
+                                        child: const Text('重试'),
+                                      ),
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.of(context).pop(),
+                                        child: const Text('更换地址'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : !_ready
+                            ? const Center(child: CircularProgressIndicator())
+                            : InAppWebView(
+                                key: ValueKey(_generation),
+                                webViewEnvironment: _environment,
+                                initialUrlRequest: URLRequest(
+                                  url: WebUri(_tabUrl),
+                                ),
+                                initialSettings: InAppWebViewSettings(
+                                  javaScriptEnabled: true,
+                                  useShouldOverrideUrlLoading: true,
+                                  // 聊天页要自己播语音，不能被"必须先点一下"挡住
+                                  mediaPlaybackRequiresUserGesture: false,
+                                  // 麦克风录音在 WebView 里要用 getUserMedia
+                                  allowsInlineMediaPlayback: true,
+                                ),
+                                onPermissionRequest:
+                                    (controller, request) async {
+                                      // WebView 拿到录音请求时直接放行（系统层权限另有弹窗）
+                                      return PermissionResponse(
+                                        resources: request.resources,
+                                        action: PermissionResponseAction.GRANT,
+                                      );
+                                    },
+                                onWebViewCreated: (controller) {
+                                  _controller = controller;
+                                  // 聊天页每回一条就报一次表情，悬浮球立刻同步换脸
+                                  controller.addJavaScriptHandler(
+                                    handlerName: 'shihaiExpr',
+                                    callback: (args) {
+                                      if (args.isNotEmpty) {
+                                        FloatingBridge.setExpression(
+                                          '${args.first}',
+                                        );
+                                      }
+                                      return null;
+                                    },
+                                  );
+                                },
+                                shouldOverrideUrlLoading:
+                                    (controller, action) async {
+                                      final scheme = action.request.url?.scheme;
+                                      return scheme == 'http' ||
+                                              scheme == 'https' ||
+                                              scheme == 'about'
+                                          ? NavigationActionPolicy.ALLOW
+                                          : NavigationActionPolicy.CANCEL;
+                                    },
+                                onLoadStart: (controller, url) {
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _progress = 0;
+                                  });
+                                  _watchLoad();
+                                },
+                                onProgressChanged: (controller, progress) {
+                                  if (mounted)
+                                    setState(() => _progress = progress / 100);
+                                },
+                                onLoadStop: (controller, url) {
+                                  _timer?.cancel();
+                                  if (mounted) setState(() => _progress = 1);
+                                },
+                                onReceivedError: (controller, request, error) {
+                                  if (request.isForMainFrame != true) return;
+                                  _timer?.cancel();
+                                  if (mounted) {
+                                    setState(
+                                      () => _error =
+                                          '无法打开控制台：${error.description}\n请检查服务地址和电脑后端。',
+                                    );
+                                  }
+                                },
+                                onReceivedHttpError:
+                                    (controller, request, response) {
+                                      if (request.isForMainFrame != true)
+                                        return;
+                                      _timer?.cancel();
+                                      if (mounted) {
+                                        setState(
+                                          () => _error =
+                                              '服务返回 HTTP ${response.statusCode}。请检查地址或访问权限。',
+                                        );
+                                      }
+                                    },
+                              ),
                       ),
-                      initialSettings: InAppWebViewSettings(
-                        javaScriptEnabled: true,
-                        useShouldOverrideUrlLoading: true,
-                        // 聊天页要自己播语音，不能被"必须先点一下"挡住
-                        mediaPlaybackRequiresUserGesture: false,
-                        // 麦克风录音在 WebView 里要用 getUserMedia
-                        allowsInlineMediaPlayback: true,
-                      ),
-                      onPermissionRequest: (controller, request) async {
-                        // WebView 拿到录音请求时直接放行（系统层权限另有弹窗）
-                        return PermissionResponse(
-                          resources: request.resources,
-                          action: PermissionResponseAction.GRANT,
-                        );
-                      },
-                      onWebViewCreated: (controller) {
-                        _controller = controller;
-                        // 聊天页每回一条就报一次表情，悬浮球立刻同步换脸
-                        controller.addJavaScriptHandler(
-                          handlerName: 'shihaiExpr',
-                          callback: (args) {
-                            if (args.isNotEmpty) {
-                              FloatingBridge.setExpression('${args.first}');
-                            }
-                            return null;
-                          },
-                        );
-                      },
-                      shouldOverrideUrlLoading: (controller, action) async {
-                        final scheme = action.request.url?.scheme;
-                        return scheme == 'http' ||
-                                scheme == 'https' ||
-                                scheme == 'about'
-                            ? NavigationActionPolicy.ALLOW
-                            : NavigationActionPolicy.CANCEL;
-                      },
-                      onLoadStart: (controller, url) {
-                        if (!mounted) return;
-                        setState(() {
-                          _progress = 0;
-                        });
-                        _watchLoad();
-                      },
-                      onProgressChanged: (controller, progress) {
-                        if (mounted) setState(() => _progress = progress / 100);
-                      },
-                      onLoadStop: (controller, url) {
-                        _timer?.cancel();
-                        if (mounted) setState(() => _progress = 1);
-                      },
-                      onReceivedError: (controller, request, error) {
-                        if (request.isForMainFrame != true) return;
-                        _timer?.cancel();
-                        if (mounted) {
-                          setState(
-                            () => _error =
-                                '无法打开控制台：${error.description}\n请检查服务地址和电脑后端。',
-                          );
-                        }
-                      },
-                      onReceivedHttpError: (controller, request, response) {
-                        if (request.isForMainFrame != true) return;
-                        _timer?.cancel();
-                        if (mounted) {
-                          setState(
-                            () => _error =
-                                '服务返回 HTTP ${response.statusCode}。请检查地址或访问权限。',
-                          );
-                        }
-                      },
-                    ),
-            ),
-              ],
-            ),
-            ChessPage(
-              key: ValueKey('chess$_base'),
-              base: _base,
-            ),
+                    ],
+                  ),
             // 2026-12-18：工具箱单独成一页——棋盘、快递通知、定时任务都在这儿，
             // 观测台那边只留「看」的部分。
-            ToolboxPage(
-              key: ValueKey('toolbox$_base'),
-              base: _base,
-            ),
+            ToolboxPage(key: ValueKey('toolbox$_base'), base: _base),
             SettingsPage(
               base: _base,
               floatingSupported: FloatingBridge.supported,
@@ -653,11 +657,6 @@ class _ConsolePageState extends State<ConsolePage> {
             icon: Icon(Icons.chat_bubble_outline),
             selectedIcon: Icon(Icons.chat_bubble),
             label: '聊天',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.grid_on_outlined),
-            selectedIcon: Icon(Icons.grid_on),
-            label: '棋局',
           ),
           NavigationDestination(
             icon: Icon(Icons.widgets_outlined),

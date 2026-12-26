@@ -9,6 +9,11 @@ import 'api.dart';
 /// 为什么算度不放在这儿（2026-12-04 鑫鑫定：棋盘长在手机上）：
 /// 规则和 Pikafish 都在电脑上的 chess.py，手机端算一步要烧电也烧不出好棋。
 /// 所以这里只存两样东西：盘面（服务端给的）和自己选中的那一格。
+///
+/// 2026-12-26 补：这一页现在是从工具箱点进来的独立全屏页，得自带 Scaffold。
+/// 先前它只作为 tab 里的一段被摆着，外层的 Scaffold 替它撑起了 Material 与
+/// 默认文字样式；单独 push 之后没人兜这两样，正文会掉到调试用的红色 48 px
+/// 下划线字体上——看着就像布局炸了。
 class ChessPage extends StatefulWidget {
   const ChessPage({super.key, required this.base});
   final String base;
@@ -33,8 +38,20 @@ class _ChessPageState extends State<ChessPage> {
   String? _error;
 
   static const _glyph = {
-    'K': '帅', 'A': '仕', 'B': '相', 'N': '马', 'R': '车', 'C': '炮', 'P': '兵',
-    'k': '将', 'a': '士', 'b': '象', 'n': '马', 'r': '车', 'c': '炮', 'p': '卒',
+    'K': '帅',
+    'A': '仕',
+    'B': '相',
+    'N': '马',
+    'R': '车',
+    'C': '炮',
+    'P': '兵',
+    'k': '将',
+    'a': '士',
+    'b': '象',
+    'n': '马',
+    'r': '车',
+    'c': '炮',
+    'p': '卒',
   };
 
   @override
@@ -47,8 +64,11 @@ class _ChessPageState extends State<ChessPage> {
     try {
       // 45 秒：第一次打开时 serve.py 那边可能还在冷启动插件模块（实测 9.5 秒），
       // 用默认 6 秒会直接报「连不上：TimeoutException after 0:00:06」。
-      final data = await apiGet(widget.base, '/api/chess/state',
-          timeout: const Duration(seconds: 45));
+      final data = await apiGet(
+        widget.base,
+        '/api/chess/state',
+        timeout: const Duration(seconds: 45),
+      );
       if (!mounted) return;
       if (data['status'] != 'ok') {
         setState(() {
@@ -121,8 +141,11 @@ class _ChessPageState extends State<ChessPage> {
   Future<void> _newGame() async {
     setState(() => _busy = true);
     try {
-      final data =
-          await apiPost(widget.base, '/api/chess/new', const <String, dynamic>{});
+      final data = await apiPost(
+        widget.base,
+        '/api/chess/new',
+        const <String, dynamic>{},
+      );
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -151,15 +174,19 @@ class _ChessPageState extends State<ChessPage> {
     final selR = _selRank;
     final selF = _selFile;
     if (selR != null && selF != null) {
-      final hit = _legal.any((mv) =>
-          mv[0] == selR && mv[1] == selF && mv[2] == rank && mv[3] == file);
+      final hit = _legal.any(
+        (mv) =>
+            mv[0] == selR && mv[1] == selF && mv[2] == rank && mv[3] == file,
+      );
       if (hit) {
         _move(selR, selF, rank, file);
         return;
       }
     }
     final piece = _board[rank][file];
-    if (piece != '.' && piece.toUpperCase() == piece && _targetsFrom(rank, file)) {
+    if (piece != '.' &&
+        piece.toUpperCase() == piece &&
+        _targetsFrom(rank, file)) {
       setState(() {
         _selRank = rank;
         _selFile = file;
@@ -185,24 +212,39 @@ class _ChessPageState extends State<ChessPage> {
     return '轮到你走（红先）';
   }
 
+  /// 三种状态（加载、出错、正常）都套同一层壳：标题栏 + 底色 + 返回。
+  Widget _shell(Widget body) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF7F4EC),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        title: const Text('棋局'),
+      ),
+      body: body,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return _shell(const Center(child: CircularProgressIndicator()));
     }
     if (_error != null && _board.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.grid_off_outlined, size: 44),
-              const SizedBox(height: 12),
-              Text('棋局暂时打不开：$_error', textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              FilledButton(onPressed: _refresh, child: const Text('重试')),
-            ],
+      return _shell(
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.grid_off_outlined, size: 44),
+                const SizedBox(height: 12),
+                Text('棋局暂时打不开：$_error', textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+                FilledButton(onPressed: _refresh, child: const Text('重试')),
+              ],
+            ),
           ),
         ),
       );
@@ -211,90 +253,102 @@ class _ChessPageState extends State<ChessPage> {
         ? '${_history[_history.length - 2]['text']} · ${_history.last['text']}'
         : (_history.isEmpty ? '还没开走' : '${_history.last['text']}');
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: Column(
-          children: [
-            _sayBubble(),
-            const SizedBox(height: 8),
-            Expanded(
-              child: Center(
-                child: AspectRatio(
-                  aspectRatio: 9 / 10,
-                  child: LayoutBuilder(
-                    builder: (context, box) {
-                      final cell = math.min(box.maxWidth / 9, box.maxHeight / 10);
-                      return GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapDown: (d) {
-                          final f = (d.localPosition.dx / cell).floor();
-                          final dRow = (d.localPosition.dy / cell).floor();
-                          if (f < 0 || f > 8 || dRow < 0 || dRow > 9) return;
-                          _onBoardTap(9 - dRow, f);
-                        },
-                        child: CustomPaint(
-                          size: Size(cell * 9, cell * 10),
-                          painter: _BoardPainter(
-                            board: _board,
-                            cell: cell,
-                            glyph: _glyph,
-                            selRank: _selRank,
-                            selFile: _selFile,
-                            targets: _legal
-                                .where((mv) =>
-                                    _selRank != null &&
-                                    mv[0] == _selRank &&
-                                    mv[1] == _selFile)
-                                .map((mv) => [mv[2], mv[3]])
-                                .toList(),
+    return _shell(
+      SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Column(
+            children: [
+              _sayBubble(),
+              const SizedBox(height: 8),
+              Expanded(
+                child: Center(
+                  child: AspectRatio(
+                    aspectRatio: 9 / 10,
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        final cell = math.min(
+                          box.maxWidth / 9,
+                          box.maxHeight / 10,
+                        );
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapDown: (d) {
+                            final f = (d.localPosition.dx / cell).floor();
+                            final dRow = (d.localPosition.dy / cell).floor();
+                            if (f < 0 || f > 8 || dRow < 0 || dRow > 9) return;
+                            _onBoardTap(9 - dRow, f);
+                          },
+                          child: CustomPaint(
+                            size: Size(cell * 9, cell * 10),
+                            painter: _BoardPainter(
+                              board: _board,
+                              cell: cell,
+                              glyph: _glyph,
+                              selRank: _selRank,
+                              selFile: _selFile,
+                              targets: _legal
+                                  .where(
+                                    (mv) =>
+                                        _selRank != null &&
+                                        mv[0] == _selRank &&
+                                        mv[1] == _selFile,
+                                  )
+                                  .map((mv) => [mv[2], mv[3]])
+                                  .toList(),
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _statusLine,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: _check ? Colors.red.shade700 : null,
+                        );
+                      },
                     ),
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: _busy ? null : _refresh,
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text('刷新'),
-                ),
-                TextButton.icon(
-                  onPressed: _busy ? null : _newGame,
-                  icon: const Icon(Icons.replay, size: 18),
-                  label: const Text('再来一盘'),
-                ),
-              ],
-            ),
-            Text(
-              _engineReady ? '对手：小满（本地引擎）· 最近：$recent' : '对手：小满（兜底算法，Pikafish 不在）· 最近：$recent',
-              style: Theme.of(context).textTheme.bodySmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (_error != null && _board.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
                 child: Text(
-                  _error!,
-                  style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+                  _statusLine,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: _check ? Colors.red.shade700 : null,
+                  ),
                 ),
               ),
-          ],
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton.icon(
+                    onPressed: _busy ? null : _refresh,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('刷新'),
+                  ),
+                  TextButton.icon(
+                    onPressed: _busy ? null : _newGame,
+                    icon: const Icon(Icons.replay, size: 18),
+                    label: const Text('再来一盘'),
+                  ),
+                ],
+              ),
+              Text(
+                _engineReady
+                    ? '对手：小满（本地引擎）· 最近：$recent'
+                    : '对手：小满（兜底算法，Pikafish 不在）· 最近：$recent',
+                style: Theme.of(context).textTheme.bodySmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (_error != null && _board.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -318,12 +372,13 @@ class _ChessPageState extends State<ChessPage> {
           const CircleAvatar(
             radius: 14,
             backgroundColor: Color(0xFFB23A2E),
-            child: Text('满', style: TextStyle(color: Colors.white, fontSize: 12)),
+            child: Text(
+              '满',
+              style: TextStyle(color: Colors.white, fontSize: 12),
+            ),
           ),
           const SizedBox(width: 8),
-          Expanded(
-            child: Text(text, style: const TextStyle(height: 1.4)),
-          ),
+          Expanded(child: Text(text, style: const TextStyle(height: 1.4))),
         ],
       ),
     );
@@ -391,10 +446,16 @@ class _BoardPainter extends CustomPainter {
     }
     // 九宫斜线
     for (final top in [0.0, 7.0]) {
-      canvas.drawLine(Offset(cell * 3.5, cell * (top + 0.5)),
-          Offset(cell * 5.5, cell * (top + 2.5)), line);
-      canvas.drawLine(Offset(cell * 5.5, cell * (top + 0.5)),
-          Offset(cell * 3.5, cell * (top + 2.5)), line);
+      canvas.drawLine(
+        Offset(cell * 3.5, cell * (top + 0.5)),
+        Offset(cell * 5.5, cell * (top + 2.5)),
+        line,
+      );
+      canvas.drawLine(
+        Offset(cell * 5.5, cell * (top + 0.5)),
+        Offset(cell * 3.5, cell * (top + 2.5)),
+        line,
+      );
     }
 
     // 楚河汉界
@@ -402,12 +463,18 @@ class _BoardPainter extends CustomPainter {
       text: const TextSpan(
         text: '楚 河          汉 界',
         style: TextStyle(
-            color: _line, fontSize: 13, letterSpacing: 2, fontWeight: FontWeight.w600),
+          color: _line,
+          fontSize: 13,
+          letterSpacing: 2,
+          fontWeight: FontWeight.w600,
+        ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(canvas,
-        Offset((cell * 9 - tp.width) / 2, cell * 5 - tp.height / 2));
+    tp.paint(
+      canvas,
+      Offset((cell * 9 - tp.width) / 2, cell * 5 - tp.height / 2),
+    );
 
     // 可走点
     final dot = Paint()..color = _red.withValues(alpha: 0.55);
@@ -457,7 +524,10 @@ class _BoardPainter extends CustomPainter {
       text: TextSpan(
         text: glyph[ch] ?? ch,
         style: TextStyle(
-            color: color, fontSize: cell * 0.5, fontWeight: FontWeight.w700),
+          color: color,
+          fontSize: cell * 0.5,
+          fontWeight: FontWeight.w700,
+        ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();

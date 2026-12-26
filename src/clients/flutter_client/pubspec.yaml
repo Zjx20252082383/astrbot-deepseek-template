@@ -64,8 +64,6 @@ flutter:
     - assets/ocean_maiden.jpg
     # 鲸鱼娘 3D 转盘图集（48 帧 / 8x6，由 bpy 渲染）
     - assets/whale/
-    # 鲸鱼娘环视 36 帧真画（透明底 webp，一格 10°，见 lib/whale_turn.dart）
-    - assets/turn/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -9,6 +9,7 @@ import 'fleet_page.dart';
 import 'guardian_page.dart';
 import 'logs_page.dart';
 import 'nebula_page.dart';
+import 'now_card.dart';
 import 'overview_page.dart';
 import 'params_page.dart';
 import 'persona_page.dart';
@@ -67,11 +68,17 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       // 8 秒 + 失败再试一次：serve.py 冷启动/被一个慢请求（棋盘首次 import 约 9.5 秒）
       // 占住时，5 秒就判「离线」是误报。两次都失败才算真离线。
-      var j = await apiGet(widget.base, '/api/ping',
-          timeout: const Duration(seconds: 8));
+      var j = await apiGet(
+        widget.base,
+        '/api/ping',
+        timeout: const Duration(seconds: 8),
+      );
       if (j['status'] != 'ok') {
-        j = await apiGet(widget.base, '/api/ping',
-            timeout: const Duration(seconds: 8));
+        j = await apiGet(
+          widget.base,
+          '/api/ping',
+          timeout: const Duration(seconds: 8),
+        );
       }
       sw.stop();
       if (!mounted) return;
@@ -85,8 +92,11 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       // 第一次抛异常也再试一次：真的断网/地址错了两次都会失败，慢≠离线。
       try {
-        final j2 = await apiGet(widget.base, '/api/ping',
-            timeout: const Duration(seconds: 8));
+        final j2 = await apiGet(
+          widget.base,
+          '/api/ping',
+          timeout: const Duration(seconds: 8),
+        );
         if (!mounted) return;
         setState(() {
           _pingOk = j2['status'] == 'ok';
@@ -108,8 +118,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _loadAvatars() async {
     try {
-      final j = await apiGet(widget.base, '/api/avatar',
-          timeout: const Duration(seconds: 6));
+      final j = await apiGet(
+        widget.base,
+        '/api/avatar',
+        timeout: const Duration(seconds: 6),
+      );
       if (!mounted) return;
       setState(() {
         _botTs = (j['bot'] is Map) ? (j['bot']['ts'] as num?)?.toInt() ?? 0 : 0;
@@ -131,6 +144,11 @@ class _SettingsPageState extends State<SettingsPage> {
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 28),
       children: [
         _heading(),
+        NowCard(
+          base: widget.base,
+          onOpen: () => _open(OverviewPage(base: widget.base)),
+        ),
+        const SizedBox(height: 12),
         _section('实时观测', [
           _navTile(
             Icons.monitor_heart_outlined,
@@ -198,8 +216,10 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
         _section('悬浮球', [
           if (!widget.floatingSupported)
-            Text('当前平台不支持悬浮球（仅 Android 原生端有）。',
-                style: TextStyle(fontSize: 12.5, color: theme.hintColor))
+            Text(
+              '当前平台不支持悬浮球（仅 Android 原生端有）。',
+              style: TextStyle(fontSize: 12.5, color: theme.hintColor),
+            )
           else
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -212,7 +232,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 style: const TextStyle(fontSize: 11.5),
               ),
               value: widget.floatingOn,
-              onChanged: widget.floatingBusy ? null : (_) => widget.onToggleFloating(),
+              onChanged: widget.floatingBusy
+                  ? null
+                  : (_) => widget.onToggleFloating(),
             ),
         ]),
         _section('连接', [
@@ -222,7 +244,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: SelectableText(
                   widget.base,
                   style: const TextStyle(
-                      fontFamily: 'monospace', fontSize: 12.5, height: 1.4),
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                    height: 1.4,
+                  ),
                 ),
               ),
               const SizedBox(width: 6),
@@ -231,7 +256,10 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           if (_pingMsg != null) ...[
             const SizedBox(height: 6),
-            Text(_pingMsg!, style: TextStyle(fontSize: 12, color: theme.hintColor)),
+            Text(
+              _pingMsg!,
+              style: TextStyle(fontSize: 12, color: theme.hintColor),
+            ),
           ],
           const SizedBox(height: 10),
           Wrap(
@@ -276,7 +304,11 @@ class _SettingsPageState extends State<SettingsPage> {
             '识海 · 原生壳 + 原生观测台\n'
             '每张面板都直连 ${widget.base} 的同一份状态：'
             '状态走 /api/state，日志走 /api/logs，参数写回 /api/control。',
-            style: TextStyle(fontSize: 11.5, height: 1.6, color: theme.hintColor),
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.6,
+              color: theme.hintColor,
+            ),
           ),
         ]),
       ],
@@ -285,9 +317,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _heading() {
     final ok = _pingOk;
-    final color = ok == null
-        ? kDim
-        : (ok ? kCyan : const Color(0xFFD95757));
+    final color = ok == null ? kDim : (ok ? kCyan : const Color(0xFFD95757));
     return Padding(
       padding: const EdgeInsets.fromLTRB(2, 4, 2, 12),
       child: Row(
@@ -295,7 +325,11 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           const Text(
             '观测台',
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: 1.0),
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
+            ),
           ),
           const SizedBox(width: 8),
           Padding(
@@ -325,18 +359,20 @@ class _SettingsPageState extends State<SettingsPage> {
         child: Icon(icon, size: 19, color: kIce),
       ),
       title: Text(title, style: const TextStyle(fontSize: 14)),
-      subtitle: Text(sub,
-          style: const TextStyle(fontSize: 11.5, height: 1.4, color: kDim)),
+      subtitle: Text(
+        sub,
+        style: const TextStyle(fontSize: 11.5, height: 1.4, color: kDim),
+      ),
       trailing: const Icon(Icons.chevron_right, size: 20, color: kDim),
       onTap: () => _open(page),
     );
   }
 
   Widget _divider() => Divider(
-        height: 1,
-        thickness: 1,
-        color: Colors.black.withValues(alpha: 0.05),
-      );
+    height: 1,
+    thickness: 1,
+    color: Colors.black.withValues(alpha: 0.05),
+  );
 
   Widget _statusChip() {
     final ok = _pingOk;
@@ -346,8 +382,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final label = _pinging
         ? '测…'
         : ok == null
-            ? '未测'
-            : (ok ? '${_pingMs ?? 0}ms' : '离线');
+        ? '未测'
+        : (ok ? '${_pingMs ?? 0}ms' : '离线');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
@@ -379,9 +415,12 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           clipBehavior: Clip.antiAlias,
           child: ts > 0
-              ? Image.network(url,
+              ? Image.network(
+                  url,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const Icon(Icons.person_outline))
+                  errorBuilder: (_, __, ___) =>
+                      const Icon(Icons.person_outline),
+                )
               : const Icon(Icons.person_outline),
         ),
         const SizedBox(height: 4),

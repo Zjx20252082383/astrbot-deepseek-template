@@ -761,7 +761,8 @@ class _AuditPageState extends State<AuditPage> {
       else
         ...rows.map((e) {
           final it = _map(e);
-          final pass = it['pass'] == true;
+          // 账本字段叫 ok，pass 是同一件事的别名；两个都认，免得一边改了另一边全标成拦下。
+          final pass = (it['ok'] ?? it['pass']) == true;
           return Padding(
             padding: const EdgeInsets.only(bottom: 7),
             child: Row(

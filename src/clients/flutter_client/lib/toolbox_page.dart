@@ -2,14 +2,18 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'chess_page.dart';
+import 'douyin_page.dart';
 import 'future_page.dart' show NewCronSheet;
+import 'promise_page.dart';
 import 'ui.dart';
 
-/// 工具箱：棋盘、快递通知、定时任务、取件设置都收在这一页。
+/// 工具箱：棋盘、抖音、承诺账簿、快递通知、定时任务、取件设置都收在这一页。
 ///
 /// 2026-12-18 鑫鑫定：观测台只管「看」（总览、日志、审计、曲线、参数那一串），
 /// 要动手过日子的东西归工具箱。原来挂在 观测台 → 未来管理 里的
 /// 定时提醒和短信（快递）任务整块搬到这儿，观测台那边就只剩观测。
+/// 2026-12-26 改：棋盘、抖音、承诺账簿都只放入口行，点进去是全屏那一页——
+/// 之前棋盘直接嵌了 520 高，点开工具箱满屏是棋局，别的都藏在下面。
 class ToolboxPage extends StatefulWidget {
   const ToolboxPage({super.key, required this.base});
   final String base;
@@ -83,8 +87,11 @@ class _ToolboxPageState extends State<ToolboxPage> {
     });
     try {
       // 快递通知：短信解析出来的取件任务
-      final t = await apiGet(widget.base, '/api/tasks',
-          timeout: const Duration(seconds: 10));
+      final t = await apiGet(
+        widget.base,
+        '/api/tasks',
+        timeout: const Duration(seconds: 10),
+      );
       final tasks = ((t['data'] as Map?)?['tasks'] as List?) ?? const [];
       final express = tasks
           .whereType<Map>()
@@ -94,14 +101,20 @@ class _ToolboxPageState extends State<ToolboxPage> {
       _expressLive = express
           .where((m) => _liveStatus.contains('${m['status'] ?? ''}'))
           .toList();
-      _expressDone = express
-          .where((m) => !_liveStatus.contains('${m['status'] ?? ''}'))
-          .toList()
-        ..sort((a, b) => _num(b['created_at']).compareTo(_num(a['created_at'])));
+      _expressDone =
+          express
+              .where((m) => !_liveStatus.contains('${m['status'] ?? ''}'))
+              .toList()
+            ..sort(
+              (a, b) => _num(b['created_at']).compareTo(_num(a['created_at'])),
+            );
 
       // 定时任务
-      final jobs = await apiGet(widget.base, '/api/cron/jobs',
-          timeout: const Duration(seconds: 10));
+      final jobs = await apiGet(
+        widget.base,
+        '/api/cron/jobs',
+        timeout: const Duration(seconds: 10),
+      );
       _jobs = (((jobs['data'] as List?) ?? const [])
           .whereType<Map>()
           .map((m) => m.map((k, v) => MapEntry('$k', v)))
@@ -168,10 +181,16 @@ class _ToolboxPageState extends State<ToolboxPage> {
     final enable = job['enabled'] == false;
     try {
       final j = await apiPatch(
-          widget.base, '/api/cron/jobs/${Uri.encodeComponent(id)}',
-          {'enabled': enable});
+        widget.base,
+        '/api/cron/jobs/${Uri.encodeComponent(id)}',
+        {'enabled': enable},
+      );
       if (!mounted) return;
-      _snack(j['status'] == 'ok' ? (enable ? '已启用' : '已停用') : '操作失败：${j['message'] ?? ''}');
+      _snack(
+        j['status'] == 'ok'
+            ? (enable ? '已启用' : '已停用')
+            : '操作失败：${j['message'] ?? ''}',
+      );
       if (j['status'] == 'ok') _loadAll();
     } catch (e) {
       if (mounted) _snack('操作失败：$e');
@@ -187,15 +206,23 @@ class _ToolboxPageState extends State<ToolboxPage> {
         title: const Text('删掉这条任务？'),
         content: Text('「${job['name'] ?? '任务'}」到点就不会再跑了。'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('算了'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
         ],
       ),
     );
     if (ok != true) return;
     try {
       final j = await apiDelete(
-          widget.base, '/api/cron/jobs/${Uri.encodeComponent(id)}');
+        widget.base,
+        '/api/cron/jobs/${Uri.encodeComponent(id)}',
+      );
       if (!mounted) return;
       _snack(j['status'] == 'ok' ? '已删除' : '删除失败：${j['message'] ?? ''}');
       if (j['status'] == 'ok') _loadAll();
@@ -232,8 +259,9 @@ class _ToolboxPageState extends State<ToolboxPage> {
       'station_close': _ctxCtl['station_close']!.text.trim(),
       'walk_minutes': _ctxCtl['walk_minutes']!.text.trim(),
       'pickup_location': _ctxCtl['pickup_location']!.text.trim(),
-      'remind_before_close_minutes':
-          _ctxCtl['remind_before_close_minutes']!.text.trim(),
+      'remind_before_close_minutes': _ctxCtl['remind_before_close_minutes']!
+          .text
+          .trim(),
       'quiet_hours': [
         _ctxCtl['quiet_start']!.text.trim(),
         _ctxCtl['quiet_end']!.text.trim(),
@@ -241,10 +269,16 @@ class _ToolboxPageState extends State<ToolboxPage> {
     };
     setState(() => _savingCtx = true);
     try {
-      final j = await apiPost(widget.base, '/api/task_context', body,
-          timeout: const Duration(seconds: 10));
+      final j = await apiPost(
+        widget.base,
+        '/api/task_context',
+        body,
+        timeout: const Duration(seconds: 10),
+      );
       if (!mounted) return;
-      _snack(j['status'] == 'ok' ? '设置已保存，下一轮提醒按新值走' : '保存失败：${j['message'] ?? ''}');
+      _snack(
+        j['status'] == 'ok' ? '设置已保存，下一轮提醒按新值走' : '保存失败：${j['message'] ?? ''}',
+      );
     } catch (e) {
       if (mounted) _snack('保存失败：$e');
     } finally {
@@ -276,6 +310,10 @@ class _ToolboxPageState extends State<ToolboxPage> {
           children: [
             _boardCard(),
             const SizedBox(height: 12),
+            _douyinCard(),
+            const SizedBox(height: 12),
+            _promiseCard(),
+            const SizedBox(height: 12),
             _expressCard(theme),
             const SizedBox(height: 12),
             _cronCard(theme),
@@ -283,10 +321,19 @@ class _ToolboxPageState extends State<ToolboxPage> {
             _ctxCard(theme),
             if (_error != null) ...[
               const SizedBox(height: 12),
-              Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontSize: 12.5)),
+              Text(
+                _error!,
+                style: TextStyle(
+                  color: theme.colorScheme.error,
+                  fontSize: 12.5,
+                ),
+              ),
               Align(
                 alignment: Alignment.centerLeft,
-                child: OutlinedButton(onPressed: _loadAll, child: const Text('重试')),
+                child: OutlinedButton(
+                  onPressed: _loadAll,
+                  child: const Text('重试'),
+                ),
               ),
             ],
           ],
@@ -297,16 +344,78 @@ class _ToolboxPageState extends State<ToolboxPage> {
 
   // ---------- 棋盘 ----------
 
-  /// 棋盘不是入口按钮，是直接把 ChessPage 摆在这儿：算度在电脑的 chess.py，
-  /// 手机只负责摆子和点点，所以嵌进滚动页没有副作用，给个固定高度就够。
+  /// 棋盘只给入口：真下棋是一整页（盘面 + 走子面板），塞进滚动页里
+  /// 只剩一条五百多高的缝，看也看不全、拖子也别扭，点进去全屏更顺。
   Widget _boardCard() {
     return _card(
       title: '棋盘',
       subtitle: '跟小满下一盘 · 算棋在电脑上，手机只管摆子',
-      child: SizedBox(
-        height: 520,
-        child: ChessPage(base: widget.base),
+      child: _entry(
+        icon: Icons.grid_on,
+        title: '进棋盘',
+        hint: '点开是全屏的一盘',
+        onTap: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => ChessPage(base: widget.base))),
       ),
+    );
+  }
+
+  // ---------- 抖音 ----------
+
+  /// 她刷到什么、回过谁、发过什么，都记在电脑这边的台账里。
+  /// 量会一直长，所以这页放外面点开看，不摊进工具箱。
+  Widget _douyinCard() {
+    return _card(
+      title: '抖音',
+      subtitle: '她刷到的、回过的评论、发出去的作品',
+      child: _entry(
+        icon: Icons.play_circle_outline,
+        title: '看她的抖音',
+        hint: '浏览记录 · 评论 · 作品',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => DouyinPage(base: widget.base)),
+        ),
+      ),
+    );
+  }
+
+  // ---------- 承诺账簿 ----------
+
+  /// 她答应下来的事都在这里：待办的、结过的、错过的。
+  /// 之前只落在本机 self_ledger，人翻不到，就变成"说了也算说了"。
+  Widget _promiseCard() {
+    return _card(
+      title: '承诺账簿',
+      subtitle: '她答应你的事，一条条都记着',
+      child: _entry(
+        icon: Icons.receipt_long_outlined,
+        title: '翻账簿',
+        hint: '待办 · 已完成 · 错过',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => PromisePage(base: widget.base)),
+        ),
+      ),
+    );
+  }
+
+  /// 入口行的统一样子：左边图标、中间标题与一句说明、右边箭头。
+  Widget _entry({
+    required IconData icon,
+    required String title,
+    required String hint,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+      leading: Icon(icon, size: 20, color: kIce),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(hint, style: const TextStyle(fontSize: 11.5, color: kDim)),
+      trailing: const Icon(Icons.chevron_right, size: 20),
+      onTap: onTap,
     );
   }
 
@@ -325,10 +434,17 @@ class _ToolboxPageState extends State<ToolboxPage> {
           children: [
             if (live.isEmpty)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 14,
+                ),
                 child: Text(
                   '现在没有要取的快递。短信里解析出取件码，会自动出现在这儿。',
-                  style: TextStyle(fontSize: 12.5, color: theme.hintColor, height: 1.5),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: theme.hintColor,
+                    height: 1.5,
+                  ),
                 ),
               )
             else
@@ -339,8 +455,14 @@ class _ToolboxPageState extends State<ToolboxPage> {
                 child: ExpansionTile(
                   tilePadding: const EdgeInsets.symmetric(horizontal: 12),
                   childrenPadding: const EdgeInsets.only(bottom: 6),
-                  title: Text('已结束 ${done.length} 条', style: const TextStyle(fontSize: 13)),
-                  children: done.take(10).map((t) => _expressTile(t, theme, dim: true)).toList(),
+                  title: Text(
+                    '已结束 ${done.length} 条',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  children: done
+                      .take(10)
+                      .map((t) => _expressTile(t, theme, dim: true))
+                      .toList(),
                 ),
               ),
           ],
@@ -349,13 +471,18 @@ class _ToolboxPageState extends State<ToolboxPage> {
     );
   }
 
-  Widget _expressTile(Map<String, dynamic> t, ThemeData theme, {bool dim = false}) {
+  Widget _expressTile(
+    Map<String, dynamic> t,
+    ThemeData theme, {
+    bool dim = false,
+  }) {
     final ev = (t['evidence'] as Map?) ?? const {};
     final status = '${t['status'] ?? ''}';
     final label = _statusLabel[status] ?? status;
     final bits = <String>[
       if ('${ev['carrier'] ?? ''}'.isNotEmpty) '${ev['carrier']}',
-      if ('${ev['place'] ?? t['location'] ?? ''}'.isNotEmpty) '${ev['place'] ?? t['location']}',
+      if ('${ev['place'] ?? t['location'] ?? ''}'.isNotEmpty)
+        '${ev['place'] ?? t['location']}',
       if ('${ev['pickup'] ?? ''}'.isNotEmpty) '取件码 ${ev['pickup']}',
       if (label.isNotEmpty) label,
     ];
@@ -363,8 +490,11 @@ class _ToolboxPageState extends State<ToolboxPage> {
     return ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-      leading: Icon(Icons.local_shipping_outlined,
-          size: 20, color: dim ? theme.disabledColor : kIce),
+      leading: Icon(
+        Icons.local_shipping_outlined,
+        size: 20,
+        color: dim ? theme.disabledColor : kIce,
+      ),
       title: Text(
         '${t['title'] ?? '取快递'}',
         style: TextStyle(
@@ -375,11 +505,18 @@ class _ToolboxPageState extends State<ToolboxPage> {
       ),
       subtitle: Text(
         bits.join(' · '),
-        style: TextStyle(fontSize: 11.5, color: dim ? theme.disabledColor : kDim),
+        style: TextStyle(
+          fontSize: 11.5,
+          color: dim ? theme.disabledColor : kDim,
+        ),
       ),
       trailing: Text(
         _fmt(when),
-        style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: theme.hintColor),
+        style: TextStyle(
+          fontSize: 11,
+          fontFamily: 'monospace',
+          color: theme.hintColor,
+        ),
       ),
     );
   }
@@ -389,7 +526,9 @@ class _ToolboxPageState extends State<ToolboxPage> {
   Widget _cronCard(ThemeData theme) {
     return _card(
       title: '定时任务',
-      subtitle: _jobs.isEmpty ? '还没有任务' : '${_jobs.where((j) => j['enabled'] != false).length} 个在跑',
+      subtitle: _jobs.isEmpty
+          ? '还没有任务'
+          : '${_jobs.where((j) => j['enabled'] != false).length} 个在跑',
       trailing: TextButton.icon(
         onPressed: _newJob,
         icon: const Icon(Icons.add, size: 18),
@@ -407,9 +546,14 @@ class _ToolboxPageState extends State<ToolboxPage> {
               )
             else if (_jobs.isEmpty)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                child: Text('点右上「新建」写一条，到点她会主动发消息。',
-                    style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 14,
+                ),
+                child: Text(
+                  '点右上「新建」写一条，到点她会主动发消息。',
+                  style: TextStyle(fontSize: 12.5, color: theme.hintColor),
+                ),
               )
             else
               ..._jobs.map((j) => _jobTile(j, theme)),
@@ -448,13 +592,24 @@ class _ToolboxPageState extends State<ToolboxPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (sub.isNotEmpty)
-            Text(sub, style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: kDim)),
+            Text(
+              sub,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontFamily: 'monospace',
+                color: kDim,
+              ),
+            ),
           if (note.isNotEmpty)
             Text(
               note,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, height: 1.4, color: theme.hintColor),
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.4,
+                color: theme.hintColor,
+              ),
             ),
         ],
       ),
@@ -463,8 +618,10 @@ class _ToolboxPageState extends State<ToolboxPage> {
         children: [
           IconButton(
             onPressed: () => _toggleJob(job),
-            icon: Icon(enabled ? Icons.pause_circle_outline : Icons.play_circle_outline,
-                size: 20),
+            icon: Icon(
+              enabled ? Icons.pause_circle_outline : Icons.play_circle_outline,
+              size: 20,
+            ),
             tooltip: enabled ? '停用' : '启用',
           ),
           IconButton(
@@ -490,9 +647,14 @@ class _ToolboxPageState extends State<ToolboxPage> {
         data: theme.copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-          title: const Text('取件与提醒设置', style: TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: const Text('她判断「来不来得及取」用这几个值',
-              style: TextStyle(fontSize: 11.5, color: kDim)),
+          title: const Text(
+            '取件与提醒设置',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          subtitle: const Text(
+            '她判断「来不来得及取」用这几个值',
+            style: TextStyle(fontSize: 11.5, color: kDim),
+          ),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -502,11 +664,15 @@ class _ToolboxPageState extends State<ToolboxPage> {
                   _field('station_close', '驿站关门', '例如 21:00'),
                   _field('walk_minutes', '步行分钟', '例如 12'),
                   _field('pickup_location', '默认取件点', '例如 菜鸟驿站(大学城店)'),
-                  Row(children: [
-                    Expanded(child: _field('quiet_start', '安静开始', '例如 23:00')),
-                    const SizedBox(width: 10),
-                    Expanded(child: _field('quiet_end', '安静结束', '例如 07:00')),
-                  ]),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _field('quiet_start', '安静开始', '例如 23:00'),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: _field('quiet_end', '安静结束', '例如 07:00')),
+                    ],
+                  ),
                   _field('remind_before_close_minutes', '提前提醒(分)', '例如 60'),
                   const SizedBox(height: 6),
                   Align(
@@ -530,7 +696,8 @@ class _ToolboxPageState extends State<ToolboxPage> {
       padding: const EdgeInsets.only(top: 8),
       child: TextField(
         controller: _ctxCtl[key],
-        keyboardType: key == 'walk_minutes' || key == 'remind_before_close_minutes'
+        keyboardType:
+            key == 'walk_minutes' || key == 'remind_before_close_minutes'
             ? TextInputType.number
             : TextInputType.text,
         decoration: InputDecoration(
@@ -569,13 +736,20 @@ class _ToolboxPageState extends State<ToolboxPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title,
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                       if (subtitle != null && subtitle.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
-                          child: Text(subtitle,
-                              style: const TextStyle(fontSize: 11.5, color: kDim)),
+                          child: Text(
+                            subtitle,
+                            style: const TextStyle(fontSize: 11.5, color: kDim),
+                          ),
                         ),
                     ],
                   ),
