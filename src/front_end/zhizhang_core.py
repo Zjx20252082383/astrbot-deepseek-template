@@ -1,4 +1,5 @@
 """Opt-in bridge for the single-owner text core. No chat/graph/memory hooks."""
+import ipaddress
 import math
 import os
 from contextlib import nullcontext
@@ -39,7 +40,7 @@ def expression_snapshot(state, style_params):
     return None, hints
 
 
-def start_for_owner(mind_engine, style_params, budget, *, network_scope=nullcontext):
+def start_for_owner(mind_engine, style_params, budget, *, network_scope=nullcontext, pairing=None):
     """Called explicitly by the local owner runtime with its existing model module.
 
     style_params is guard.persona.style_params. The engine is read on each
@@ -47,12 +48,15 @@ def start_for_owner(mind_engine, style_params, budget, *, network_scope=nullcont
     """
     if os.environ.get("ZHIZHANG_VERIFIED") != "1":
         return None
-    check(os.environ.get("ZHIZHANG_HOST", "127.0.0.1") == "127.0.0.1")
+    host = os.environ.get("ZHIZHANG_HOST", "127.0.0.1")
+    if host != "127.0.0.1":
+        check(pairing is not None and any(ipaddress.IPv4Address(host) in ipaddress.IPv4Network(net)
+                                         for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
     check(budget.HOST == "api.deepseek.com" and budget.MODEL == "deepseek-v4-pro")
-    check(budget.DB.is_file() and budget.used() < budget.LIMIT)
+    check(budget.DB.is_file() and (budget.LIMIT is None or budget.used() < budget.LIMIT))
 
     def config():
         return "https://" + budget.HOST, budget.credential(), budget.MODEL
 
     expression = ExpressionSource(lambda: expression_snapshot(mind_engine.state, style_params))
-    return start_if_verified(config, budget=budget, network_scope=network_scope, expression=expression)
+    return start_if_verified(config, budget=budget, network_scope=network_scope, expression=expression, pairing=pairing)

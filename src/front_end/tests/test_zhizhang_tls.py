@@ -40,7 +40,10 @@ class LoopbackTests(unittest.TestCase):
             def do_POST(self):
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 calls.append((self.path, data))
-                query = json.loads(data["messages"][1]["content"])
+                if len(data["messages"]) == 4:
+                    query = {"type": "free"}
+                else:
+                    query = json.loads(data["messages"][1]["content"])
                 answer = {"style": "plain", "refs": ["M0"], "insight": "pace"}
                 if "rows" in query:
                     answer["insight"] = "band"
@@ -50,6 +53,8 @@ class LoopbackTests(unittest.TestCase):
                     answer = dict(action="review", focus="all", goal=None, limit=None,
                                   protect=[], method="auto", comment="每餐看着不贵，合起来再看。[food.sum]。")
                 content = json.dumps(answer)
+                if query["type"] == "free":
+                    content = "购物和生活合计{{shopping+living}}元。\n这两块下月都还会发生吗？"
                 finish = "stop"
                 if query.get("format") == "dialogue":
                     content = json.dumps({"history": "private-marker"} if query["question"] == "结构异常"
@@ -96,7 +101,7 @@ class LoopbackTests(unittest.TestCase):
             stack.enter_context(contextlib.redirect_stderr(logs))
             stack.enter_context(contextlib.redirect_stdout(logs))
             server = service.start_if_verified(lambda: (base, "test-key", "synthetic"),
-                                               expression=lambda: "gentle")
+                                               expression=lambda: "gentle", pairing=service.PhonePairing("07369421"))
             stack.callback(server.server_close)
             stack.callback(server.shutdown)
             probe = SRC / "clients/flutter_client/test/zhizhang/loopback_probe.dart"
@@ -105,10 +110,19 @@ class LoopbackTests(unittest.TestCase):
                                     env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertEqual(logs.getvalue(), "")
-            self.assertEqual(len(calls), 10)
+            self.assertEqual(len(calls), 11)
             for i, (path, data) in enumerate(calls):
                 self.assertEqual(path, "/v1/chat/completions")
                 self.assertEqual(data["model"], "synthetic")
+                if i == 10:
+                    self.assertEqual([m["role"] for m in data["messages"]], ["system", "user", "assistant", "user"])
+                    self.assertEqual(data["messages"][-1]["content"], "可以，从 AA 聚餐聊起吧。")
+                    self.assertNotIn("response_format", data)
+                    self.assertNotIn("thinking", data)
+                    self.assertNotIn("max_tokens", data)
+                    self.assertNotIn("temperature", data)
+                    self.assertNotIn(owner, str(data))
+                    continue
                 self.assertEqual([m["role"] for m in data["messages"]], ["system", "user"])
                 query = json.loads(data["messages"][1]["content"])
                 if i >= 4:

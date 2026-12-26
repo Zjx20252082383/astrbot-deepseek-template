@@ -15,7 +15,6 @@ import javax.crypto.Mac
 /** 只读取本次系统选取的文件，无持久 URI 权限，不经聊天和头像缓存。 */
 class BillBridge(private val activity: Activity, messenger: BinaryMessenger) {
     private var depth = 0
-    private var alreadySecure = false
     private var pending: MethodChannel.Result? = null
 
     init {
@@ -24,17 +23,9 @@ class BillBridge(private val activity: Activity, messenger: BinaryMessenger) {
                 "select" -> select(result)
                 "storage" -> background(result) { storage() }
                 "protect" -> {
-                    val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
-                    if (call.arguments == true) {
-                        if (depth++ == 0) {
-                            alreadySecure = (activity.window.attributes.flags and flag) != 0
-                            sensitive = true
-                            activity.window.addFlags(flag)
-                        }
-                    } else if (depth > 0 && --depth == 0) {
-                        if (!alreadySecure) activity.window.clearFlags(flag)
-                        sensitive = false
-                    }
+                    // 仅暂停识海自动读屏，用户仍可用系统截屏和录屏。
+                    if (call.arguments == true) depth++ else if (depth > 0) depth--
+                    sensitive = depth > 0
                     result.success(null)
                 }
                 else -> result.notImplemented()

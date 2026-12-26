@@ -27,6 +27,17 @@ extension _Overview on _PageState {
       categories.update(e.decision.category!, (x) => x + n, ifAbsent: () => n);
       days.update(e.at.day, (x) => x + n, ifAbsent: () => n);
     }
+    bool automatic(Entry e) =>
+        e.status == Status.settled &&
+        !rows[e.id]!.manual &&
+        (e.decision.purpose == Purpose.expense ||
+            e.decision.purpose == Purpose.income);
+    final groups = <String, bool Function(Entry)>{
+      '自动分类': (e) =>
+          automatic(e) && !e.decision.suggested && !e.decision.unclassified,
+      '建议复核': (e) => automatic(e) && e.decision.suggested,
+      '待分类': (e) => e.status == Status.settled && e.decision.unclassified,
+    };
     final sorted = categories.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     Widget metric(
@@ -184,11 +195,7 @@ extension _Overview on _PageState {
                   child: Padding(
                     padding: const EdgeInsets.all(6),
                     child: Text(
-                      '支出占收入  ${!r.complete
-                          ? "无法计算（范围不全）"
-                          : r.incomeCents == 0
-                          ? "无法计算（收入为零）"
-                          : _percent(r.spendingBps!)}',
+                      '支出占收入  ${r.spendingRatioText}',
                       style: const TextStyle(color: Colors.white),
                     ),
                   ),
@@ -203,6 +210,19 @@ extension _Overview on _PageState {
               ],
             ),
           ),
+          if (!widget.demo && r.entries.any(automatic))
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final group in groups.entries)
+                  TextButton(
+                    onPressed: () => _show(group.key, (_, e) => group.value(e)),
+                    child: Text(
+                      '${group.key} · ${r.entries.where(group.value).length} 笔',
+                    ),
+                  ),
+              ],
+            ),
           if (comparison.comparable)
             card([
               Text(

@@ -62,8 +62,7 @@ enum PurposeOfRequest {
   };
 }
 
-/// Only standard topics are shared. Demo consultations additionally preview
-/// the filtered current question, separately from the aggregate-only protocol.
+/// Standard labels for the ledger summary.
 const topics = [
   'all',
   '外卖',

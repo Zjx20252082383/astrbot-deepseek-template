@@ -118,6 +118,16 @@ class Analysis {
   final Platform? platform;
   final bool daily;
   final int limit, minimum;
+  Analysis get dailyBasis => daily
+      ? this
+      : Analysis(
+          pair,
+          platform: platform,
+          daily: true,
+          limit: limit,
+          minimum: minimum,
+          older: older,
+        );
   MonthReport get now => pair.current;
   MonthReport get before => pair.previous;
   String get basis => daily ? '日常消费' : '实际总消费';
@@ -340,7 +350,7 @@ class Analysis {
     add(
       Dimension.balance,
       '按实际总消费计算',
-      '收入 ${yuan(now.incomeCents)}，支出 ${yuan(now.totalCents)}，归属月结余 ${yuan(now.balanceCents)}。${now.ready && now.incomeCents > 0 ? "支出占收入 ${share(now.totalCents, now.incomeCents)}" : "收入为零或数据不足，无法计算占比。"}',
+      '收入 ${yuan(now.incomeCents)}，支出 ${yuan(now.totalCents)}，归属月结余 ${yuan(now.balanceCents)}。支出占收入 ${now.spendingRatioText}。',
       [Evidence(now, '收入', income), Evidence(now, '实际总消费', all)],
     );
     final a = comparableMeals('外卖'), b = comparableMeals('食堂');

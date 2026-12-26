@@ -66,6 +66,14 @@ class MonthReport {
       .fold(0, (sum, row) => _sum(sum, netCents[row.id] ?? 0));
   int get dailyCents => totalCents - oneOffCents;
   int get balanceCents => incomeCents - totalCents;
+  String get spendingRatioText {
+    if (!complete) return '无法计算（范围不全）';
+    final bp = spendingBps;
+    if (bp == null) return '无法计算（收入为零）';
+    final value = '${bp ~/ 100}.${(bp % 100).toString().padLeft(2, '0')}%';
+    return ready ? value : '$value（暂算）';
+  }
+
   int? get spendingBps => complete ? _bps(totalCents, incomeCents) : null;
 
   int dailyFor(Category category, {String? detail}) => entries

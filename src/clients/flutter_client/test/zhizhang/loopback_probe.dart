@@ -7,9 +7,28 @@ import 'package:shihai_client/zhizhang/conversation/client.dart';
 
 Future<void> main(List<String> args) async {
   final port = int.parse(args[1]), providerPort = int.parse(args[2]);
-  final token = Platform.environment['ZHIZHANG_OWNER_TOKEN']!;
+  final cert = File(args.first).readAsBytesSync();
+  Future<String> pair(String code) =>
+      ProtectedClient.pair(InternetAddress.loopbackIPv4, port, code, cert);
+  try {
+    await pair('12345678');
+    throw StateError('wrong PIN accepted');
+  } on FormatException {
+    /* denied */
+  }
+  final token = await pair('07369421');
+  if (token != Platform.environment['ZHIZHANG_OWNER_TOKEN']) {
+    throw StateError('wrong session');
+  }
+  try {
+    await pair('07369421');
+    throw StateError('pairing code replayed');
+  } on FormatException {
+    /* consumed */
+  }
   ProtectedClient client(String secret, String policy, {bool pinned = true}) =>
       ProtectedClient(
+        phoneAddress: pinned ? InternetAddress.loopbackIPv4 : null,
         trustedCertificate: pinned ? File(args.first).readAsBytesSync() : null,
         endpoint: Uri.parse('https://127.0.0.1:$port/api/zhizhang/analysis'),
         provider: Uri.parse('https://127.0.0.1:$providerPort/v1'),
@@ -167,5 +186,18 @@ Future<void> main(List<String> args) async {
     if (error != AnalysisFailure.structure) {
       throw StateError('Wrong failure stage');
     }
+  }
+  final contextual = {
+    ...dialogue,
+    'request_id': jsonDecode(body('brief'))['request_id'],
+    'context': [
+      {'question': '我想省钱。', 'reply': '哪一项值得留意？'},
+    ],
+    'question': '可以，从 AA 聚餐聊起吧。',
+  };
+  final response = await target.send(jsonEncode(contextual));
+  if (response['request_id'] != contextual['request_id'] ||
+      response['reply'] != '购物和生活合计720元。\n这两块下月都还会发生吗？') {
+    throw StateError('Free dialogue did not round-trip');
   }
 }

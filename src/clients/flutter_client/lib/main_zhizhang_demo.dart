@@ -74,7 +74,7 @@ Future<void> seedNovember(BillRepository book) async {
   }
 }
 
-Future<BillRepository> _demo() async {
+Future<BillRepository> openDemo() async {
   final book = await openDemoBills();
   try {
     await seedNovember(book);
@@ -110,7 +110,7 @@ Future<void> main() async {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff465bbc)),
       ),
-      home: ZhizhangPage(open: _demo, demo: true, analysisClient: client),
+      home: ZhizhangPage(open: openDemo, demo: true, analysisClient: client),
     ),
   );
 }

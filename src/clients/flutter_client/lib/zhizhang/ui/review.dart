@@ -145,6 +145,10 @@ class _ReviewState extends State<_Review> {
         children: [
           if (single) ...[
             _Heading(_description(row.source)),
+            if (row.decision.suggested && !row.manual)
+              const Text('根据交易类别、商家和商品推测，已计入消费，可在下方纠正。'),
+            if (row.decision.unclassified)
+              const Text('已计入消费，补充分类后可以查看更准确的分类占比。'),
             Text('${_time(row.source.at)} · ${_money(row.source.cents)}'),
           ],
           if (active) ...[

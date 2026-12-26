@@ -16,9 +16,17 @@ abstract interface class AnalysisClient {
   Future<Map<String, dynamic>> send(String body);
 }
 
+abstract interface class StreamingAnalysisClient implements AnalysisClient {
+  Future<Map<String, dynamic>> sendWhileCurrent(
+    String body,
+    bool Function() active, {
+    void Function(String)? onDelta,
+  });
+}
+
 /// No default destination or credentials. Provision only after checking the
 /// service identity, owner authorization, provider policy and isolation.
-class ProtectedClient implements AnalysisClient {
+class ProtectedClient implements StreamingAnalysisClient {
   ProtectedClient({
     required this.endpoint,
     required this.provider,
@@ -26,7 +34,12 @@ class ProtectedClient implements AnalysisClient {
     required this.retention,
     required this._credential,
     List<int>? trustedCertificate,
+    this.phoneAddress,
   }) {
+    if (phoneAddress != null &&
+        (trustedCertificate == null || endpoint.host != '127.0.0.1')) {
+      throw ArgumentError('手机连接需要本机服务证书');
+    }
     if (trustedCertificate != null) {
       _trust = SecurityContext(withTrustedRoots: false)
         ..setTrustedCertificatesBytes(trustedCertificate);
@@ -49,26 +62,84 @@ class ProtectedClient implements AnalysisClient {
       throw ArgumentError('未验证的服务地址');
     }
   }
+  // Authenticate the same pinned TLS service as USB. Only the TCP route
+  // changes with Wi-Fi. The private certificate is never accepted by exception.
+  final InternetAddress? phoneAddress;
+  static HttpClient _transport(
+    SecurityContext? trust,
+    InternetAddress? address,
+  ) {
+    final client = HttpClient(context: trust)
+      ..connectionTimeout = const Duration(seconds: 5);
+    if (address != null) {
+      client.findProxy = (_) => 'DIRECT';
+      client.connectionFactory = (uri, proxy, port) async {
+        final task = await Socket.startConnect(address, uri.port);
+        final tls = task.socket.then(
+          (socket) =>
+              SecureSocket.secure(socket, host: uri.host, context: trust),
+        );
+        return ConnectionTask.fromSocket(tls, task.cancel);
+      };
+    }
+    return client;
+  }
+
+  static Future<String> pair(
+    InternetAddress address,
+    int port,
+    String code,
+    List<int> certificate,
+  ) async {
+    final trust = SecurityContext(withTrustedRoots: false)
+      ..setTrustedCertificatesBytes(certificate);
+    final client = _transport(trust, address);
+    try {
+      final req = await client.postUrl(
+        Uri.https('127.0.0.1:$port', '/api/zhizhang/pair'),
+      );
+      req
+        ..followRedirects = false
+        ..contentLength = 8
+        ..add(ascii.encode(code));
+      final response = await req.close().timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200 || response.contentLength != 43) {
+        throw const FormatException('配对码无效或已过期');
+      }
+      final token = await ascii.decoder
+          .bind(response)
+          .join()
+          .timeout(const Duration(seconds: 5));
+      if (!RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(token)) {
+        throw const FormatException();
+      }
+      return token;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   final Uri endpoint, provider;
   SecurityContext? _trust;
   final String model, retention;
   @override
   String get recipient =>
-      '${endpoint.origin}\n模型服务 · $provider\n模型 · $model\n数据保留 · $retention';
+      '${endpoint.replace(host: phoneAddress?.address).origin}\n模型服务 · $provider\n模型 · $model\n数据保留 · $retention';
   final Future<String> Function() _credential;
   @override
   Future<Map<String, dynamic>> send(String body) =>
       sendWhileCurrent(body, () => true);
+  @override
   Future<Map<String, dynamic>> sendWhileCurrent(
     String body,
-    bool Function() active,
-  ) async {
+    bool Function() active, {
+    void Function(String)? onDelta,
+  }) async {
     final token = await _credential();
     if (!active() || !RegExp(r'^[!-~]{32,}$').hasMatch(token)) {
       throw StateError('未验证身份');
     }
-    final client = HttpClient(context: _trust)
-      ..connectionTimeout = const Duration(seconds: 5);
+    final client = _transport(_trust, phoneAddress);
     if (endpoint.host == '127.0.0.1') client.findProxy = (_) => 'DIRECT';
     try {
       final req = await client.postUrl(endpoint);
@@ -87,8 +158,51 @@ class ProtectedClient implements AnalysisClient {
         req.abort();
         throw StateError('已撤销');
       }
+      final request = jsonDecode(body) as Map;
+      final streaming =
+          request.containsKey('context') && request['format'] == 'dialogue';
+      if (streaming) {
+        req.headers.set(HttpHeaders.acceptHeader, 'application/x-ndjson');
+      }
       req.add(bytes);
-      final res = await req.close().timeout(const Duration(seconds: 20));
+      final res = await req.close().timeout(const Duration(seconds: 120));
+      if (streaming &&
+          res.statusCode == 200 &&
+          res.headers.contentType?.mimeType == 'application/x-ndjson' &&
+          res.headers.value(HttpHeaders.cacheControlHeader) == 'no-store') {
+        final reply = StringBuffer();
+        var bytesRead = 0;
+        final chunks = res.timeout(const Duration(seconds: 120)).map<List<int>>(
+          (chunk) {
+            bytesRead += chunk.length;
+            if (bytesRead > 4194304 || !active()) throw const FormatException();
+            return chunk;
+          },
+        );
+        final lines = chunks
+            .transform(utf8.decoder)
+            .transform(const LineSplitter());
+        await for (final line in lines) {
+          final frame = jsonDecode(line) as Map<String, dynamic>;
+          if (!active() ||
+              frame['request_id'] != request['request_id'] ||
+              frame['version'] != request['version']) {
+            throw const FormatException();
+          }
+          if (frame['done'] == true) {
+            return {
+              'request_id': frame['request_id'],
+              'version': frame['version'],
+              'reply': reply.toString(),
+            };
+          }
+          final delta = frame['delta'] as String;
+          reply.write(delta);
+          if (reply.length > 262144) throw const FormatException();
+          onDelta?.call(delta);
+        }
+        throw AnalysisFailure.upstream;
+      }
       if ((res.statusCode != 200 && res.statusCode != 502) ||
           res.headers.contentType?.mimeType != 'application/json' ||
           res.headers.value(HttpHeaders.cacheControlHeader) != 'no-store') {
@@ -96,7 +210,9 @@ class ProtectedClient implements AnalysisClient {
       }
       final output = <int>[];
       await for (final chunk in res.timeout(const Duration(seconds: 10))) {
-        if (output.length + chunk.length > 32768) throw const FormatException();
+        if (output.length + chunk.length > 262144) {
+          throw const FormatException();
+        }
         output.addAll(chunk);
       }
       final response = jsonDecode(utf8.decode(output)) as Map<String, dynamic>;

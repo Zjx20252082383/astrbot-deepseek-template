@@ -8,12 +8,6 @@ const _label = {
   'tea': '奶茶',
   'dinner': '聚餐',
 };
-const adviceLabels = {
-  'meal': '换餐',
-  'price': '比价',
-  'track': '记录核对',
-  'pause': '推迟购买',
-};
 String consultationLabel(String code) =>
     _label[code] ?? Category.values.byName(code).label;
 
@@ -38,7 +32,12 @@ const _aliases = {
   '社交': '人情社交',
   '生活费': '日常生活',
 };
-final _subjects = {..._aliases.keys, ...topics.where((s) => s != 'all'), '游戏'};
+final _subjects = {
+  ..._aliases.keys,
+  ...topics.where((s) => s != 'all'),
+  '游戏',
+  '咖啡',
+};
 Set<String> _list(Map state, String key) =>
     Set<String>.from(state[key] ?? const []);
 void _putList(Map state, String key, Set<String> values) {
@@ -112,13 +111,6 @@ class _Allocation {
   int available(Entry e) => a.now.netCents[e.id]! - locked[e.id]!;
   int remaining(Group g) => g.rows.fold(0, (n, e) => n + available(e));
   Group untouched(Group g) => g.where((e) => locked[e.id] == 0);
-  Map<String, String> scopes(Map<String, Group> groups) => {
-    for (final entry in groups.entries)
-      if (entry.value.rows.any(
-        (e) => (state['facts']?[e.id]?['cents'] ?? 0) > 0,
-      ))
-        entry.key: remaining(entry.value) == 0 ? 'all' : 'some',
-  };
   String breakdown() {
     final parts = <String, int>{};
     for (final e in a.current.rows) {
@@ -296,6 +288,8 @@ extension _TurnConditions on Conversation {
 }
 
 const _trialFields = {
+  'canteenPrice',
+  'awaitingCanteen',
   'goal',
   'limit',
   'method',
@@ -346,7 +340,9 @@ void _updateFacts(Analysis a, String text, Map<String, dynamic> state) {
   if (amounts.isEmpty &&
       !clarifying &&
       !RegExp('这笔|那笔').hasMatch(q) &&
-      asked == null) {
+      (asked == null || !stated)) {
+    // A follow-up naming whole categories is not an answer to a previous
+    // question about a transaction. Category preferences are handled above.
     return;
   }
   if (pending != null && !clarifying && amounts.isEmpty) return;

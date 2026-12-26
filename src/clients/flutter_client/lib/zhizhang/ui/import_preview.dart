@@ -132,7 +132,7 @@ class _PreviewState extends State<_Preview> {
                   Text(
                     '${_direction(d)}  ${f.total(d).count} 笔   ${_money(f.total(d).cents)}',
                   ),
-                const Text('原始流水仅供对账，确认用途后计算本人消费。'),
+                const Text('明确消费自动计入，待分类也计入支出。用途不清的转账和红包可稍后核对。'),
                 if (p.replayed) const Text('文件已导入，再次确认不会重复计入。'),
                 Wrap(
                   spacing: 6,
@@ -175,7 +175,10 @@ class _PreviewState extends State<_Preview> {
                   Text(
                     '${_time(s.at)} · ${_direction(s.direction)}\n${_description(s)} · ${s.rawStatus}',
                   ),
-                  if (rule != null) Text('匹配已保存的商家与商品规则 · ${_label(rule)}'),
+                  if (rule != null)
+                    Text(
+                      '${rule.suggested ? '建议复核' : '自动识别'} · ${_label(rule)}',
+                    ),
                   if (c.reason.isNotEmpty)
                     Text(
                       c.reason,

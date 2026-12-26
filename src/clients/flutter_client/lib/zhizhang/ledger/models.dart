@@ -41,11 +41,14 @@ class Decision {
     this.category,
     this.detail,
     this.oneOff = false,
+    this.suggested = false,
   });
   final Purpose purpose;
   final Category? category;
   final String? detail;
   final bool oneOff;
+  final bool suggested;
+  bool get unclassified => category == Category.other && detail == '待分类';
 
   void _validate(Direction direction) {
     if (purpose == Purpose.neutral && direction != Direction.neutral) {

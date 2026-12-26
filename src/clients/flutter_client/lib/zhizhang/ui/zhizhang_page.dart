@@ -21,6 +21,7 @@ import '../ledger.dart';
 
 part 'overview.dart';
 part 'analysis.dart';
+part 'savings.dart';
 part 'import_preview.dart';
 part 'details.dart';
 part 'review.dart';
@@ -301,7 +302,7 @@ class _PageState extends State<ZhizhangPage> {
         platform = null;
         filter = null;
         account = name;
-        notice = p.replayed ? '文件已导入，未重复记账' : '已合并到${_month(month!)}，请核对交易用途。';
+        notice = p.replayed ? '文件已导入，未重复记账' : '已合并到${_month(month!)}，已自动统计，可直接查看分析。';
       } finally {
         p.cancel();
       }
@@ -458,7 +459,7 @@ class _PageState extends State<ZhizhangPage> {
                     Text(
                       widget.analysisClient == null
                           ? const bool.hasEnvironment('ZHIZHANG_CERT')
-                                ? '离线 · 请在电脑运行「启动知帐演示」'
+                                ? '合成账本 · 当前离线'
                                 : '合成账本 · 离线演示'
                           : '合成账本 · 大肥鱼专属对话',
                       style: const TextStyle(color: _sea),

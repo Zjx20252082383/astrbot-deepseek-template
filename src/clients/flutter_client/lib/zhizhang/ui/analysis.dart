@@ -10,11 +10,10 @@ extension _Insights on _PageState {
     final rows = data['rows'] as List?;
     final terms = data['terms'] as List?;
     final consulting = data['type'] == 'consult';
-    final limits = data['constraints'] as Map?;
     final topic = data['topic'] == 'all' ? a.basis : data['topic'];
     final purpose = switch (data['type']) {
       'deep' => '生成深度报告',
-      'consult' => '分析合成账本，回答这次提问',
+      'consult' => '分析所选账单，回答这次提问',
       'query_intent' => '理解你的问题',
       _ => '回答你对$topic的追问',
     };
@@ -42,7 +41,7 @@ extension _Insights on _PageState {
               content: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('用于$purpose。取消后仍可查看本地统计。'),
+                  Text('用于$purpose。'),
                   const SizedBox(height: 12),
                   Text('发给谁', style: Theme.of(ctx).textTheme.titleSmall),
                   Text(who),
@@ -50,47 +49,25 @@ extension _Insights on _PageState {
                   Text('本次发送', style: Theme.of(ctx).textTheme.titleSmall),
                   if (consulting) ...[
                     Text('问题“${data['question']}”'),
+                    if ((data['context'] as List?)?.isNotEmpty == true)
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: Text('随本次发送的前文（${data["context"].length} 轮）'),
+                        children: [
+                          for (final pair in data['context'])
+                            ListTile(
+                              title: Text(pair['question']),
+                              subtitle: Text(pair['reply']),
+                            ),
+                        ],
+                      ),
                     if (data['format'] == 'dialogue' &&
                         data['voice'] == 'friendly')
                       const Text(
                         '本机根据大肥鱼的人格和心智选择表达提示（如温和、直接或简洁）给模型，不发送人设原文或心智数值。',
                       ),
-                    const Text('请先检查问题中没有真实姓名、商家或其他私人信息。取消后可改写。'),
-                    if (data['topic'] != 'all') Text('上轮话题 · ${data['topic']}'),
-                    if (limits?['keepQuality'] == true)
-                      const Text('保留生活质量与便利性'),
-                    if (limits?['rejected'] != null)
-                      Text(
-                        '这次避开 · ${(limits!['rejected'] as List).map((k) => adviceLabels[k]).join("、")}',
-                      ),
-                    if (limits?['goal'] != null)
-                      Text('原目标 · 少花 ${yuan(limits!['goal'])}'),
-                    if (limits?['limit'] != null)
-                      Text('原换餐上限 · ${limits!['limit']} 次'),
-                    if (limits?['keep']?.isNotEmpty == true)
-                      Text('保留 · ${limits!['keep'].join("、")}'),
-                    for (final entry
-                        in (limits?['protected'] as Map? ?? {}).entries)
-                      Text(
-                        '${consultationLabel(entry.key)} · ${entry.value == "all" ? "本月记录全部保留" : "部分金额或记录保留"}',
-                      ),
-                    for (final entry
-                        in (limits?['exceptions'] as Map? ?? {}).entries)
-                      Text('${adviceLabels[entry.key]}仅在${entry.value}可考虑'),
-                    if (limits?['asked'] != null)
-                      Text('待说明用途 · ${consultationLabel(limits!["asked"])}'),
-                    if (limits?['method'] != null)
-                      Text('原可调范围 · ${_methodLabel(limits!['method'])}'),
-                    if (limits?['option'] != null)
-                      Text('上轮试算 · ${_methodLabel(limits!['option'])}'),
-                    if (limits?['pendingShop'] == true) const Text('待确认是否考虑购物'),
-                    if (limits?['pendingPrice'] == true)
-                      const Text('待确认是否降低剩余外卖均价'),
-                    if (limits?['priceChoice'] != null)
-                      Text(
-                        limits!['priceChoice'] ? '愿意降低剩余外卖均价' : '不接受降低剩余外卖均价',
-                      ),
-                    const Text('以下为本机已知条件和汇总。外卖、食堂、奶茶和聚餐已计入餐饮。'),
+                    if (data['incomplete'] == true) Text(a.warning),
+                    const Text('外卖、食堂、奶茶和聚餐已计入餐饮。'),
                   ],
                   Text(
                     '${_month(a.now.month)} · ${_platform(a.platform)} · ${a.basis} · ${Voice.values.byName(data["voice"]).label}',
@@ -111,7 +88,7 @@ extension _Insights on _PageState {
                   const SizedBox(height: 12),
                   Text(
                     consulting
-                        ? '仅本次使用以上信息，不附历史聊天或交易明细。'
+                        ? '问题和本次对话中已发送的问答会原样交给模型，连同所选账单的分类汇总一起发送。'
                         : '不发送问题原文、商家、备注或订单号。',
                   ),
                   if (consulting)
@@ -119,7 +96,7 @@ extension _Insights on _PageState {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('默认允许，下次不再询问'),
                       subtitle: const Text(
-                        '仅限本机合成账本同一范围、同一接收方的主动咨询。重启和开启新对话后仍有效。可在分析与隐私中撤销。明细仍须逐次确认，不写入共享记忆。',
+                        '适用于此账本和接收方，切换月份或重启后仍有效。可在分析与隐私中撤销。',
                       ),
                       value: remember,
                       onChanged: (v) => change(() => remember = v == true),
@@ -154,18 +131,12 @@ extension _Insights on _PageState {
         SendChoice.cancel;
   }
 
-  String _methodLabel(String code) => switch (code) {
-    'shop' => '购物',
-    'meal' => '外卖换食堂',
-    'both' => '换餐和购物',
-    _ => '待定',
-  };
-
   Future<void> _request(
     PurposeOfRequest type, {
     String question = '',
     bool details = false,
     bool manual = false,
+    bool suggested = false,
   }) async {
     if (dialog.waiting || !book.archiveReady) return;
     final a = analysis;
@@ -175,10 +146,13 @@ extension _Insights on _PageState {
         type: type,
         question: question,
         details: details,
-        manual: manual,
+        manual: manual || suggested,
+        onProgress: () {
+          if (mounted) _update(() {});
+        },
         choose: (who, body) async {
           final choice = await _previewAnalysis(a, who, body);
-          return mounted && input.text.trim() == question
+          return mounted && (suggested || input.text.trim() == question)
               ? choice
               : SendChoice.cancel;
         },
@@ -190,9 +164,12 @@ extension _Insights on _PageState {
         notice = null;
       });
       await task;
-      if (mounted &&
-          (!manual ||
-              dialog.records(a).lastOrNull?['source'] != '本地分析 · 未发送') &&
+      if (!mounted) return;
+      final last = dialog.records(a).lastOrNull;
+      final keepInput =
+          last?['source'] == '本地分析 · 未发送' ||
+          last?['diagnostic']?['stage'] == 'error';
+      if ((!manual || !keepInput) &&
           a.now.version == book.version &&
           input.text.trim() == question) {
         input.clear();
@@ -241,7 +218,7 @@ extension _Insights on _PageState {
     try {
       await dialog.configure(
         c,
-        scope: widget.demo && month != null ? analysis : null,
+        scope: month != null ? analysis : null,
         remember: remember,
       );
       snapshot = null;
@@ -268,7 +245,7 @@ extension _Insights on _PageState {
     }
     final who = dialog.consent.recipient;
     final c = Consent.load(dialog.consent.toMap(book.version), who);
-    var remember = widget.demo && month != null && dialog.remembered(analysis);
+    var remember = dialog.dialogueAuthorized;
     final result = await _route<String>(
       StatefulBuilder(
         builder: (context, change) => Scaffold(
@@ -289,40 +266,27 @@ extension _Insights on _PageState {
                 subtitle: Text(
                   who.isEmpty
                       ? '尚未配置经过身份、传输和隔离验证的服务，仅本地分析。'
-                      : '接收方 · $who\n允许新导入后自动短评，发送月份、平台、口径、版本、表达模式、合计和主要分类金额及笔数。深度分析与追问发送前可预览。',
+                      : '接收方 · $who\n允许新导入后自动短评，发送月份、平台、口径、版本、表达模式、合计和主要分类金额及笔数。保存后默认允许此账本向该接收方持续发送对话，切换月份和重启后仍有效。',
                 ),
                 value: c.enabled,
                 onChanged: who.isEmpty
                     ? null
                     : (v) => change(() {
                         c.enabled = v;
-                        if (!v) remember = false;
+                        remember = v;
                       }),
               ),
-              Text(
-                widget.demo
-                    ? '明细须逐次授权。自由咨询只发当前问题、必要条件和分类汇总，不附原账单或历史对话。请勿输入私人信息。'
-                    : '明细须逐次预览授权。不会发送原文件、姓名、订单号、商家、备注或原始问题。',
+              const Text(
+                '主动提问时，向上述接收方发送所选月份的分类金额、笔数、表达偏好、问题原文和本次对话已发送的问答。明细另行确认。',
               ),
               const Divider(height: 32),
-              if (widget.demo && month != null && c.enabled) ...[
+              if (c.enabled) ...[
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('AI 对话授权方式'),
                   subtitle: Text(remember ? '默认允许，不再询问' : '每次发送前询问'),
                   value: remember,
-                  onChanged: (v) async {
-                    if (v &&
-                        !await _ask(
-                          context,
-                          '允许同范围的后续咨询',
-                          '接收方 · $who\n仅限本机合成账本 ${_month(analysis.now.month)} · ${_platform(analysis.platform)} · ${analysis.basis}。主动提问时发送当前问题、话题、表达方式、有效条件和分类金额、笔数。重启和新对话后仍有效。明细另行确认，长期记忆关闭。保存设置后生效。',
-                          action: '确认允许',
-                        )) {
-                      return;
-                    }
-                    if (context.mounted) change(() => remember = v);
-                  },
+                  onChanged: (v) => change(() => remember = v),
                 ),
                 const Divider(height: 32),
               ],
@@ -430,7 +394,7 @@ extension _Insights on _PageState {
       });
     } else {
       if (result == 'revoke') c.enabled = false;
-      await _savePreferences(c, remember: widget.demo ? remember : null);
+      await _savePreferences(c, remember: remember);
     }
   }
 
@@ -630,7 +594,11 @@ extension _Insights on _PageState {
       icon: const Icon(Icons.chat_outlined, size: 18),
       onPressed: dialog.waiting
           ? null
-          : () => _request(PurposeOfRequest.followUp, question: prompts[step]),
+          : () => _request(
+              PurposeOfRequest.followUp,
+              question: prompts[step],
+              suggested: dialog.allowed,
+            ),
       label: Text('提问 ${step + 1}/4　${prompts[step]}'),
     );
   }
@@ -731,10 +699,36 @@ extension _Insights on _PageState {
                     ],
                   ),
                 ),
+              if (a.now.dailyCents > 0 && !dialog.waiting)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.savings_outlined),
+                  label: const Text('生成省钱方案'),
+                  onPressed: () async {
+                    final ref = await _route<Evidence>(
+                      _SavingsPage(dialog.savings(a)),
+                    );
+                    if (ref != null &&
+                        mounted &&
+                        book.version == ref.report.version) {
+                      origin = month;
+                      _show(
+                        ref.label,
+                        (r, e) =>
+                            r.version == ref.report.version &&
+                            ref.ids.contains(e.id),
+                      );
+                    }
+                  },
+                ),
               if (dialog.waiting)
-                const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: Text('正在处理本次分析…', style: TextStyle(color: _sea)),
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(
+                    chat && dialog.partialReply.isNotEmpty
+                        ? dialog.partialReply
+                        : '正在处理本次分析…',
+                    style: const TextStyle(color: _sea),
+                  ),
                 ),
               if (!chat) ...[
                 if (brief != null) _turn(a, brief),
@@ -807,13 +801,13 @@ extension _Insights on _PageState {
                     ),
                   ],
                 ),
+                if (widget.analysisClient != null && !dialog.allowed)
+                  TextButton.icon(
+                    onPressed: _preferences,
+                    icon: const Icon(Icons.shield_outlined),
+                    label: const Text('启用大肥鱼汇总分析'),
+                  ),
                 if (widget.demo) ...[
-                  if (widget.analysisClient != null && !dialog.allowed)
-                    TextButton.icon(
-                      onPressed: _preferences,
-                      icon: const Icon(Icons.shield_outlined),
-                      label: const Text('启用大肥鱼汇总分析'),
-                    ),
                   _demoPrompt(a, active),
                 ] else
                   Wrap(
@@ -821,6 +815,7 @@ extension _Insights on _PageState {
                     children: [
                       for (final q in [
                         '钱花在哪里？',
+                        '我还能怎么省钱？',
                         '最近是不是花钱有点猛？',
                         '外卖比上月少花多少？',
                         '有哪些固定支出？',
@@ -884,10 +879,8 @@ extension _Insights on _PageState {
                 Expanded(
                   child: TextField(
                     controller: input,
+                    // Android maps disabled suggestions to visible-password input.
                     enableIMEPersonalizedLearning: false,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    maxLength: 300,
                     decoration: const InputDecoration(
                       hintText: '询问本月消费…',
                       counterText: '',

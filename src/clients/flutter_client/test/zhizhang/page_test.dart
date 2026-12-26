@@ -108,8 +108,8 @@ void main() {
     expect(find.textContaining('未重复记账'), findsOneWidget);
   });
   testWidgets('T01/T05/T08/T10 微信与支付宝切换、待核对、批量分类与撤销', (t) async {
-    await add(file(paid));
-    await add(file(aliPaid, header: ali));
+    await add(file(paid.replaceFirst('商户消费', '转账')));
+    await add(file(aliPaid.replaceFirst('餐饮美食', '转账'), header: ali));
     await mount(t, height: 1100);
     await tap(t, '微信');
     expect(find.text('全部明细 · 1'), findsOneWidget);
@@ -266,8 +266,7 @@ void main() {
     await tap(t, '全部明细 · 1');
     await tap(t, '商户消费 · 商店 · 午饭,饮料');
     await tap(t, '核对与编辑');
-    await tap(t, '消费');
-    await tap(t, '餐饮美食');
+    expect(find.text('餐饮美食'), findsOneWidget);
     await t.enterText(find.byType(TextField).first, '早餐');
     await t.enterText(find.byType(TextField).last, '自定义备注');
     await tap(t, '本笔为一次性消费');
@@ -349,7 +348,6 @@ void main() {
     await tap(t, '全部明细 · 1');
     await tap(t, '商户消费 · 小店 · 午饭,饮料');
     await tap(t, '核对与编辑');
-    await tap(t, '消费');
     await tap(t, '购物消费');
     await tap(t, '本月同商家');
     expect(find.text('保存 1 笔'), findsOneWidget);
@@ -361,8 +359,9 @@ void main() {
     await t.tap(find.byTooltip('撤销上次核对'));
     await t.pumpAndSettle();
     expect(book.rows[id]!.note, '保留');
-    expect(book.report(dec).pending.length, 1);
-    expect(book.report(nov).pending.length, 1);
+    expect(book.report(dec).dailyFor(Category.food), 2401);
+    expect(book.report(nov).dailyFor(Category.food), 4802);
+    expect(book.rows.values.where((r) => r.manual).length, 1);
   });
   testWidgets('T10 趋势图按原单日期下钻，跨月部分退款后的金额可回查', (t) async {
     await add(file(paid));
@@ -461,7 +460,8 @@ void main() {
     await add(product('002', '书'));
     await add(product('003', '其他'));
     await add(product('004', '书', scope: 'b'));
-    expect(book.report(nov).pending.length, 2);
+    expect(book.report(nov).pending, isEmpty);
+    expect(book.report(nov).dailyFor(Category.other, detail: '待分类'), 4802);
     await expectLater(
       book.deleteUnusedDetail(Category.education, '参考书'),
       throwsStateError,

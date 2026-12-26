@@ -11,8 +11,8 @@ import '../privacy/consent.dart';
 import 'client.dart';
 
 part 'meal_estimate.dart';
+part 'savings.dart';
 part 'consultation.dart';
-part 'advice_policy.dart';
 part 'dialogue_state.dart';
 
 class Answer {
@@ -31,7 +31,7 @@ class Answer {
   final int? trialGoal;
 }
 
-// Strip voice controls before preparing a separately previewed demo consultation.
+// Standalone voice commands change this conversation's display preference.
 ({String question, Voice? voice}) parseTurn(String input) {
   final numbers = RegExp('(?:只看|只说|直接说|只要)数字');
   final calm = RegExp('别调侃我?|停止调侃|少调侃|别开玩笑');
@@ -71,6 +71,7 @@ class Conversation {
   bool _sameScope(Analysis a) =>
       _contextScope == a.scope && _contextVersion == a.now.version;
   bool waiting = false;
+  String partialReply = '';
   static final _demoAccount = sha256.convert(utf8.encode('合成演示')).toString();
   bool get _demoOnly =>
       syntheticDemo &&
@@ -90,25 +91,23 @@ class Conversation {
     _epoch++;
     book.archive.beginTurn();
     waiting = false;
+    partialReply = '';
     topic = 'all';
     _contextScope = null;
     _contextVersion = null;
     _lastIntent = null;
   }
 
-  String _permissionScope(Analysis a) => jsonEncode([
-    'consult/dialogue/v2',
-    'synthetic-owner',
+  String get _permissionScope => jsonEncode([
+    'consult/dialogue/v4',
+    syntheticDemo ? 'demo' : 'personal',
     consent.recipient,
-    a.scope,
-    book.batches.values.map((b) => b.account).toSet().toList()..sort(),
   ]);
+  bool get dialogueAuthorized =>
+      allowed && book.archive.permits(_permissionScope);
+
   bool remembered(Analysis a) =>
-      _owns(a) &&
-      allowed &&
-      syntheticDemo &&
-      book.version == a.now.version &&
-      book.archive.permits(_permissionScope(a));
+      _owns(a) && book.version == a.now.version && dialogueAuthorized;
 
   Future<void> configure(
     Consent next, {
@@ -134,15 +133,16 @@ class Conversation {
     );
     if (epoch == _epoch) consent = next;
     if (remember == true &&
-        scope != null &&
-        _owns(scope) &&
-        syntheticDemo &&
+        (scope == null || _owns(scope)) &&
         allowed &&
         epoch == _epoch) {
       await book.archive.authorize(
-        _permissionScope(scope),
+        _permissionScope,
         book.version,
-        () => epoch == _epoch && allowed && book.version == scope.now.version,
+        () =>
+            epoch == _epoch &&
+            allowed &&
+            (scope == null || book.version == scope.now.version),
       );
     }
   }
@@ -671,15 +671,16 @@ class Conversation {
 
   Future<Map<String, dynamic>> _send(
     String body,
-    bool Function() current,
-  ) async {
+    bool Function() current, {
+    void Function(String)? onDelta,
+  }) async {
     final sender = client!;
     bool active() => current() && allowed;
     if (!active()) throw StateError('已撤权');
-    return (sender is ProtectedClient
-            ? sender.sendWhileCurrent(body, active)
+    return (sender is StreamingAnalysisClient
+            ? sender.sendWhileCurrent(body, active, onDelta: onDelta)
             : sender.send(body))
-        .timeout(const Duration(seconds: 25));
+        .timeout(const Duration(seconds: 125));
   }
 
   Future<Answer?> _resolve(
@@ -772,6 +773,7 @@ class Conversation {
     bool details = false,
     bool manual = false,
     ConsultPreview? choose,
+    void Function()? onProgress,
   }) async {
     if (waiting ||
         !_owns(a) ||
@@ -797,49 +799,52 @@ class Conversation {
       final turn = parseTurn(question);
       final voice = followUp ? turn.voice ?? voiceFor(a) : consent.voice;
       final voiceOnly = turn.voice != null && turn.question.isEmpty;
-      // Resolve this turn before preview. A response is never required to
-      // remember an explicit user constraint, including on cancel or timeout.
-      final conditions = followUp && !voiceOnly
-          ? _turnState(a, turn.question)
-          : <String, dynamic>{};
-      var answer = voiceOnly
-          ? Answer('这次对话会用「${voice.label}」，开启新对话后恢复默认设置。', [], intent: 'voice')
-          : _local(a, turn.question, voice: voice, conditions: conditions);
-      if (followUp && answer.intent != 'trial' && !voiceOnly) {
-        conditions.remove('pendingShop');
-        conditions.remove('pendingPrice');
-      }
-      final trialInput = _constraints(_normalize(turn.question));
       final consult =
           manual &&
-          syntheticDemo &&
           followUp &&
           !details &&
           !voiceOnly &&
           turn.question.isNotEmpty &&
-          answer.intent != 'trial' &&
-          !trialInput.containsKey('goal') &&
-          !trialInput.containsKey('limit') &&
-          _needsAdvice(turn.question, answer);
+          allowed;
+      // Only offline calculations need the local savings planner.
+      final conditions = followUp && !voiceOnly && !consult
+          ? _turnState(a, turn.question)
+          : <String, dynamic>{};
+      late Answer answer;
       String? consultationSource;
       Map<String, dynamic>? diagnostic;
       String? sent;
       if (consult) {
         final result = await _consult(
           a,
-          turn.question,
+          question.trim(),
           voice,
-          answer,
-          conditions,
           preview,
           choose,
           current,
+          (part) {
+            if (!current() || !allowed || !waiting) return;
+            partialReply += part;
+            onProgress?.call();
+          },
         );
         if (!current()) return;
         answer = result.answer;
         consultationSource = result.source;
         diagnostic = result.diagnostic;
         sent = result.sent;
+      } else {
+        answer = voiceOnly
+            ? Answer(
+                '这次对话会用「${voice.label}」，开启新对话后恢复默认设置。',
+                [],
+                intent: 'voice',
+              )
+            : _local(a, turn.question, voice: voice, conditions: conditions);
+        if (followUp && answer.intent != 'trial' && !voiceOnly) {
+          conditions.remove('pendingShop');
+          conditions.remove('pendingPrice');
+        }
       }
       final complex =
           !consult &&
@@ -893,7 +898,6 @@ class Conversation {
               consultationSource ?? (interpreted ? 'AI 辅助理解 · 本地统计' : '本地分析');
       final canSend =
           !consult &&
-          !(manual && followUp && !details && remembered(a)) &&
           !complex &&
           allowed &&
           a.now.ready &&
@@ -964,14 +968,14 @@ class Conversation {
         'topic': answer.topic,
         'intent': answer.intent,
         if (answer.trialGoal != null) 'trialGoal': answer.trialGoal,
-        if (followUp && !voiceOnly && answer.intent != 'scope')
+        if (!consult && followUp && !voiceOnly && answer.intent != 'scope')
           'dialogue': {'schema': 3, 'state': conditions},
         'diagnostic': ?diagnostic,
         if (sent != null)
           'sent': {'recipient': consent.recipient, 'body': sent},
         if (turn.voice != null) 'voice': turn.voice!.name,
         'message': [
-          if (a.warning.isNotEmpty && !voiceOnly) a.warning,
+          if (a.warning.isNotEmpty && !voiceOnly && !consult) a.warning,
           message,
         ].join('\n'),
         'refs': _evidence(references),
@@ -983,7 +987,10 @@ class Conversation {
         _lastIntent = answer.intent;
       }
     } finally {
-      if (epoch == _epoch) waiting = false;
+      if (epoch == _epoch) {
+        waiting = false;
+        partialReply = '';
+      }
     }
   }
 }

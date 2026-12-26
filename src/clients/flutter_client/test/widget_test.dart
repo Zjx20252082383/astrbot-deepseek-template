@@ -29,6 +29,21 @@ void main() {
       }
     },
   );
+  testWidgets('安卓连接页可直接打开知帐，自动带入局域网地址', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'server_address': 'http://192.168.1.20:6191/chat',
+    });
+    await tester.pumpWidget(const ShihaiApp());
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('打开知帐'));
+    await tester.tap(find.text('打开知帐'));
+    await tester.pumpAndSettle();
+    expect(find.text('打开本地账本'), findsOneWidget);
+    expect(find.text('离线体验示例'), findsOneWidget);
+    if (const bool.hasEnvironment('ZHIZHANG_CERT')) {
+      expect(find.text('192.168.1.20'), findsOneWidget);
+    }
+  });
   testWidgets('saved address is restored and invalid input is rejected', (
     tester,
   ) async {

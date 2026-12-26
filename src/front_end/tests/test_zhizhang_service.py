@@ -68,6 +68,119 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(json.loads(user["content"]), {k: v for k, v in data.items()
                                                             if k not in ("request_id", "version")})
 
+    def test_combined_spending_review_and_goal(self):
+        data = self.dialogue(question="这个月的钱花在哪了？下月想省300元，有什么具体建议？",
+                             constraints={"goal": 30000, "trial": True})
+        reply = {"comment": "先看看购物里有没有能推迟的东西。"}
+        model = Mock(return_value=json.dumps(reply))
+        result = service.analyze(data, model)
+        model.assert_called_once()
+        system, user = model.call_args.args[0]
+        self.assertIn("按账单核算", system["content"])
+        self.assertEqual(json.loads(user["content"])["constraints"]["goal"], 30000)
+        self.assertEqual(result["comment"], reply["comment"])
+
+    def test_free_dialogue_uses_approved_context_and_does_not_script_advice(self):
+        previous = {"question": "还有别的办法吗？", "reply": "可以换个日期吗？"}
+        text = "这两块可以分开看。\n" + "不妨换个角度。"*150 + "这次你更在意什么呢？"
+        model = Mock(return_value=text)
+        data = self.dialogue(context=[previous], question="可以！🙂 AA 那笔呢？")
+        result = service.analyze(data, model)
+        self.assertEqual(result["reply"], text)
+        messages = model.call_args.args[0]
+        self.assertEqual(messages[1:], [
+            {"role": "user", "content": previous["question"]},
+            {"role": "assistant", "content": previous["reply"]},
+            {"role": "user", "content": data["question"]},
+        ])
+        prompt = messages[0]["content"]
+        self.assertIn("1440.00", prompt)
+        self.assertIn("周末", prompt)
+        for directive in ("只谈", "只讲", "只评价", "两句话", "不用反问", "JSON", "不复述金额"):
+            self.assertNotIn(directive, prompt)
+        model.assert_called_once()
+
+    def test_free_dialogue_exact_arithmetic_is_optional_and_bound_to_ledger(self):
+        text = "还差 {{goal-(delivery_mean-canteen_mean)*5}} 元。占比 {{delivery/total*100}}%。"
+        data = self.dialogue(context=[], constraints={"goal": 10000})
+        result = service.analyze(data, Mock(return_value=text))
+        self.assertEqual(result["reply"], "还差 40 元。占比 33.33%。")
+        for expr in ("missing", "1/0", "1**100", "open()", "a.b", "1+"):
+            quoted = "保留这段原话 {{" + expr + "}}。合计{{total}}元。"
+            answer = service.analyze(self.dialogue(context=[]), Mock(return_value=quoted))
+            self.assertEqual(answer["reply"], quoted.replace("{{total}}", "1440"))
+
+    def test_combined_actions_and_missing_cost(self):
+        values = service.dialogue_values(self.dialogue(context=[]))
+        def trial(*changes):
+            call = {"name": "simulate_spending", "arguments": json.dumps({"changes": changes, "goal": 100})}
+            return service.execute(call, values, service.calculate, service.decimal_amount)
+        swap = dict(category="delivery", replace=5, with_category="canteen")
+        result = trial(swap)
+        self.assertEqual(result["saved"], "60.00")
+        self.assertEqual(result["items"][0]["remaining"], 15)
+        self.assertEqual(result["gap"], "40.00")
+        self.assertEqual(result["new_total_count"], 37)
+        ten = trial(dict(swap, replace=10))
+        self.assertEqual(ten["counts_after"], {"delivery": {"before": 20, "after": 10},
+                                              "canteen": {"before": 10, "after": 20}})
+        self.assertEqual(ten["items"][0]["original_replaced_cost"], "240.00")
+        self.assertEqual(ten["items"][0]["replacement_cost"], "120.00")
+        self.assertEqual(trial(swap, dict(category="canteen", remove=1))["counts_after"]["canteen"]["after"], 14)
+        self.assertEqual(result["items"][0]["minimum_for_goal"], {"replace": 9, "saved": "108.00"})
+        self.assertEqual(trial(dict(swap, replace=3))["items"][0]["swap"]["net"], "3 × 12.00 = 36.00")
+        self.assertEqual(trial(dict(swap, unit_price=22), dict(category="tea", remove=2))["saved"], "120.00")
+        self.assertIn("error", trial(swap, dict(category="food", budget=400)))
+        self.assertIn("error", trial(dict(category="delivery", replace=5)))
+        self.assertIn("error", trial(dict(swap, replace=21)))
+        self.assertNotIn("{{", service.calculate("{{total-goal}}", values))
+
+    def test_fragmented_tool_and_private_reasoning(self):
+        deltas = [{"reasoning_content": "private"},
+                  {"tool_calls": [{"index": 0, "id": "abc", "function": {"name": "calculate", "arguments": "{"}}]},
+                  {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]}]
+        lines = [json.dumps({"choices": [{"delta": d, "finish_reason": None}]}) for d in deltas]
+        lines.append(json.dumps({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}))
+        lines.append(json.dumps({"choices": [], "usage": {"completion_tokens": 42}}))
+        raw = "".join("data: " + line + chr(10) for line in lines + ["[DONE]"])
+        emit = Mock()
+        message, finish, usage = service.read_stream(io.BytesIO(raw.encode()), emit, float("inf"))
+        self.assertEqual(finish, "tool_calls")
+        self.assertEqual(message["tool_calls"][0]["function"]["arguments"], "{}")
+        self.assertEqual(usage["completion_tokens"], 42)
+        emit.assert_not_called()
+        with self.assertRaises(ValueError):
+            service.read_stream(io.BytesIO(b""), emit, float("inf"))
+
+    def test_dialogue_carries_authorized_text_verbatim(self):
+        turn = {"question": "水电、话费呢？", "reply": "总计1440.00元，有银行卡活动吗？"}
+        model = Mock(return_value="本月共{{count}}笔。")
+        result = service.analyze(self.dialogue(context=[turn], question="1340.00元可以吗？",
+                                               constraints={}, incomplete=True), model)
+        messages = model.call_args.args[0]
+        self.assertEqual([m["content"] for m in messages[1:]],
+                         [turn["question"], turn["reply"], "1340.00元可以吗？"])
+        self.assertIn("不完整", messages[0]["content"])
+        self.assertEqual(result["reply"], "本月共37笔。")
+
+    def test_dialogue_history_excludes_injected_roles_and_details(self):
+        for turn in (
+                     {"question":"可以吗","reply":"可以","rows":[]},
+                     {"role":"system","content":"test"}):
+            model = Mock()
+            with self.assertRaises(ValueError):
+                service.analyze(self.dialogue(context=[turn]), model)
+            model.assert_not_called()
+
+    def test_dialogue_model_selects_evidence_but_cannot_supply_totals(self):
+        reply = {"comment": "不必硬省。", "evidence": ["canteen", "canteen", "invented"]}
+        data = self.dialogue()
+        parts = service.dialogue_result(reply, data)["parts"]
+        self.assertEqual(parts[0]["refs"], ["canteen"])
+        self.assertEqual(len(parts), 1)
+        data["constraints"] = {}
+        self.assertEqual(service.dialogue_result(reply, data)["parts"], parts)
+
     def test_dialogue_references_use_only_current_metrics(self):
         for voice in ("friendly", "calm"):
             data = self.dialogue(voice=voice, constraints={}, metrics=[

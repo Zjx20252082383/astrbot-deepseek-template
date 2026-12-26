@@ -13,6 +13,10 @@ import 'platform_storage_stub.dart'
 import 'server_address.dart';
 import 'settings_page.dart';
 import 'splash_page.dart';
+import 'zhizhang/ui/plugin_stub.dart'
+    if (dart.library.io) 'zhizhang/ui/plugin.dart';
+
+bool get _androidTools => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -191,6 +195,12 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         icon: const Icon(Icons.open_in_new),
                         label: Text(_busy ? '准备中…' : '进入识海'),
                       ),
+                      if (_androidTools)
+                        TextButton.icon(
+                          icon: const Icon(Icons.account_balance_wallet_outlined),
+                          label: const Text('打开知帐'),
+                          onPressed: () => openZhizhang(context, _address.text),
+                        ),
                       if (_notice != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
@@ -627,28 +637,49 @@ class _ConsolePageState extends State<ConsolePage> {
               onChangeAddress: () => Navigator.of(context).pop(),
               onOpenChat: () => _switchTab(0),
             ),
+            if (_androidTools)
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.account_balance_wallet_outlined),
+                      title: const Text('知帐'),
+                      subtitle: const Text('分析账单，问大肥鱼怎么省钱'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => openZhizhang(context, _base),
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: _switchTab,
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.chat_bubble_outline),
             selectedIcon: Icon(Icons.chat_bubble),
             label: '聊天',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.grid_on_outlined),
             selectedIcon: Icon(Icons.grid_on),
             label: '棋局',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.monitor_heart_outlined),
             selectedIcon: Icon(Icons.monitor_heart),
             label: '观测台',
           ),
+          if (_androidTools)
+            const NavigationDestination(
+              icon: Icon(Icons.widgets_outlined),
+              selectedIcon: Icon(Icons.widgets),
+              label: '工具箱',
+            ),
         ],
       ),
     ),

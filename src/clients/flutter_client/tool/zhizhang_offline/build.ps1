@@ -1,10 +1,11 @@
 # Run with PowerShell 7. Requires cached Flutter and Gradle dependencies.
 [CmdletBinding()]
-param([string]$WorkRoot = [IO.Path]::GetTempPath(), [switch]$Demo, [string]$LiveCertificate)
+param([string]$WorkRoot = [IO.Path]::GetTempPath(), [switch]$Demo, [switch]$Phone, [string]$LiveCertificate)
 $ErrorActionPreference = 'Stop'
+if ($Phone -and $Demo) { throw 'Choose the Shihai phone build or the demo.' }
 $defines = @()
 if ($LiveCertificate) {
-    if (!$Demo) { throw 'Live mode requires the synthetic demo.' }
+    if (!$Demo -and !$Phone) { throw 'Choose a demo or phone build for the certificate.' }
     $cert = Get-Content -LiteralPath $LiveCertificate -Raw
     if ($cert.Trim() -notmatch '^-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----$') {
         throw 'Provide one public PEM certificate only.'
@@ -27,13 +28,20 @@ try {
             'android/app/src/main/res',"$kotlin/BillBridge.kt")) {
         Copy-Item -LiteralPath $path -Destination "$stage/$path" -Recurse
     }
-    Copy-Item -LiteralPath "$PSScriptRoot/MainActivity.kt" -Destination "$stage/$kotlin/"
-    Copy-Item -LiteralPath "$PSScriptRoot/AndroidManifest.xml" -Destination "$stage/android/app/src/main/"
+    if ($Phone) {
+        Get-ChildItem -LiteralPath $kotlin -File -Filter '*.kt' |
+            Copy-Item -Destination "$stage/$kotlin/" -Force
+        (Get-Content -Raw -LiteralPath 'android/app/src/main/AndroidManifest.xml').Replace('android:label="识海"', 'android:label="识海 · 知帐"') |
+            Set-Content -LiteralPath "$stage/android/app/src/main/AndroidManifest.xml" -Encoding utf8NoBOM
+    } else {
+        Copy-Item -LiteralPath "$PSScriptRoot/MainActivity.kt" -Destination "$stage/$kotlin/"
+        Copy-Item -LiteralPath "$PSScriptRoot/AndroidManifest.xml" -Destination "$stage/android/app/src/main/"
+    }
     $gradle = Get-Content -Raw -LiteralPath 'android/app/build.gradle.kts'
     $original = 'applicationId = "com.example.shihai_client"'
     if (!$gradle.Contains($original)) { throw 'Check the base application ID before building.' }
-    $variant = if ($LiveCertificate) { 'live' } elseif ($Demo) { 'demo' } else { 'offline' }
-    $target = if ($Demo) { 'lib/main_zhizhang_demo.dart' } else { 'lib/main_zhizhang.dart' }
+    $variant = if ($Phone) { 'phone' } elseif ($LiveCertificate) { 'live' } elseif ($Demo) { 'demo' } else { 'offline' }
+    $target = if ($Phone) { 'lib/main.dart' } elseif ($Demo) { 'lib/main_zhizhang_demo.dart' } else { 'lib/main_zhizhang.dart' }
     if ($Demo) {
         $manifest = "$stage/android/app/src/main/AndroidManifest.xml"
         $xml = (Get-Content -LiteralPath $manifest -Raw).Replace('知帐离线核验', '知帐合成演示')

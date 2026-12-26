@@ -20,6 +20,7 @@ class SourceRow {
     required this.description,
     required this.reference,
     required this.refund,
+    this.kind = '',
     this.merchant = '',
     this.product = '',
   });
@@ -29,7 +30,7 @@ class SourceRow {
   final Direction direction;
   final Status status;
   final String rawStatus, description;
-  final String merchant, product;
+  final String kind, merchant, product;
   final String? reference;
   final bool refund;
   // 有的平台把退款放在“不计收支”。原始方向用于对账，核算时才视作回款。
@@ -176,6 +177,7 @@ class BillFile {
             status: _status(raw),
             rawStatus: raw,
             reference: valid ? id : null,
+            kind: get(kind).trim(),
             merchant: get(other) == '/' ? '' : get(other).trim(),
             product: get(goods) == '/' ? '' : get(goods).trim(),
             description: [

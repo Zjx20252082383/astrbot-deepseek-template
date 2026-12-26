@@ -169,6 +169,32 @@ void main() {
     expect(report.incomeCents, 0);
   });
 
+  test('首次导入按用途计入，模糊转账跳过，纠错后重开保持一致', () async {
+    await import(
+      file(
+        '2026-11-02 12:00:00,商户消费,支出,24,支付成功,11,美团外卖\n'
+        '2026-11-02 12:01:00,商户消费,支出,5,支付成功,12,收银台\n'
+        '2026-11-02 12:02:00,转账,支出,50,支付成功,13,晚餐\n'
+        '2026-11-02 12:03:00,红包,收入,5,支付成功,14,红包\n'
+        '2026-11-02 12:04:00,二维码付款,支出,10,支付成功,15,学校食堂\n'
+        '2026-11-02 12:05:00,工资,收入,100,支付成功,16,工资',
+      ),
+    );
+    await import(file(aliPaid, header: ali));
+    await reopen();
+    final r = book.report(nov);
+    expect(r.totalCents, 6301);
+    expect(r.dailyFor(Category.food, detail: '外卖'), 2400);
+    expect(r.pending.length, 2);
+    expect(r.spendingRatioText, '63.01%（暂算）');
+    final guessed = r.entries.singleWhere((e) => e.decision.suggested);
+    expect(guessed.decision.detail, '食堂');
+    await book.review({guessed.id: const Decision(Purpose.transfer)});
+    await reopen();
+    expect(book.report(nov).totalCents, 5301);
+    expect(book.rows[guessed.id]!.manual, true);
+  });
+
   test('T03 半月补全、旧文件重放、状态变更、保留人工更正和备注', () async {
     final old = file(paid.replaceFirst('支付成功', '处理中'), days: 15);
     final full = file('$paid\n${paid.replaceFirst('00001', '00002')}');
@@ -185,7 +211,7 @@ void main() {
     await import(old);
     await import(full);
     expect(book.version, version);
-    expect(book.report(nov).totalCents, 2401);
+    expect(book.report(nov).totalCents, 4802);
     expect(book.rows[id]!.note, '测试备注');
     expect(book.rows[id]!.decision.detail, '外卖');
     expect(book.rows.length, 2);
