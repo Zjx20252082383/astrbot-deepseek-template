@@ -5,7 +5,7 @@
 - 插件配置（``data/config/astrbot_plugin_shihai_config.json``）改一次要重启进程；
 - θ 的定位是"每周小步调一次"，不能每次都重启，也不能每次都改配置再等重启；
 - 每次变更必须留痕（旧值 / 新值 / 触发信号 / 样本量），否则观测台的曲线跨版本
-  不可比，"可调"就变成了"可赖账"（计划书 4.7 节的约定）。
+    不可比，"可调"就变成了"可赖账"。
 
 约定：
 
@@ -38,7 +38,8 @@ THETA_KEYS: Tuple[str, ...] = (
 
 
 def _bounds(key: str) -> Tuple[float, float, bool]:
-    """上下界从 engine.PARAM_META 取（延迟导入，避免模块级循环引用）。"""
+    """上下界从 engine.PARAM_META 取（延迟导入，避免模块级循环引用）。
+"""
     from .engine import PARAM_META
 
     lo, hi, is_int, _desc = PARAM_META[key]
@@ -50,7 +51,8 @@ def _clamp(v: float, lo: float, hi: float) -> float:
 
 
 def snapshot(engine) -> Dict[str, float]:
-    """引擎当前实际生效的 θ（用于记账与比对）。"""
+    """引擎当前实际生效的 θ（用于记账与比对）。
+"""
     from .emotion import LAMBDA_TYPE
 
     tau = getattr(engine.emotion, "tau", {}) or {}
@@ -109,7 +111,8 @@ def _apply_one(engine, key: str, val: float) -> bool:
 
 
 def sanitize(raw: Dict[str, Any]) -> Tuple[Dict[str, float], List[str]]:
-    """白名单 + 上下界校验；返回 (可用值, 被拒键)。"""
+    """白名单 + 上下界校验；返回 (可用值, 被拒键)。
+"""
     clean: Dict[str, float] = {}
     rejected: List[str] = []
     if not isinstance(raw, dict):
@@ -138,7 +141,8 @@ def sanitize(raw: Dict[str, Any]) -> Tuple[Dict[str, float], List[str]]:
 
 
 def load(dir_path: str) -> Tuple[Dict[str, float], float, List[str]]:
-    """读 params.json；返回 (θ, mtime, 被拒键)。文件不存在返回空。"""
+    """读 params.json；返回 (θ, mtime, 被拒键)。文件不存在返回空。
+"""
     path = os.path.join(dir_path, PARAMS_FILE)
     if not os.path.exists(path):
         return {}, 0.0, []
@@ -158,7 +162,8 @@ def load(dir_path: str) -> Tuple[Dict[str, float], float, List[str]]:
 def apply_to_engine(engine, theta: Dict[str, float], reason: str = "",
                     signal: str = "", samples: int = 0,
                     record: bool = True) -> Dict[str, float]:
-    """把 θ 应用到引擎；返回实际改动的键（旧值）。"""
+    """把 θ 应用到引擎；返回实际改动的键（旧值）。
+"""
     before = snapshot(engine)
     changed: Dict[str, float] = {}
     for key, val in theta.items():
@@ -176,7 +181,8 @@ def apply_to_engine(engine, theta: Dict[str, float], reason: str = "",
 
 def record_change(dir_path: str, olds: Dict[str, float], theta: Dict[str, float],
                   reason: str, signal: str, samples: int) -> None:
-    """追加一行台账。失败只记日志，不影响主循环。"""
+    """追加一行台账。失败只记日志，不影响主循环。
+"""
     row = {
         "at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "ts": time.time(),
@@ -194,7 +200,8 @@ def record_change(dir_path: str, olds: Dict[str, float], theta: Dict[str, float]
 
 
 def reload_if_changed(engine, last_mtime: float) -> float:
-    """每 tick 调一次：mtime 没变就直接返回，变了才热应用。"""
+    """每 tick 调一次：mtime 没变就直接返回，变了才热应用。
+"""
     dir_path = getattr(engine, "_theta_dir", "") or ""
     if not dir_path:
         return last_mtime

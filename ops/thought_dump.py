@@ -2,13 +2,13 @@
 """把 thought_trace.jsonl 摆成"每次念头一行"的对账表。
 
 日志里有两类行，靠 tid 配对：
-  kind=llm      给了什么（system 全文 + prompt）、吐出什么、第几遍、耗时
-  kind=outcome  后来怎么了（dup_rewrite / privacy_gate / privacy_pass / final）
+    kind=llm 给了什么（system 全文 + prompt）、吐出什么、第几遍、耗时
+    kind=outcome 后来怎么了（dup_rewrite / privacy_gate / privacy_pass / final）
 
 用法（仓库根目录）：
-  python ops\\thought_dump.py                    只看摘要，最近 30 条
-  python ops\\thought_dump.py --n 100 --action post_feed
-  python ops\\thought_dump.py --full             连 system 正文一起导出成 md
+    python ops\\thought_dump.py 只看摘要，最近 30 条
+    python ops\\thought_dump.py --n 100 --action post_feed
+    python ops\\thought_dump.py --full 连 system 正文一起导出成 md
 """
 from __future__ import annotations
 

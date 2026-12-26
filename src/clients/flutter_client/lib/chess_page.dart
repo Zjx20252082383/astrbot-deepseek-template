@@ -45,7 +45,10 @@ class _ChessPageState extends State<ChessPage> {
 
   Future<void> _refresh() async {
     try {
-      final data = await apiGet(widget.base, '/api/chess/state');
+      // 45 秒：第一次打开时 serve.py 那边可能还在冷启动插件模块（实测 9.5 秒），
+      // 用默认 6 秒会直接报「连不上：TimeoutException after 0:00:06」。
+      final data = await apiGet(widget.base, '/api/chess/state',
+          timeout: const Duration(seconds: 45));
       if (!mounted) return;
       if (data['status'] != 'ok') {
         setState(() {

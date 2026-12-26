@@ -1,6 +1,5 @@
 """工具名的唯一真相源。
 
-为什么单独一层（2026-12-01，第二次栽在改签名上之后）：
 工具名字在这套代码里被四个地方各记一份——固定集 PINNED_TOOLS、核心集 CORE_TOOLS、
 禁用集 TOOL_DENY、总机 call_tool 的说明文字——再加上 AstrBot 自己的注册表。
 四份手写名单 + 一份运行期注册表，谁改了工具名都可能有一份没跟上，于是出现
@@ -32,12 +31,12 @@ _DEF = re.compile(r'\s*(?:async\s+)?def\s+(\w+)')
 def source_pairs() -> tuple[tuple[str, str], ...]:
     """静态扫源码：注册名 → python 方法名。
 
-    为什么不能只靠运行期注册表（2026-12-03 线上取证）：
     `getattr(plugin, "qq_set_signature")` 是 None，`llm_tools.func_list` 里也
     根本没有这个名字——被 TOOL_DENY 摘掉的工具在注册表里已经不存在了，
     所以「按注册表建别名表」永远是 0 条。名字的对应关系只存在于源码里：
     `@filter.llm_tool(name="qq_set_signature")` 下面那个 `def tool_set_signature`。
-    """
+
+"""
     out: list[tuple[str, str]] = []
     for p in sorted(PLUGIN_ROOT.rglob("*.py")):
         parts = {x.lower() for x in p.parts}
@@ -62,12 +61,12 @@ def source_pairs() -> tuple[tuple[str, str], ...]:
 def code_of(fn: Callable):
     """拿到函数真正的代码对象；遇到包装器顺着 __wrapped__ 往里走。
 
-    2026-12-03 线上实测：AstrBot 注册进 llm_tools 的 handler 有时是套了一层的
     包装器（`_rehome_handlers` 那类改写），它的 co_filename 指向包装器所在的
     文件，按路径+行号认身份就全配对不上——于是别名表整张空（日志「别名 0 个」），
     四个被摘出清单的名字照样回「没有这个工具」。改用代码对象本身作身份键：
     同一个函数（含绑定方法）的 __code__ 是同一个对象，跟路径怎么写无关。
-    """
+
+"""
     fn = getattr(fn, "__func__", fn)
     # 先往包装器里面剥，再取代码对象：注册进 llm_tools 的 handler 可能是
     # functools.wraps 包了一层的，包装器自己的 __code__ 指向包装文件。
@@ -80,12 +79,14 @@ def code_of(fn: Callable):
 
 
 def src_key(fn: Callable):
-    """身份键 = 代码对象。字典键要可哈希，代码对象正好是。"""
+    """身份键 = 代码对象。字典键要可哈希，代码对象正好是。
+"""
     return code_of(fn)
 
 
 def src_label(fn: Callable) -> str:
-    """只用于日志：`文件名:首行`，方便人看一眼就知道是谁。"""
+    """只用于日志：`文件名:首行`，方便人看一眼就知道是谁。
+"""
     code = code_of(fn)
     if code is None:
         return ""
@@ -96,7 +97,8 @@ def src_label(fn: Callable) -> str:
 
 
 def owned(fn: Callable) -> bool:
-    """是不是本插件目录里的实现（按源文件判定，不看模块名）。"""
+    """是不是本插件目录里的实现（按源文件判定，不看模块名）。
+"""
     code = code_of(fn)
     if code is not None:
         raw = str(code.co_filename)
@@ -112,7 +114,8 @@ def owned(fn: Callable) -> bool:
 
 
 def live_tools() -> list[Any]:
-    """当前进程里注册过的全部工具（含别的插件与框架内建的）。"""
+    """当前进程里注册过的全部工具（含别的插件与框架内建的）。
+"""
     try:
         from astrbot.core.provider.register import llm_tools
     except Exception:  # noqa: BLE001
@@ -125,7 +128,8 @@ def live_names() -> set[str]:
 
 
 def method_index(obj: Any) -> dict[Any, str]:
-    """obj 自己的方法建表：身份键（代码对象）→ python 方法名。"""
+    """obj 自己的方法建表：身份键（代码对象）→ python 方法名。
+"""
     out: dict[tuple[str, int], str] = {}
     for name in dir(obj):
         if name.startswith("__"):
@@ -143,7 +147,8 @@ def method_index(obj: Any) -> dict[Any, str]:
 
 
 def registered_names(obj: Any) -> dict[str, str]:
-    """python 方法名 → LLM 工具注册名（只收本插件能调到的）。"""
+    """python 方法名 → LLM 工具注册名（只收本插件能调到的）。
+"""
     out: dict[str, str] = {}
     local = method_index(obj)
     for ft in live_tools():
@@ -169,8 +174,9 @@ def alias_map(obj: Any) -> dict[str, Callable]:
     两个来源合并：
     1) 运行期注册表还挂着的（没被摘掉的工具）；
     2) 源码里写着的 `@llm_tool(name=…)`——**被 TOOL_DENY 摘掉的工具只剩这条**，
-       线上报「没有这个工具」的四个名字全靠它回接。
-    """
+    线上报「没有这个工具」的四个名字全靠它回接。
+
+"""
     out: dict[str, Callable] = {}
     for py, reg in registered_names(obj).items():
         fn = getattr(obj, py, None)
@@ -186,6 +192,7 @@ def alias_map(obj: Any) -> dict[str, Callable]:
 
 
 def unknown_names(names: Iterable[str]) -> list[str]:
-    """名单里哪些名字在运行期注册表里根本不存在（死条目/拼错的）。"""
+    """名单里哪些名字在运行期注册表里根本不存在（死条目/拼错的）。
+"""
     live = live_names()
     return sorted(n for n in set(names) if n and n not in live)

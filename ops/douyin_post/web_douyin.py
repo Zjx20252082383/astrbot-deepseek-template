@@ -2,12 +2,12 @@
 """网页版抖音创作者中心驱动（Playwright），替代 adb 手机端。
 
 登录态保存在独立持久 profile（data/douyin_web_profile），不与日常浏览器混用。
-  python web_douyin.py login      # 有头，扫码登录小满的抖音号，检测到登录自动收尾
-  python web_douyin.py check      # 无头检查登录态
-  python web_douyin.py comments   # 无头读评论（结构化）
-  python web_douyin.py likes      # 有头读点赞名单（窗口移出屏幕，无感）
-  python web_douyin.py publish --video <mp4> --title <标题> --caption <文案> [--confirm]
-  python web_douyin.py reply --match <昵称或评论片段> --text <回复内容> [--confirm]
+    python web_douyin.py login # 有头，扫码登录小满的抖音号，检测到登录自动收尾
+    python web_douyin.py check # 无头检查登录态
+    python web_douyin.py comments # 无头读评论（结构化）
+    python web_douyin.py likes # 有头读点赞名单（窗口移出屏幕，无感）
+    python web_douyin.py publish --video <mp4> --title <标题> --caption <文案> [--confirm]
+    python web_douyin.py reply --match <昵称或评论片段> --text <回复内容> [--confirm]
 """
 import argparse
 import json
@@ -28,10 +28,9 @@ WORK_ID = FALLBACK_WORK_ID                # 兼容旧引用
 def _comment_url(work_id: str) -> str:
     """某一条作品的评论管理页。
 
-    旧版把它做成模块级常量、钉死一条作品 → 新作品的评论永远读不到
-    （11-15 14:53 `小孩子没长大` 那条就是因此 NOT_FOUND）。
     现在按作品 ID 现拼 URL。
-    """
+
+"""
     return ("https://creator.douyin.com/creator-micro/work-management/"
             f"work-detail/{work_id}?enter_from=content&tabKey=commentManagement")
 
@@ -43,13 +42,11 @@ _LOCK_READY = False
 
 
 def _ensure_profile_lock() -> None:
-    """开浏览器前先排队拿 profile 锁（2026-11-21 新增，踩坑 #20261121-03）。
-
-    这条链路（发布 / 评论 / 点赞 / 回复 / 签名）原来直接 launch，不抢锁，
-    和 douyin_browse 的巡逻抢同一个 Chrome profile，谁后起谁被系统踢掉。
+    """和 douyin_browse 的巡逻抢同一个 Chrome profile，谁后起谁被系统踢掉。
     释放靠 atexit：每个命令都是独立子进程，正常结束或异常退出都会走到；
     真被强杀时，锁里的 pid 探活会让下一个进程立刻清掉，不用等 600 秒。
-    """
+
+"""
     global _LOCK_READY
     if _LOCK_READY:
         return
@@ -100,7 +97,8 @@ def _looks_logged_in(body):
 
 
 def _dismiss_popups(page):
-    """关闭引导类弹窗（我知道了/知道了），最多尝试几个。"""
+    """关闭引导类弹窗（我知道了/知道了），最多尝试几个。
+"""
     for name in ("我知道了", "知道了"):
         for _ in range(3):
             btns = page.get_by_role("button", name=name).all()
@@ -121,10 +119,10 @@ def _dismiss_popups(page):
 def _discard_old_draft(page):
     """上传页若提示「你还有上次未发布的视频，是否继续编辑？」，点「放弃」丢掉旧草稿。
 
-    任务被中途掐断（比如上一轮对话把后台命令打断）会在服务端留一个未发布草稿，
     下次进上传页就弹这个提示，不清掉可能把这次的新视频顶掉。用 exact=True，
     否则「放弃」会子串命中别的按钮。
-    """
+
+"""
     try:
         b = page.get_by_role("button", name="放弃", exact=True)
         for i in range(b.count()):
@@ -143,16 +141,14 @@ def _publish_succeeded(page):
     """判断这次到底发出去没有。返回 (bool, 证据说明)。
 
     判据只认两个硬信号，不看左侧导航词——「内容管理」是侧边栏的常驻项，
-    编辑页同样有它，用它会**在点发布之前就误判成功**、连验证码都跳过：
-      1. 页面出现「发布成功」；
-      2. URL 从 /content/post/video 跳到了 /content/manage（作品管理页）。
-         反过来，URL 还停在 /content/post/ 就是没发出去。
+    1. 页面出现「发布成功」；
+    2. URL 从 /content/post/video 跳到了 /content/manage（作品管理页）。
+    反过来，URL 还停在 /content/post/ 就是没发出去。
 
-    11-17 11:45 那条「体育课下得早，食堂六块八的青椒肉丝…」就是被旧判据
-    （只找「作品管理」一个词，而新版导航叫「内容管理」）误报成 failed 的：
     作品其实已"已发布"，小满以为没成又喊一次「发」，第二个进程在同一份
     persistent profile 上抢上传，才出现"上传卡死"。
-    """
+
+"""
     body = _body_text(page)
     url = page.url or ""
     if "发布成功" in body:
@@ -169,7 +165,6 @@ def _verify_in_work_list(page, expect_desc, within_s=180, prev_head_id=None):
 
     返回 (bool, 说明)。True 才算发出去；False 如实说没发；None 表示接口没拉通。
 
-    2026-11-19 16:42 的教训：原来只看"最新一条的 desc 和这次的文案对得上"，
     可本次如果根本没发出去，列表最新一条就还是**上一条旧作品**——它当然
     "对得上"某个历史文案，于是一次没发的操作被判成 OK。小满据此说
     "发出去了"，用户再喊一次"发"，第二个进程又去抢同一个 profile，
@@ -177,7 +172,8 @@ def _verify_in_work_list(page, expect_desc, within_s=180, prev_head_id=None):
 
     所以加一条最硬的判据：发布前记下头条 id（prev_head_id），
     发布后头条 id 必须变了才算数。没变就是没新增，直接 False。
-    """
+
+"""
     try:
         works = _recent_works(page, limit=3)
     except Exception as e:  # noqa: BLE001 - 接口边界
@@ -195,7 +191,7 @@ def _verify_in_work_list(page, expect_desc, within_s=180, prev_head_id=None):
         desc = (w.get("desc") or "").strip()
         fresh = now_ts - int(w.get("create_time") or 0) <= within_s
         # 标题和描述分开填之后，接口返回的 desc 是「标题 描述」拼接的，
-        # 所以用包含判断，不用开头匹配（11-17 11:58 那条就是这么拼的）
+
         if head and desc and head in desc and fresh:
             return True, f"作品列表最新一条已入库 id={w['id']}"
     return False, f"作品列表最新一条对不上（{works[0].get('desc', '')[:30]}）"
@@ -207,10 +203,10 @@ def _fill_title_caption(page, title, caption):
     标题（作品标题）上限 20 字，显示在视频下方那一行；
     描述（作品描述）上限 3000 字，是正文，可以带话题和换行。
 
-    11-17 之前标题传的是 caption[:30]，既是描述的子串、又超了 20 字上限，
     旧逻辑"标题是描述子串就跳过填标题"导致标题框一次都没被填过，
     整段文案全挤在描述框（还截到 1000 字）。现在只有两者完全同文才跳过标题。
-    """
+
+"""
     editor = None
     try:
         for e in page.locator("div[contenteditable='true']").all():
@@ -256,16 +252,14 @@ def _fill_title_caption(page, title, caption):
 def _wait_media_ready(page, timeout_s=240, poll_ms=3000):
     """等视频转码和内容检测跑完，再点发布。
 
-    11-15 11:06 那次就失败在这里：文件刚选进去 6 秒就填文案、点发布，页面还停在
     「检测中 5%」「AI智能推荐封面生成中」，点下去什么也没发生，5 秒后读不到
     「发布成功」就报 UNCERTAIN，其实根本没发出去。
 
     判据必须用正则精确匹配真实进度，不能用关键词：页面上有一句固定提示
     「点击发布后，如作品还在上传中，请勿关闭页面」，「上传中」这三个字永远在，
-    按关键词会一直判未就绪（11-15 11:37、11:44 两次 240 秒空等都是这个原因）。
-    实测真实进度是「检测中1%」→「检测中35%」，约 45 秒消失；「转码中，请稍后」
     只在上传初期出现。另外不依赖按钮 is_enabled：发布按钮有时压根没渲染进 DOM。
-    """
+
+"""
     busy_re = re.compile(r"检测中\s*\d+\s*%|转码中，请稍后")
     ready_words = ("作品描述", "#添加话题", "设置封面")
     deadline = time.time() + timeout_s
@@ -287,7 +281,8 @@ def _wait_comment_items(page, tries=4):
     不能立刻认定“没有评论”。每轮先等待，再滚动窗口和内部可滚动容器触发懒加载/
     重渲染，然后重新 count；连续 tries 次都为 0 才认定真没有，避免把“暂时没读到”
     误报成 NO_COMMENTS。返回 (locator, count)。
-    """
+
+"""
     items = page.locator("div[class*='comment-item-']")
     count = items.count()
     for _ in range(tries):
@@ -312,9 +307,7 @@ def _wait_comment_items(page, tries=4):
 
 
 _RE_CLOCK = re.compile(r"\d{1,2}:\d{2}")
-# 2026-11-22 修：评论下面的「11月17日 17:49」这种**回复时间**以前不算时间，
 # 被 _pick_orig 当成评论正文，台账 key 就变成「昵称|11月17日 17:49」，
-# 跟 11-17 记的「昵称|👀」对不上 → 同一条评论被回了第二遍。
 _RE_DATE_CN = re.compile(r"^\d{1,2}月\d{1,2}日(\s+\d{1,2}:\d{2})?$")
 _RE_DATE_ISO = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}(\s+\d{1,2}:\d{2})?$")
 _RE_AGO_PLACE = re.compile(r"^\d+\s*(秒|分钟|小时|天)前(·.+)?$")
@@ -322,7 +315,9 @@ _RE_AGO_PLACE = re.compile(r"^\d+\s*(秒|分钟|小时|天)前(·.+)?$")
 
 def _is_timestamp(ln):
     """评论区的时间行：相对时间“8小时前/刚刚/6天前·广西”，
-    或“昨天18:30/今天09:15”，或“11月17日 17:49”这种回复时间。"""
+    或“昨天18:30/今天09:15”，或“11月17日 17:49”这种回复时间。
+
+"""
     ln = (ln or "").strip()
     if ln.endswith("前"):
         return True
@@ -346,14 +341,16 @@ def _reply_key(name, orig):
 
     正文一律压成单行、去多余空白；纯表情/纯空白的评论压完是空串，
     就退化成「昵称|」——这种 key 比「昵称|某天 17:49」稳定得多。
-    """
+
+"""
     who = re.sub(r"\s+", " ", (name or "")).strip()
     body = re.sub(r"\s+", " ", (orig or "")).strip()
     return who + "|" + body
 
 
 def _load_replied():
-    """读已回复台账，返回 {key: record}。文件缺失/损坏按空处理，不阻塞主流程。"""
+    """读已回复台账，返回 {key: record}。文件缺失/损坏按空处理，不阻塞主流程。
+"""
     try:
         data = json.loads(REPLY_LEDGER.read_text(encoding="utf-8"))
         return {r.get("key", ""): r for r in data if r.get("key")}
@@ -362,7 +359,8 @@ def _load_replied():
 
 
 def _append_replied(name, orig, text):
-    """真发成功后追加一条已回复记录，只保留最近 500 条防止无限膨胀。"""
+    """真发成功后追加一条已回复记录，只保留最近 500 条防止无限膨胀。
+"""
     from datetime import datetime
     try:
         data = json.loads(REPLY_LEDGER.read_text(encoding="utf-8"))
@@ -380,7 +378,8 @@ def _append_replied(name, orig, text):
 
 
 def _save_replied(replied: dict):
-    """把 {key: record} 整表写回台账，只留最近 500 条。"""
+    """把 {key: record} 整表写回台账，只留最近 500 条。
+"""
     try:
         data = list(replied.values())[-500:]
         REPLY_LEDGER.parent.mkdir(parents=True, exist_ok=True)
@@ -394,8 +393,9 @@ def _open_comment_panel(page):
     """前台作品页默认显示“相关推荐”，点“评论(N)”标签才渲染可见评论。
 
     用 DOM click 而不是 Playwright click：标签在面板内，Playwright 的可见性
-    检查在虚拟滚动下容易误判，el.click() 直接触发即可。
-    """
+    检查在虚拟滚动下容易误判，el.click 直接触发即可。
+
+"""
     page.wait_for_selector("[data-e2e='feed-active-video']", timeout=20000)
     page.evaluate(
         """
@@ -413,7 +413,8 @@ def _open_comment_panel(page):
 
 
 def _scroll_comment_list(page, rounds=5):
-    """滚动评论面板内部容器，把懒加载的评论都触发出来。"""
+    """滚动评论面板内部容器，把懒加载的评论都触发出来。
+"""
     for _ in range(rounds):
         page.evaluate(
             """
@@ -434,7 +435,8 @@ def cmd_stickers():
     创作者中心评论管理页不渲染图片表情（只有 [图片表情] 占位、无 URL），所以
     改走前台作品页：点“评论”标签后，表情是可见 img（class duf1cdUE/Pin1wnva），
     直接对元素截图，绕开签名 URL 外部 403 与页面内 fetch 被安全 SDK 拦截。
-    """
+
+"""
     pw, context, page = _launch(headless=True)
     try:
         page.goto(FRONT_VIDEO_URL, wait_until="domcontentloaded")
@@ -552,7 +554,8 @@ def _recent_works(page, limit=8):
     走页面内 fetch 而不是点 DOM：作品卡片元素里**没有**作品 id（只有封面图
     和外层容器），id 只在列表接口的 JSON 里。DOM 一改就断，接口稳得多；
     登录态由 playwright 的持久 profile 自动带上。
-    """
+
+"""
     try:
         raw = page.evaluate("""async (url) => {
             const r = await fetch(url, {credentials: "include"});
@@ -582,7 +585,8 @@ def _resolve_work_ids(page, work_id=None, limit=3):
 
     显式给了 --work-id 就只用它；否则取最近几条「评论数 > 0」的作品。
     全部没评论才回落到 FALLBACK_WORK_ID。
-    """
+
+"""
     if work_id:
         return [str(work_id).strip()]
     page.goto(MANAGE_URL, wait_until="domcontentloaded")
@@ -595,7 +599,8 @@ def _resolve_work_ids(page, work_id=None, limit=3):
 
 
 def _open_comments(page, work_id):
-    """打开某条作品的评论区，返回 (items, count)。"""
+    """打开某条作品的评论区，返回 (items, count)。
+"""
     page.goto(_comment_url(work_id), wait_until="domcontentloaded")
     page.wait_for_timeout(5500)
     _dismiss_popups(page)
@@ -616,7 +621,8 @@ def _pick_orig(ls):
 
 
 def _parse_item(item):
-    """从一条评论元素里拆出 (昵称, 正文, 原始文本)。"""
+    """从一条评论元素里拆出 (昵称, 正文, 原始文本)。
+"""
     raw = item.inner_text()
     lines = [x.strip() for x in raw.split("\n") if x.strip()]
     name = lines[0] if lines else ""
@@ -634,11 +640,12 @@ def _has_author_reply(item, page):
     鑫鑫在页面上手工发的，台账里没有，巡逻就当成新评论又回了一遍
     （18:24 重复回「童音才好…」就是这么来的）。所以以平台为准：
     展开回复串，看见「小满 / 作者」就认为已经回过。
-    """
+
+"""
     try:
         text = item.inner_text()
         # 先看整块文本：「小满 / 作者」这种标记只要出现，就已经回过了。
-        # 11-22 的重复就是「条回复」入口没展开（或没渲染出来）导致的漏判。
+
         if REPLY_AUTHOR in text and "作者" in text:
             return True
         if item.get_by_text("条回复").count() == 0:
@@ -651,7 +658,8 @@ def _has_author_reply(item, page):
 
 
 def cmd_comments(work_id=None, limit_works=3):
-    """读评论区（结构化）。不给 --work-id 就读最近几条有评论的作品。"""
+    """读评论区（结构化）。不给 --work-id 就读最近几条有评论的作品。
+"""
     pw, context, page = _launch(headless=True)
     try:
         result = []
@@ -674,7 +682,8 @@ def cmd_scan(limit_works=3, work_id=None):
     """只读扫描：把「还没回过」的评论吐成一行 JSON（前缀 SCAN_JSON:）。
 
     给自动巡逻用。不动任何按钮，纯读。
-    """
+
+"""
     pw, context, page = _launch(headless=True)
     try:
         replied = _load_replied()
@@ -805,7 +814,7 @@ def cmd_publish(video, title, caption, confirm):
         btn = None
         # 必须 exact=True：Playwright 的 get_by_role(name=) 默认是子串匹配，
         # name="发布" 会同时命中「发布暂存离开」（存草稿并退出编辑页），
-        # 点到它页面会跳回上传页而不是发布成功页（11-15 12:1x 那次就是这么点的）。
+
         loc = page.get_by_role("button", name="发布", exact=True)
         for i in range(loc.count()):
             b = loc.nth(i)
@@ -850,7 +859,9 @@ REPLY_LOCK = PROJ / "data" / "douyin_media" / ".reply.lock"
 
 def _acquire_reply_lock(max_age=600):
     """回评论串行化：cron 和手动可能同时跑，两条都读到空台账就会各发一遍。
-    用 O_EXCL 建锁文件；超过 max_age 的旧锁当作崩溃残留直接清掉。"""
+    用 O_EXCL 建锁文件；超过 max_age 的旧锁当作崩溃残留直接清掉。
+
+"""
     try:
         REPLY_LOCK.parent.mkdir(parents=True, exist_ok=True)
         if REPLY_LOCK.exists() and time.time() - REPLY_LOCK.stat().st_mtime > max_age:
@@ -876,7 +887,8 @@ def cmd_reply(match, text, confirm, work_id=None):
     """回复某条评论。默认只把字填好、停在发送前，带 --confirm 才点发送。
 
     不给 --work-id 时，会在最近几条有评论的作品里依次找 match，命中哪条就回哪条。
-    """
+
+"""
     if not text.strip():
         print("EMPTY_TEXT")
         return 2

@@ -1,8 +1,7 @@
-"""时序锚定（论文 §7.5）：相对时间标签 when 与意图包字段 R_t。
+"""时序锚定：相对时间标签 when 与意图包字段 R_t。
 
 不变量 I1（时序单调性）：
     任何注入 LLM 的记忆节点，必须带一个由写入时刻算出、每次生成重算的 when 标签；
-    同一实体的新旧事实若同时被召回，新事实必须排在旧事实之前。
 
 本模块是纯函数层：只读 (id, content, created, type, a)，不写回，不触碰快状态。
 """
@@ -17,10 +16,11 @@ R_T_TYPES = ("event", "emotion", "highlight")
 
 
 def when_label(dt_seconds: float, now: float | None = None) -> str:
-    """把写入时刻到当前时刻的间隔映射为自然语言标签（论文表 7-3）。
+    """把写入时刻到当前时刻的间隔映射为自然语言标签。
 
     dt_seconds < 0 视为 0（时钟回拨/跨机时区误差保护）。
-    """
+
+"""
     dt = max(0.0, float(dt_seconds))
     h = dt / 3600.0
     d = dt / 86400.0
@@ -48,7 +48,8 @@ def build_r_t(
 
     返回 [{id, content, when, ts, type, a}]，where 标签已按 now 重算。
     排序键唯一（created, id），保证同刻写入时结果稳定，不随迭代顺序漂移。
-    """
+
+"""
     now = time.time() if now is None else float(now)
     horizon = now - hours * 3600.0
     rows: List[Dict[str, Any]] = []
@@ -78,7 +79,8 @@ def build_r_t(
 
 
 def render_r_t(rows: Sequence[Dict[str, Any]]) -> str:
-    """把 R_t 渲染成意图包首行（模型读得懂的自然语言）。"""
+    """把 R_t 渲染成意图包首行（模型读得懂的自然语言）。
+"""
     if not rows:
         return "R_t：最近 24 小时没有新记录（不要假设用户在推进任何旧事务）"
     parts = [f"「{r['when']}」{r['content']}" for r in rows]
@@ -89,7 +91,8 @@ def annotate_g_active(
     rows: Sequence[Dict[str, Any]],
     now: float | None = None,
 ) -> List[Dict[str, Any]]:
-    """给 G_active 的每条记忆补 when 标签（不排序、不改内容，只加字段）。"""
+    """给 G_active 的每条记忆补 when 标签（不排序、不改内容，只加字段）。
+"""
     now = time.time() if now is None else float(now)
     out: List[Dict[str, Any]] = []
     for nd in rows:
@@ -104,7 +107,8 @@ def annotate_g_active(
 
 
 def check_temporal_order(rows: Sequence[Dict[str, Any]]) -> bool:
-    """不变量 I1 的自检：R_t 必须按写入时刻严格不升。"""
+    """不变量 I1 的自检：R_t 必须按写入时刻严格不升。
+"""
     ts = [float(r.get("ts", 0.0)) for r in rows]
     return all(ts[i] >= ts[i + 1] for i in range(len(ts) - 1))
 

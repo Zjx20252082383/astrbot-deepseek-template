@@ -1,26 +1,23 @@
 """每天中午随机回复抖音评论（本地 adb 自动化，由定时任务 12:00 触发）。
 
-真机实测确认的路径（2026-11-14，荣耀 200 Pro）：
-  抖音 → 底部「消息」→ 「互动消息」→ 解析评论条目 → 点「回复评论」
-  → 点输入框(id ezx) → ADBKeyboard 广播输入 → 点「发送」(id e39)
+    抖音 → 底部「消息」→ 「互动消息」→ 解析评论条目 → 点「回复评论」
+    → 点输入框(id ezx) → ADBKeyboard 广播输入 → 点「发送」(id e39)
 
 坑（已踩过，别再犯）：
-  1. 作品详情页/评论区 uiautomator dump 必失败（图文动效不 idle），
-     所以评论一律从「互动消息」页读——那是静态列表，dump 稳定成功。
-  2. ADBKeyboard 输入完**绝不能切回原输入法**：切回会重建键盘，
-     把刚输进抖音 EditText 的内容冲掉（实测 "谢谢呀" 就是这么丢的）。
-  3. 输入框占位符是「回复 @某人」，一旦有真实输入就消失；
-     判断是否输成功要看 EditText 的 text 是否变了。
+    1. 作品详情页/评论区 uiautomator dump 必失败（图文动效不 idle），
+    所以评论一律从「互动消息」页读——那是静态列表，dump 稳定成功。
+    2. ADBKeyboard 输入完**绝不能切回原输入法**：切回会重建键盘，
+    3. 输入框占位符是「回复 @某人」，一旦有真实输入就消失；
+    判断是否输成功要看 EditText 的 text 是否变了。
 
 约定（鑫鑫定的口径）：
-  - 只在 12:00-12:05 动手，12:05 一到立即停，没回完也不回；
-  - 随机挑，每天最多回 2 条，只回没回过的（replied_state.json）；
-  - 回复内容走本地短句库，0 token；纯表情包评论跳过。
+    - 随机挑，每天最多回 2 条，只回没回过的（replied_state.json）；
+    - 回复内容走本地短句库，0 token；纯表情包评论跳过。
 
 CLI:
-  python reply_comments.py --dry   # 只列出会回哪些，不发（默认安全）
-  python reply_comments.py --send  # 真发（需要显式指定）
-  python reply_comments.py --send --now  # 忽略时间窗口（仅测试）
+    python reply_comments.py --dry # 只列出会回哪些，不发（默认安全）
+    python reply_comments.py --send # 真发（需要显式指定）
+    python reply_comments.py --send --now # 忽略时间窗口（仅测试）
 """
 
 from __future__ import annotations
@@ -43,7 +40,6 @@ WINDOW_START = dtime(12, 0, 0)
 WINDOW_END = dtime(12, 5, 0)
 MAX_REPLIES = 2
 
-# 底部导航「消息」tab 的坐标兜底（1224x2700 实测）
 TAP_MSG_TAB = (842, 2621)
 TAP_INTERACT = (350, 570)          # 「互动消息」入口
 INPUT_CENTER = (608, 1232)         # 输入框 id ezx 中心
@@ -68,7 +64,8 @@ SERIAL = "<手机IP>:5555"
 
 
 def log(msg: str) -> None:
-    """同时打到控制台和日志文件，保证定时任务失败时也有痕迹。"""
+    """同时打到控制台和日志文件，保证定时任务失败时也有痕迹。
+"""
     line = f"[{now_hms()}] {msg}"
     print(line)
     try:
@@ -95,7 +92,8 @@ def still_in_window(ignore: bool) -> bool:
 
 
 def device_online(adb: Adb, serial: str) -> bool:
-    """确认目标设备处在 device 状态（offline 不算）。"""
+    """确认目标设备处在 device 状态（offline 不算）。
+"""
     try:
         raw = adb.run("devices")
     except AdbError:
@@ -120,7 +118,8 @@ def save_state(done: set) -> None:
 
 
 def adb_input(adb: Adb, text: str) -> None:
-    """往当前焦点输入框输入文本。注意不切回输入法（见模块头坑 2）。"""
+    """往当前焦点输入框输入文本。注意不切回输入法（见模块头坑 2）。
+"""
     adb.shell("ime", "set", ADB_IME)
     time.sleep(1.0)
     payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
@@ -132,9 +131,10 @@ def read_edit_text(adb: Adb):
     """读当前输入框内容。
 
     返回：None = 读不到（dump 失败，回复界面输入后常常不 idle）；
-          ''   = 读到了但框里没内容；
-          其他 = 框里的文字。
-    """
+    '' = 读到了但框里没内容；
+    其他 = 框里的文字。
+
+"""
     try:
         xml = adb.dump(retries=6)
     except AdbError:
@@ -150,10 +150,9 @@ def read_edit_text(adb: Adb):
 def open_interact(adb: Adb) -> bool:
     """抖音 → 消息 → 互动消息。
 
-    抖音冷启动实测要十几秒（会卡在 splash.SplashActivity），
-    固定 sleep 5 会点空，所以改成轮询等界面就绪。
     校园网会中途把 adb 掐断（device offline），这里整体兜住，失败返回 False。
-    """
+
+"""
     try:
         adb.shell("am", "start", "-n",
                   "com.ss.android.ugc.aweme/.main.MainActivity")
@@ -194,8 +193,8 @@ def collect_comments(adb: Adb, scroll: int = 0) -> list:
 
     scroll>0 时向下翻页采集，把屏幕外被点赞消息挤下去的评论也捞出来。
     注意：只有最后一屏（当前屏）的 reply_btn 坐标是可直接点的；
-    之前各屏采集到的条目只用来取 who/body，点击前必须重新定位。
-    """
+
+"""
     seen = {}
     for page in range(scroll + 1):
         try:
@@ -207,8 +206,8 @@ def collect_comments(adb: Adb, scroll: int = 0) -> list:
         nodes = adb.nodes(xml)
 
         # 每个条目的容器 desc 形如：
-        #   无一,评论了你: 没关系的，慢慢来 42分钟前，,按钮
-        #   咕咕咕,粉丝，评论了你 1小时前，,按钮
+        # 无一,评论了你: 没关系的，慢慢来 42分钟前，按钮
+        # 咕咕咕,粉丝，评论了你 1小时前，按钮
         items = []
         for n in nodes:
             d = n.desc or ""
@@ -250,14 +249,16 @@ def collect_comments(adb: Adb, scroll: int = 0) -> list:
 
 
 def scroll_to_top(adb: Adb, times: int = 4) -> None:
-    """把互动消息列表滑回顶部（发送前坐标才有效）。"""
+    """把互动消息列表滑回顶部（发送前坐标才有效）。
+"""
     for _ in range(times):
         adb.shell("input", "swipe", "612", "900", "612", "2100", "300")
         time.sleep(0.8)
 
 
 def locate_item(adb: Adb, who: str, body: str, max_scroll: int = 4):
-    """在当前屏找目标条目，找不到就往下翻，最多翻 max_scroll 屏。"""
+    """在当前屏找目标条目，找不到就往下翻，最多翻 max_scroll 屏。
+"""
     for attempt in range(max_scroll + 1):
         for c in collect_comments(adb, scroll=0):
             if c["who"] == who and c["body"] == body and c.get("reply_btn") is not None:
@@ -272,8 +273,8 @@ def do_reply(adb: Adb, who: str, body: str, line: str) -> bool:
     """点回复 → 输入 → 发送。任一步失败返回 False。
 
     每次调用都重新确认前台 + 重新 dump 定位，因为用户可能中途
-    把抖音切到后台（实测：脚本运行中被切走，输入就落到空处）。
-    """
+
+"""
     if "com.ss.android.ugc.aweme" not in adb.current_package():
         print(f"  [{now_hms()}] 抖音不在前台，重新拉起")
         if not open_interact(adb):
@@ -334,7 +335,7 @@ def main() -> int:
         return 0
 
     adb = Adb(adb_path=ADB, serial=SERIAL, timeout=60)
-    # 校园网丢包严重（实测 66% 丢包、2.3 秒延迟），一次连不上不代表废了。
+
     # 这里连 5 次、每次间隔 10 秒，能连上一次就算成功。
     online = False
     for attempt in range(1, 6):
@@ -388,9 +389,9 @@ def main() -> int:
         log(f"输出待回评论 {len(cand)} 条 -> {PLAN_FILE.name}，等小满决定怎么回")
         return 0
 
-    # 关键顺序：必须在打开回复界面之前就把输入法切成 ADBKeyboard。
+
     # 百度键盘弹出后再切，键盘会重建、界面重排，点击坐标全部作废
-    # （实测会跳到作品点赞页）。ADBKeyboard 不占屏幕高度，界面不会动。
+
     try:
         adb.shell("ime", "set", ADB_IME)
         time.sleep(1.5)

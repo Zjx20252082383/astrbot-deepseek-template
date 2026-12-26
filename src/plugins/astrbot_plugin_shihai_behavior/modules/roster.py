@@ -3,13 +3,13 @@
 为什么不让她自己定 ——
 "谁是我弟" 是一个**可核验谓词**：只有鑫鑫知道，且验证方式是鑫鑫说一句。
 她能拿到的只有两样东西：
-  ① 对方说了什么（"我是他弟"）—— 任何人可冒充，不是证据；
-  ② 这个号在本机历史上出现过几次、聊了多久 —— 这是"号→关系"的客观痕迹，
-     不可伪造，但只能证明"这个人确实反复来过"，不能证明"他是谁"。
+    ① 对方说了什么（"我是他弟"）—— 任何人可冒充，不是证据；
+    ② 这个号在本机历史上出现过几次、聊了多久 —— 这是"号→关系"的客观痕迹，
+    不可伪造，但只能证明"这个人确实反复来过"，不能证明"他是谁"。
 
 所以本模块把两件事彻底分开：
-  · observe() 只统计 ②（次数 / 跨度），据此生成**提议**；
-  · decide() 只在鑫鑫通道被调用，且必须由鑫鑫一句话触发（见 parse_decision 的窄正则）。
+    · observe 只统计 ②（次数 / 跨度），据此生成**提议**；
+    · decide 只在鑫鑫通道被调用，且必须由鑫鑫一句话触发（见 parse_decision 的窄正则）。
 她永远没有 approve 的代码路径：本模块不提供自动批准，也没有阈值能自己翻过去。
 """
 
@@ -105,7 +105,8 @@ class Roster:
         self.save()
 
     def projected(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
-        """够格提议、且还没被处理过的号。"""
+        """够格提议、且还没被处理过的号。
+"""
         now = float(now or time.time())
         out: List[Dict[str, Any]] = []
         for q, rec in self.items.items():
@@ -161,7 +162,8 @@ class Roster:
         return None, None
 
     def decide(self, qid: str, approve: bool) -> bool:
-        """这是唯一改名单的地方。调用方必须先确认 sender 是鑫鑫。"""
+        """这是唯一改名单的地方。调用方必须先确认 sender 是鑫鑫。
+"""
         q = str(qid or "").strip()
         if not q or q in self.exclude:
             return False

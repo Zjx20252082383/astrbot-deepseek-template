@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""上下文拼接模块（§10 状态机解耦）。
+"""上下文拼接模块。
 
 从 main.py 拆出来的纯函数：
 - _persona_block：人格设定块
@@ -17,7 +17,8 @@ from typing import Any, Dict, List, Optional
 
 
 def build_persona_block(persona: str, system_prompt: str = "") -> str:
-    """人格设定块：把人格描述和系统提示拼成人设行。"""
+    """人格设定块：把人格描述和系统提示拼成人设行。
+"""
     parts = []
     if persona:
         parts.append(persona.strip())
@@ -30,7 +31,8 @@ def build_decision_block(state: Dict[str, Any]) -> str:
     """决策状态块：把当前状态（情绪、念头、关系）拼成一行提示。
 
     给模型看的：她现在是什么状态，不是"该怎么说"。
-    """
+
+"""
     lines = []
     # 情绪
     e_dom = state.get("e_dom", "")
@@ -52,7 +54,8 @@ def build_group_recent_block(rows: List[Dict[str, Any]], max_rows: int = 5) -> s
     """群聊近期消息块：把最近几条群聊消息拼成上下文。
 
     rows: [{"nickname": "...", "text": "...", "ts": ...}, ...]
-    """
+
+"""
     if not rows:
         return ""
     lines = ["【群里最近在聊】"]
@@ -69,7 +72,8 @@ def build_memory_block(facts: List[Any], events: List[Any]) -> str:
 
     facts: FactItem 列表
     events: EventItem 列表
-    """
+
+"""
     lines = []
     if facts:
         lines.append("【你记得的事】")

@@ -1,11 +1,11 @@
-"""心理模块（论文 §8 人格心理学建模）。
+"""心理模块。
 
 六大心理学模型 → 可观测/可调参的心理状态：
-    大五人格 ψ   : (O,C,E,A,N)，"性格基底"，月级慢漂移，初始化时设定（§4）
-    依恋理论     : att（主人回复一致性 → send_threshold → 主动开口频率）
-    认知失调     : O 决定新记忆与旧信念冲突时"更新"还是"合理化"
-    条件反射     : 中性刺激反复配对后直接注入 s_int（ psyche 记录配对计数）
-    防御机制     : 失败时按 N/A 选 合理化/压抑/投射 的风格
+    大五人格 ψ : (O,C,E,A,N)，"性格基底"，月级慢漂移，初始化时设定
+    依恋理论 : att（主人回复一致性 → send_threshold → 主动开口频率）
+    认知失调 : O 决定新记忆与旧信念冲突时"更新"还是"合理化"
+    条件反射 : 中性刺激反复配对后直接注入 s_int（ psyche 记录配对计数）
+    防御机制 : 失败时按 N/A 选 合理化/压抑/投射 的风格
     自我效能 eff : 成功 +0.05 / 失败 -0.1，调制回复自信度
 
 本插件拥有 psyche_state.json 的写权；核心每 tick 读取并应用到 z(t)。
@@ -19,7 +19,7 @@ import os
 import tempfile
 from typing import Any, Dict
 
-# 防御机制风格（论文 §8 表：N/A 决定失败时选合理化/压抑/投射）
+# 防御机制风格
 DEFENSE_STYLES = {
     "auto": "由 N/A 自动选择：A 高→合理化（为自己开脱），N 高→投射（怪环境），否则压抑（不提）",
     "rationalize": "合理化：失败总能给自己找到一个说得过去的理由",
@@ -64,7 +64,8 @@ def defense_style_desc(style: str, psi: Dict[str, float]) -> str:
 
 
 def default_state(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """psyche_state.json 的初始内容（也用于损坏兜底）。"""
+    """psyche_state.json 的初始内容（也用于损坏兜底）。
+"""
     return {
         "psi": {
             "O": float(cfg.get("O_init", 0.55)),
@@ -132,7 +133,8 @@ def save_state(path: str, data: Dict[str, Any]) -> None:
 
 
 def profile_text(data: Dict[str, Any]) -> str:
-    """心理侧写：把 psyche_state 翻译成一段自然语言报告（psyche_report 工具用）。"""
+    """心理侧写：把 psyche_state 翻译成一段自然语言报告（psyche_report 工具用）。
+"""
     psi = data["psi"]
     rows = []
     for key, (cn, hi, lo) in PSI_TRAITS.items():

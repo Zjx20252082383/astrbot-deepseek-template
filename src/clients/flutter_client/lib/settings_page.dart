@@ -4,7 +4,8 @@ import 'api.dart';
 import 'audit_page.dart';
 import 'curve_page.dart';
 import 'fleet_page.dart';
-import 'future_page.dart';
+// 2026-12-18：未来管理（定时提醒/短信任务/调度配置）整体搬去工具箱页，
+// 观测台不再挂这个入口，所以这里也不再 import future_page。
 import 'guardian_page.dart';
 import 'logs_page.dart';
 import 'nebula_page.dart';
@@ -64,8 +65,14 @@ class _SettingsPageState extends State<SettingsPage> {
     });
     final sw = Stopwatch()..start();
     try {
-      final j = await apiGet(widget.base, '/api/ping',
-          timeout: const Duration(seconds: 5));
+      // 8 秒 + 失败再试一次：serve.py 冷启动/被一个慢请求（棋盘首次 import 约 9.5 秒）
+      // 占住时，5 秒就判「离线」是误报。两次都失败才算真离线。
+      var j = await apiGet(widget.base, '/api/ping',
+          timeout: const Duration(seconds: 8));
+      if (j['status'] != 'ok') {
+        j = await apiGet(widget.base, '/api/ping',
+            timeout: const Duration(seconds: 8));
+      }
       sw.stop();
       if (!mounted) return;
       setState(() {
@@ -75,6 +82,19 @@ class _SettingsPageState extends State<SettingsPage> {
       });
     } catch (e) {
       sw.stop();
+      if (!mounted) return;
+      // 第一次抛异常也再试一次：真的断网/地址错了两次都会失败，慢≠离线。
+      try {
+        final j2 = await apiGet(widget.base, '/api/ping',
+            timeout: const Duration(seconds: 8));
+        if (!mounted) return;
+        setState(() {
+          _pingOk = j2['status'] == 'ok';
+          _pingMs = sw.elapsedMilliseconds;
+          _pingMsg = _pingOk == true ? '后端在线' : '返回异常：${j2['message'] ?? '未知'}';
+        });
+        return;
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _pingOk = false;
@@ -153,13 +173,6 @@ class _SettingsPageState extends State<SettingsPage> {
             '人物设定',
             '文字人设 + 数值人格（ψ 与目标共九根滑杆）',
             PersonaPage(base: widget.base),
-          ),
-          _divider(),
-          _navTile(
-            Icons.event_note_outlined,
-            '未来管理',
-            '定时提醒 · 短信任务 · 调度配置',
-            FuturePage(base: widget.base),
           ),
           _divider(),
           _navTile(

@@ -93,14 +93,16 @@ def update(job_id: str, state: str = "", note: str = "") -> None:
 
 
 def running_titles() -> list[str]:
-    """还在跑的作业标题，用来挡住同一首歌同时翻两遍。"""
+    """还在跑的作业标题，用来挡住同一首歌同时翻两遍。
+"""
     jobs = load()
     return [str(j.get("title") or "") for j in jobs.values()
             if j.get("state") in ACTIVE_STATES]
 
 
 def mark_interrupted() -> int:
-    """进程重启后，上一轮没跑完的作业按中断处理，不留假的"进行中"。"""
+    """进程重启后，上一轮没跑完的作业按中断处理，不留假的"进行中"。
+"""
     jobs = load()
     now = time.time()
     hit = 0

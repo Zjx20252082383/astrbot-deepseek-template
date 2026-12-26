@@ -22,18 +22,20 @@ EVENT_TOP_N = 6
 
 
 def o_width(psi_o: float):
-    """与 memory.py 内 §6.1 同一公式（绝对映射）：O 高 → 检索更宽。
+    """与 memory.py 内 同一公式（绝对映射）：O 高 → 检索更宽。
 
     注意这里不是 1+(O-0.55)。增量写法在 O=0.55 时乘数恰为 1.0，而 ψ 在运行时不
     演化（只有 psyche_tune 手动改），于是该维度在出厂配置下永远不起作用。
     绝对映射保证出厂值下即生效（O=0.55 → ×1.16）。
-    """
+
+"""
     mult = max(0.5, min(1.8, 0.5 + 1.2 * psi_o))
     return mult, max(1, int(round(FACT_TOP_N * mult))), max(1, int(round(EVENT_TOP_N * mult)))
 
 
 def c_floor(psi_c: float, psi_n: float = 0.35):
-    """与 ego.py release_permission 内同一公式：C 高 → 抑制下限抬高。"""
+    """与 ego.py release_permission 内同一公式：C 高 → 抑制下限抬高。
+"""
     ego = EgoRegulator()
     base = ego.inhibit_floor_high_n if psi_n >= 0.6 else ego.inhibit_floor
     return max(0.0, min(ego.rho - 0.01, base + 0.15 * (psi_c - C_REF)))

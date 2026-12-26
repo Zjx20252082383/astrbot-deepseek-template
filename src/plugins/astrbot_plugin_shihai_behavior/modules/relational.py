@@ -1,11 +1,11 @@
-"""关系状态 z_r(o) 与共享层可见性门控（论文 6.10 / 6.11.1 的落地实现）。
+"""关系状态 z_r(o) 与共享层可见性门控。
 
 公式与稿件逐式对应：
 
-    (6-18')  dR/dt = Π_R{ α[ρ σ(κ v) − R] − β(R − R_min) + γ c },  R ∈ [R_min, 1]
-    (6-19)   ρ = n/(n + n0),   σ(x) = 1/(1 + e^{-x})
-    (6-20)   R* = (α ρ σ + β R_min + γ c) / (α + β)
-    (6-21)   w = 1（owner 会话） / σ(κ_R (R_o − R_gate))（其他会话）
+    (6-18') dR/dt = Π_R{ α[ρ σ(κ v) − R] − β(R − R_min) + γ c }, R ∈ [R_min, 1]
+    (6-19) ρ = n/(n + n0), σ(x) = 1/(1 + e^{-x})
+    (6-20) R* = (α ρ σ + β R_min + γ c) / (α + β)
+    (6-21) w = 1（owner 会话） / σ(κ_R (R_o − R_gate))（其他会话）
 
 参数（6.10.2 / 6.10.4 / 6.11.1）：
     α = 0.25 h⁻¹, β = −ln(DECAY)/Δt，DECAY = 0.94，Δt = 0.5 h → β = 0.1238 ≈ 0.12
@@ -13,14 +13,13 @@
     R_gate = 0.40, κ_R = 6.0, Δt = 0.5 h（与引擎 tick 同频，|Δt(α+β)| = 0.185 < 2）
     n 的滑动窗 = 24 h（与 Hebbian 的 near_window 同窗，避免两套时间口径）
 
-【评审记录】稿件 6.10.2 写"β 直接复用既有 decay_factor"、并给出 0.94。实测
 memory_v2 里三个 decay_factor 是 0.992 / 0.996 / 0.998，全库只赋值不读取；
-−ln(0.992)/0.5 = 0.016，与 0.12 差近一个量级。因此本模块**不**声称复用记忆层
+−ln/0.5 = 0.016，与 0.12 差近一个量级。因此本模块**不**声称复用记忆层
 字段：0.94 在这里显式声明为**关系层专用常数**（REL_DECAY），β 由它按同一公式
 反推。数值口径仍取稿件 6.10.3–6.10.4 的 0.12，否则 6-20 的稳态 0.32 与
 ν = 1/β ≈ 8.1 h 全部不成立。
 
-投影语义（6.10.3）：Π_R 写在向量场里，不是"积分完再钳位"。离散实现里体现为
+投影语义：Π_R 写在向量场里，不是"积分完再钳位"。离散实现里体现为
 "先取 Π 允许的增量、再代入"，与"越界后 clamp"在边界点等价，但语义是动力学
 定义——下界因此是吸引子（f < 0 的分量被投影吃掉），不会出现越界后弹回。
 """
@@ -36,9 +35,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-# --------------------------------------------------------------------------
-# 参数（论文 6.10.2 / 6.10.4 / 6.11.1）
-# --------------------------------------------------------------------------
+# 参数
 ALPHA = 0.25            # 关系建立速率 h⁻¹
 REL_DECAY = 0.94        # 关系层专用衰减因子（**不是** memory_v2 的 0.992/0.996/0.998）
 DT_HOURS = 0.5          # 积分步长（引擎 tick 30 min）
@@ -51,24 +48,19 @@ R_GATE = 0.40           # 门控阈值
 KAPPA_R = 6.0           # 门控陡度
 WINDOW_SEC = 24 * 3600  # 互动率滑动窗（与 Hebbian near_window 一致）
 
-# 冷启动默认值（6.12.5：陌生号首次说话 R_o 取默认值，必须能报出来当协变量）
 # 分三档，避免把"第一次出现但其实是熟人"按陌生人处理（0.15→w=0.18→名额 2）：
-#   owner 会话 1.0（硬校验；门控本身恒等 1，这个值只进关系层记录与亲疏措辞）
-#   已知熟人  0.70（事实库里出现过该 owner 的对象，w=0.858 → 名额 ≈⌈0.86K⌉）
-#   其余     0.15（真陌生，w=0.182）
+# owner 会话 1.0（硬校验；门控本身恒等 1，这个值只进关系层记录与亲疏措辞）
+# 已知熟人 0.70（事实库里出现过该 owner 的对象，w=0.858 → 名额 ≈⌈0.86K⌉）
+# 其余 0.15（真陌生，w=0.182）
 R_DEFAULT = R_MIN
 R_DEFAULT_OWNER = 1.0
 R_DEFAULT_KNOWN = 0.70
 
 
-# --------------------------------------------------------------------------
-# 广度 / 深度（论文 6-5 / 6-6，2026-11-21 落地）
-#
+# 广度 / 深度
 # 社会渗透理论把关系拆成"广度=涉及多少话题类别"与"深度=深入到什么程度"。
 # 这两个维度在这里都有可观测对应物：话题类别数、自述私密事实条数，都是
-# 从原话里数出来的，不引入不可观测的心理量。本模块只借这一对结构，不主张
-# 系统拥有关系或信任（与论文 2.5.7 的边界声明一致）。
-# --------------------------------------------------------------------------
+# 系统拥有关系或信任。
 TOPIC_TAXONOMY: Dict[str, tuple] = {
     "学业": ("考试", "考研", "考不上", "考上", "复习", "作业", "论文", "答辩",
              "上课", "成绩", "学校", "老师", "毕设", "挂科", "绩点", "课程", "自习"),
@@ -94,17 +86,17 @@ PRIV_WORDS: tuple = ("钱", "工资", "穷", "借钱", "病", "疼", "医院", "
 FIRST_PERSON: tuple = ("我", "俺", "咱", "自己")
 _FAMILY: tuple = ("妈", "爸", "姐", "哥", "弟", "妹", "奶奶", "爷爷", "姑姑", "舅舅")
 _SAYVERB: tuple = ("说", "讲", "觉得", "告诉", "嫌", "让", "叫", "问", "夸")
-# 子串误判剔除：实测"哈哈，好可爱，我听你的"被判成自述——单字"爱"命中了"可爱"
 FALSE_FRIENDS: tuple = ("可爱", "爱心", "爱好")
 
-BREADTH_TAU = 3.0        # |T_p| 饱和常数（论文 6-5：聊过三类落在 0.63）
+BREADTH_TAU = 3.0        # |T_p| 饱和常数
 DEPTH_TAU = 5.0          # n_priv 饱和常数
 TOPIC_HALFLIFE_H = 168.0  # 话题活跃度半衰期 7 天（不设硬阈值，避免阶梯式跳变）
 BREADTH_SOFT = 0.05      # 上限闸的边界余量（工程取值，非标定结果）
 
 
 def topics_of(text: str) -> set:
-    """把一句话归并到八个话题类别（子串匹配，归不进去的丢弃）。"""
+    """把一句话归并到八个话题类别（子串匹配，归不进去的丢弃）。
+"""
     out = set()
     t = str(text or "")
     for cls, words in TOPIC_TAXONOMY.items():
@@ -116,7 +108,8 @@ def topics_of(text: str) -> set:
 
 
 def is_self_disclosure(text: str) -> bool:
-    """第一人称 + 私密词 = 一条自述；家人称谓后的转述不算（论文 6.4.5）。"""
+    """第一人称 + 私密词 = 一条自述；家人称谓后的转述不算。
+"""
     t = str(text or "")
     for bad in FALSE_FRIENDS:
         t = t.replace(bad, "　")
@@ -137,7 +130,8 @@ def is_self_disclosure(text: str) -> bool:
 
 
 def breadth_depth(topics: Dict[str, float], n_priv: int, now: float) -> tuple:
-    """广度按 7 天半衰加权计数（只增不减会让一年不联系的人仍 0.98）。"""
+    """广度按 7 天半衰加权计数（只增不减会让一年不联系的人仍 0.98）。
+"""
     w_sum = 0.0
     for _cls, ts in (topics or {}).items():
         try:
@@ -151,7 +145,8 @@ def breadth_depth(topics: Dict[str, float], n_priv: int, now: float) -> tuple:
 
 
 def sigmoid(x: float) -> float:
-    """σ(x) = 1/(1+e^{-x})；大负数不溢出。"""
+    """σ(x) = 1/(1+e^{-x})；大负数不溢出。
+"""
     if x >= 0:
         return 1.0 / (1.0 + math.exp(-x))
     z = math.exp(x)
@@ -159,12 +154,14 @@ def sigmoid(x: float) -> float:
 
 
 def project(r: float) -> float:
-    """Π_R：把状态投影回 [R_min, 1]。"""
+    """Π_R：把状态投影回 [R_min, 1]。
+"""
     return max(R_MIN, min(1.0, float(r)))
 
 
 def rho(n: float) -> float:
-    """互动率 ρ = n/(n+n0)。"""
+    """互动率 ρ = n/(n+n0)。
+"""
     n = max(0.0, float(n))
     return n / (n + N0)
 
@@ -174,8 +171,9 @@ def visible_weight(r_o: Optional[float], is_owner: bool) -> float:
 
     owner 必须恒等 1：门控要回答的是"他人能看到多少鑫鑫的共享层"，对鑫鑫自己
     做门控等于限制他看自己的记忆；若纳入 σ(·)，冷启动时 R_owner 可能低于门控
-    阈值，M2 会被自己设计的门控压低，结论无法归因（6.11.1）。
-    """
+    阈值，M2 会被自己设计的门控压低，结论无法归因。
+
+"""
     if is_owner:
         return 1.0
     if r_o is None:
@@ -184,7 +182,8 @@ def visible_weight(r_o: Optional[float], is_owner: bool) -> float:
 
 
 def quota(w: float, k: int) -> int:
-    """共享层名额 ⌈w·K_shared⌉（6.11.1：参与预算分配而非硬性剔除）。"""
+    """共享层名额 ⌈w·K_shared⌉（6.11.1：参与预算分配而非硬性剔除）。
+"""
     if k <= 0:
         return 0
     if w <= 0.0:
@@ -199,8 +198,8 @@ def step_once(r: float, rho_v: float, valence: float, commitment: int,
 
     alpha 缺省用模块常量 ALPHA；RelationStore 会按 ψ 的宜人性传
     ALPHA·(0.5+0.5·A)，让"一次互动能把关系推多远"随宜人性变化
-    （论文 6.4 的 k_A，与念头累积的 (0.5+0.5·E) 同族）。
-    """
+
+"""
     a = ALPHA if alpha is None else float(alpha)
     r = project(r)
     target = rho_v * sigmoid(KAPPA * float(valence))
@@ -227,7 +226,8 @@ def steady_state(rho_v: float, valence: float, commitment: int,
     注意：裸公式在 c=0、ρ=0 时给 (β R_min)/(α+β) = 0.0187/0.3738 ≈ 0.05，低于
     R_min；但投影写在向量场里，下界处 f<0 的分量被 Π 吃掉，实际状态停在下界
     0.15。这正是 6.10.3 要的"不归零、留残留"——报告里给的稳态值必须是投影后的。
-    """
+
+"""
     a = ALPHA if alpha is None else float(alpha)
     target = rho_v * sigmoid(KAPPA * float(valence))
     raw = (a * target + BETA * R_MIN + GAMMA * (1.0 if commitment else 0.0)) \
@@ -236,14 +236,15 @@ def steady_state(rho_v: float, valence: float, commitment: int,
 
 
 class RelationStore:
-    """按对象持久的关系状态；每个对象一条 R、24h 互动窗、效价窗、承诺位。"""
+    """按对象持久的关系状态；每个对象一条 R、24h 互动窗、效价窗、承诺位。
+"""
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.items: Dict[str, Dict[str, Any]] = {}
         self.last_tick: float = 0.0
         self._last_save: float = 0.0
-        # ψ 的宜人性调制系数：k_A = 0.5+0.5·A（论文 6.4）。由 _refresh_alpha()
+        # ψ 的宜人性调制系数：k_A = 0.5+0.5·A。由 _refresh_alpha
         # 从 psyche_state.json 读 A 刷新；缺省 1.0 等价于原常量 ALPHA。
         self.alpha_scale: float = 1.0
         self._alpha_checked_at: float = 0.0
@@ -253,18 +254,19 @@ class RelationStore:
         self._load()
 
     def pin_owner(self) -> bool:
-        """把 owner 行的 R 钉到 R_DEFAULT_OWNER（老库是 0.55 的旧默认值）。
+        """把 owner 行的 R 钉到 R_DEFAULT_OWNER。
 
-        owner 的门控本来就恒等 1（式 6-21），这个 R 只进关系层记录与亲疏措辞；
-        钉值是为了让"鑫鑫=最熟"在状态文件里也自洽，不参与任何门控计算。
-        已经推进过（有 wins）的 owner 行不动，避免改写历史轨迹。
-        """
+    owner 的门控本来就恒等 1（式 6-21），这个 R 只进关系层记录与亲疏措辞；
+    钉值是为了让"鑫鑫=最熟"在状态文件里也自洽，不参与任何门控计算。
+    已经推进过（有 wins）的 owner 行不动，避免改写历史轨迹。
+
+"""
         row = self.items.get("owner")
         if not row:
             self._row("owner")
             return True
-        # 不看 wins：owner 的 R 不参与门控（式 6-21 恒等 1），旧库里的 0.55 只是
-        # 早期默认值残留，钉成 1.0 才不会在 state 文件里和常量自相矛盾。
+        # 不看 wins：owner 的 R 不参与门控（式 6-21 恒等 1），这里只让状态文件
+        # 与常量自洽；已经是 R_DEFAULT_OWNER 就直接返回，不做无意义写盘。
         try:
             if abs(float(row.get("R", 0.0)) - R_DEFAULT_OWNER) < 1e-6:
                 return False
@@ -276,10 +278,11 @@ class RelationStore:
     def set_psi_a(self, psi_a: Optional[float]) -> None:
         """按 ψ 的宜人性刷新关系建立速率系数：k_A = 0.5 + 0.5·A。
 
-        A∈[0,1] → 系数∈[0.5,1.0]，保证低宜人性也不是完全推不动关系（与念头
-        累积的 (0.5+0.5·E) 同族）。传 None 表示上游没有 ψ（比如插件未加载），
-        保持上次的值，不擅自归零。
-        """
+    A∈[0,1] → 系数∈[0.5,1.0]，保证低宜人性也不是完全推不动关系（与念头
+    累积的 (0.5+0.5·E) 同族）。传 None 表示上游没有 ψ（比如插件未加载），
+    保持上次的值，不擅自归零。
+
+"""
         if psi_a is None:
             return
         try:
@@ -291,10 +294,11 @@ class RelationStore:
     def _refresh_alpha(self) -> None:
         """从 psyche_state.json 读 ψ_A 刷新 k_A（30 秒节流）。
 
-        behavior 侧拿不到 ψ（只有 goals），而 ψ 的权威文件就在同一个 plugin_data
-        目录下，直接读它比跨插件传状态更省事。A 是月级慢变量，30 秒读一次 383 字节
-        的文件可以忽略不计。文件缺失/损坏时保持上次系数，不影响关系推进。
-        """
+    behavior 侧拿不到 ψ（只有 goals），而 ψ 的权威文件就在同一个 plugin_data
+    目录下，直接读它比跨插件传状态更省事。A 是月级慢变量，30 秒读一次 383 字节
+    的文件可以忽略不计。文件缺失/损坏时保持上次系数，不影响关系推进。
+
+"""
         now = time.time()
         if now - float(self._alpha_checked_at or 0.0) < 30.0:
             return
@@ -321,10 +325,11 @@ class RelationStore:
     def register_known(self, objs) -> int:
         """登记已知熟人；返回本次被抬高初值的对象数。
 
-        判据是"事实库里出现过这个 owner"，而不是"聊过天"：有记忆 = 认识。
-        只在缺行、或行还是纯默认值（R==R_DEFAULT 且 24h 窗为空）时抬到
-        R_DEFAULT_KNOWN，绝不覆盖已经被动力学推进过的真实状态。
-        """
+    判据是"事实库里出现过这个 owner"，而不是"聊过天"：有记忆 = 认识。
+    只在缺行、或行还是纯默认值（R==R_DEFAULT 且 24h 窗为空）时抬到
+    R_DEFAULT_KNOWN，绝不覆盖已经被动力学推进过的真实状态。
+
+"""
         seeded = 0
         for raw in (objs or ()):
             obj = str(raw or "").strip()
@@ -356,7 +361,7 @@ class RelationStore:
         rows = data.get("items") if isinstance(data, dict) else None
         if isinstance(rows, dict):
             self.items = {str(k): v for k, v in rows.items() if isinstance(v, dict)}
-        # RA_BREADTH_V1：从磁盘加载的老行没有 tp/np，标 bf=0 表示"还没回填"。
+        # RA_B从磁盘加载的老行没有 tp/np，标 bf=0 表示"还没回填"。
         # _r_target 对 bf=0 的行不设闸——否则重启瞬间 owner 的 0.877 会因为没有
         # 话题记录被判成零广度，一步压到 R_min。回填脚本写 bf=1 后自动接管。
         for _r in self.items.values():
@@ -412,7 +417,8 @@ class RelationStore:
         row["wins"] = [w for w in wins if float(w[0]) >= lo][-200:]
 
     def _r_target(self, row: Dict[str, Any], now: float) -> float:
-        """该对象的关系目标上限闸值（论文 6-5 / 6-6，RA_BREADTH_V1）。"""
+        """该对象的关系目标上限闸值。
+"""
         tp = row.get("tp")
         if not isinstance(tp, dict):
             tp = {}
@@ -426,7 +432,8 @@ class RelationStore:
         return b * (0.4 + 0.6 * d)
 
     def _advance(self, obj: str, now: Optional[float] = None) -> float:
-        """把该对象积分到 now（每 0.5 h 一步，最多回补 400 步=200 h）。"""
+        """把该对象积分到 now（每 0.5 h 一步，最多回补 400 步=200 h）。
+"""
         self._refresh_alpha()
         now = float(now or time.time())
         row = self._row(obj)
@@ -439,7 +446,7 @@ class RelationStore:
             return float(row.get("R", R_DEFAULT))
         steps = min(400, int(dt // (DT_HOURS * 3600)))
         r = float(row.get("R", R_DEFAULT))
-        # 承诺位先落到窗口起点前，保证逐步积分用的是当时的值
+
         c = 1 if int(row.get("c") or 0) else 0
         for i in range(steps):
             t = last + (i + 1) * DT_HOURS * 3600
@@ -457,7 +464,8 @@ class RelationStore:
     # ---------- 对外 ----------
     def note(self, obj: str, valence: float, ts: Optional[float] = None,
              text: str = "") -> float:
-        """记一次互动：入 24h 窗 + 广度深度累积，顺便把状态积分到此刻。"""
+        """记一次互动：入 24h 窗 + 广度深度累积，顺便把状态积分到此刻。
+"""
         ts = float(ts or time.time())
         key = str(obj or "owner")
         self._advance(key, ts - DT_HOURS * 3600 * 0.5)  # 用上一刻的状态做积分终点
@@ -466,7 +474,7 @@ class RelationStore:
         wins.append([ts, round(max(-1.0, min(1.0, float(valence))), 3)])
         row["wins"] = wins[-200:]
         row["notes"] = int(row.get("notes") or 0) + 1
-        # 广度/深度（RA_BREADTH_V1）：原话里数话题类别与私密自述，不调模型——
+
         # 关系边要在 tick 里同步推进，等不起一次推理。
         try:
             txt = str(text or "")
@@ -499,9 +507,10 @@ class RelationStore:
     def step_all(self, now: Optional[float] = None) -> None:
         """看门狗每轮调用：所有对象推进到 now；真推进了才落盘一次。
 
-        看门狗 20 s 一跳，而积分步长是 0.5 h：大多数轮次什么都不会变，无脑
-        save 就是每 20 s 重写一遍 JSON。
-        """
+    看门狗 20 s 一跳，而积分步长是 0.5 h：大多数轮次什么都不会变，无脑
+    save 就是每 20 s 重写一遍 JSON。
+
+"""
         now = float(now or time.time())
         before = {k: v.get("R") for k, v in self.items.items()}
         for obj in list(self.items.keys()):
@@ -523,17 +532,17 @@ def valence_from_text(text: str) -> float:
     稿件 6.10.2 只要求 v_o 是"累积情绪效价"，没有规定怎么算。
 
     v1 口径（已废弃）：`(pos-neg)/(pos+neg+1)`，纯词频计数，20 个负词。
-    实测漏检率 87%：一句"你可以离开我了"零命中，"该告别了吗"零命中。原因是
     推开/告别/自我贬低这类**行为**在中文里主要靠句式承载（"你可以…""该…了吗"
     "不用再找我"），不靠形容词。
 
     v2 口径（三层，按语言学结构而非具体语料组织）：
-      L1 强句式：授权式推开 / 预演式告别 / 否定式驱离 / 预期式失落 → 直接判强负
-      L2 自我贬低：累赘 / 虚伪 / 一厢情愿 等自指否定
-      L3 词频层：生理与情绪不适形容词，保留 v1 的阻尼公式避免长句被单次命中拉满
+    L1 强句式：授权式推开 / 预演式告别 / 否定式驱离 / 预期式失落 → 直接判强负
+    L2 自我贬低：累赘 / 虚伪 / 一厢情愿 等自指否定
+    L3 词频层：生理与情绪不适形容词，保留 v1 的阻尼公式避免长句被单次命中拉满
 
     另加疑问式豁免：把"疼"当名词追问（"是什么疼""是心的疼"）不算用户在疼。
-    """
+
+"""
     t = str(text or "")
     if not t:
         return 0.0
@@ -580,12 +589,9 @@ def valence_from_text(text: str) -> float:
     return max(-1.0, min(1.0, (pos - neg) / (pos + neg + 1.0)))
 
 
-# --------------------------------------------------------------------------
 # 效价词典 v2
-#
 # 组织原则：按语义类别分层，不按具体语料枚举。换一个人、换一天，结构不变。
 # 每条规则都能说清"为什么它是负的"，答辩时可解释为行为语言学驱动。
-# --------------------------------------------------------------------------
 
 # L1-1 授权式推开：「你已经可以自己…了」「你可以离开我了」「你最好提前适应」
 # 结构：第二人称 + 情态动词（可以/应该/最好/能）+ 独立/离开类动补
@@ -656,7 +662,6 @@ _INTERROG_EMO = re.compile(
 # 正面词（v3：分层，按格负重，与负面同构）
 # v1 遗留问题：19 个裸词纯计数，"你是最关心我的人""太完美太聪明了""你真好" 全部零命中——
 # 中文夸奖主要靠**比较级/最高级/排他性**承载（"你是最…""只有你…""也就你…"），
-# 不靠形容词本身。实测 2026-11-19 的 234 条里 23 条正面，词表只认出 1 条（漏检 95.7%）。
 # L1 放在 _STRONG_POS_PATTERNS 里整句判定，L2 用加权词频兜底。
 _POS_WORDS_K = (
     # 直接情绪状态
@@ -715,8 +720,8 @@ _NEG_TAIL = re.compile(r"(?:不|没|别|无)[^，。！？]{0,2}$")
 _WEATHER_CTX = re.compile(r"(?:天|天气|气温|外面|今天|降温|下雨|下雪|刮风|零下|℃|度)")
 
 # 短词的子串歧义：这些词本身会嵌在别的词里，命中不代表真有那个意思
-#   "想你" ← "想想你明天发什么"（他是在让她"想想"，不是在说想她）
-#   "陪你" ← "让我陪你走操场"（"让/叫/请"后面是请求，不是情话）
+# "想你" ← "想想你明天发什么"（他是在让她"想想"，不是在说想她）
+# "陪你" ← "让我陪你走操场"（"让/叫/请"后面是请求，不是情话）
 _NO_PREFIX = {
     "想你": "想好好像",
     "陪你": "让叫请欢乐",
@@ -729,7 +734,8 @@ def _count_unnegated(t: str, w: str) -> int:
 
     "我不太喜欢" 里的"喜欢"不算——v2 词频层只做裸计数，导致"不太温柔"
     "我不太喜欢" 反被加成正面，出现"说不喜欢反而是喜欢"的翻转。
-    """
+
+"""
     n = 0
     bad_prefix = _NO_PREFIX.get(w, "")
     i = t.find(w)
@@ -742,15 +748,10 @@ def _count_unnegated(t: str, w: str) -> int:
     return n
 
 
-
-
-# --------------------------------------------------------------------------
 # fear / surprise：与 valence 正交的两维刺激（不携带正负号）
-#
 # sad 是"已经失去了"，fear 是"害怕会失去"——时间指向未来的威胁感。
 # surprise 是"预期被打破"，正负都可能（惊喜 + 惊吓）。
 # 二者在 234 条标注集里没有独立标签，故增益按工程先验取"单句轻推"量级。
-# --------------------------------------------------------------------------
 
 # fear 句式：威胁 / 失去的想象
 _FEAR_PATTERNS = (
@@ -776,7 +777,7 @@ _SURPRISE_PATTERNS = (
     (re.compile(r"(?:没想到|没想到你|居然|竟然|原来你|还真能|真能)"), 0.60),
     # 惊叹类：「真神奇」「好神奇的感觉」「不可思议」
     (re.compile(r"(?:真|好|太)神奇|不可思议|惊了|颠覆"), 0.55),
-    # 认知被刷新：「才知道」「原来是这样」「第一反应是」
+
     (re.compile(r"(?:才知道|原来是这样|刷新了|颠覆了)"), 0.45),
 )
 _SURPRISE_WORDS = (
@@ -793,8 +794,9 @@ def aux_stimuli(text: str) -> tuple:
     valence 同时成立（"没想到被你感动到了" = surprise 高 + valence 正）。
 
     **工程先验，未经人工标定**：负向有 81 条真值可反推 GAIN，这两维在当前
-    标注集里没有独立标签，故取"单句轻推、不主导"的量级，论文须标为待标定。
-    """
+    标注集里没有独立标签，故取"单句轻推、不主导"的量级须标为待标定。
+
+"""
     t = str(text or "")
     if not t:
         return 0.0, 0.0
@@ -818,6 +820,4 @@ def aux_stimuli(text: str) -> tuple:
     return fear, surprise
 
 
-
-# （v1 的 _NEG_WORDS 兼容名已于 2026-11-19 删除：全仓无引用，且它的存在会让人
-#   误以为词表是"一张扁平清单"，掩盖了 SELF / BODY 分权重的设计。）
+# 误以为词表是"一张扁平清单"，掩盖了 SELF / BODY 分权重的设计。）

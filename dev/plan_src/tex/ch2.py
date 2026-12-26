@@ -8,7 +8,8 @@ from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 
 
 def shot_grid(items, cap_text):
-    """每行 3 张，图与说明同格；图题用独立段落 + keep_with_next 绑定表格首行"""
+    """每行 3 张，图与说明同格；图题用独立段落 + keep_with_next 绑定表格首行
+"""
     n = len(items)
     rows = (n + 2) // 3
     cp0 = doc.add_paragraph()
@@ -181,9 +182,3 @@ pic('m_g2.jpg', 13.6, '图 2-5  前端界面实证（二）：插件、监护、
 
 pic('m_g3.jpg', 13.6, '图 2-6  前端界面实证（三）：悬浮球三态', folder=SHOT)
 body('三张图版合起来能看出一个取舍：聊天界面刻意做得克制，只有输入框与两个按钮；信息密度全部压在观测台。因为聊天是给“用”的，观测是给“信”的，两者不该抢同一个屏幕。')
-
-
-
-
-
-

@@ -1,6 +1,5 @@
 """通道登记：谁从哪个端口说话，主动开口该发回哪。
 
-背景（2026-12-09）：主动消息的目标写死在
 `ProactiveSender.target = f"{platform_id}:FriendMessage:{owner_qid}"`，
 而 `platform_id` 读配置、默认 "qq"。于是一个结构性问题——
 不管鑫鑫是从网页、QQ 还是别的地方来，她的主动消息只会往 QQ 发；
@@ -10,8 +9,8 @@
 主动开口时按 `primary_channel` 优先级挑一个能到的，挑不到才退回静态目标。
 
 写入：`record(event)` —— 由 `inject_intent` 在每条进来的消息上调一次。
-读取：`primary_target()` —— 由 `ProactiveSender.target` 通过
-      `target_resolver` 回调取用。
+读取：`primary_target` —— 由 `ProactiveSender.target` 通过
+    `target_resolver` 回调取用。
 留痕：`source_line(event)` —— 告诉模型"这条是从哪个端口来的"，别再默认是 QQ。
 """
 
@@ -75,7 +74,8 @@ class ChannelRegistry:
 
     # ---------- 写入 ----------
     def record(self, event: Any) -> str:
-        """记下这条消息的来处；返回人话标签（`记录失败` 时返回空串）。"""
+        """记下这条消息的来处；返回人话标签（`记录失败` 时返回空串）。
+"""
         try:
             umo = str(getattr(event, "unified_msg_origin", "") or "").strip()
             if not umo:
@@ -116,7 +116,8 @@ class ChannelRegistry:
             return ""
 
     def source_line(self, event: Any) -> str:
-        """给模型的一句"你这条从哪来"，避免她一律按 QQ 私聊的语境回话。"""
+        """给模型的一句"你这条从哪来"，避免她一律按 QQ 私聊的语境回话。
+"""
         platform = self.platform_of(event)
         if not platform:
             return ""
@@ -128,7 +129,8 @@ class ChannelRegistry:
                 f"回话直接回到这个通道；对方此刻在屏幕前看网页。")
 
     def primary_target(self) -> str:
-        """主动开口该发哪：主通道优先，其次按兜底顺序，最后任意有记录的。"""
+        """主动开口该发哪：主通道优先，其次按兜底顺序，最后任意有记录的。
+"""
         try:
             order = [self.primary] + [p for p in FALLBACK_ORDER if p != self.primary]
             for platform in order:

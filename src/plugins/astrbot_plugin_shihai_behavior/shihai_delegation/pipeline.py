@@ -26,7 +26,8 @@ DEFAULT_REVIEW_SPEC = (
 
 
 def _verdict(text: str) -> tuple[bool, str]:
-    """保守判定：说不出“通过”就是不通过。"""
+    """保守判定：说不出“通过”就是不通过。
+"""
     t = text.strip()
     if any(m in t for m in FAIL_MARKS):
         return False, _clip(t)
@@ -56,7 +57,8 @@ def run_pipeline(
 
     返回 {ok, task_id, path, verdict, review, reason}
     ok=True 才代表“复核通过且产物验收通过”，可以直接发给用户。
-    """
+
+"""
     base = base_id or wo.make_task_id()
     t0 = time.time()
 
@@ -122,6 +124,7 @@ def run_pipeline(
 
 
 def submit(**kwargs) -> str:
-    """异步入队，立刻返回 job_id；产物好了再查。这就是“不占聊天进程”。"""
+    """异步入队，立刻返回 job_id；产物好了再查。这就是“不占聊天进程”。
+"""
     from . import queue
     return queue.enqueue("pipeline", kwargs)

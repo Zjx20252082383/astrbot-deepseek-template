@@ -1,8 +1,8 @@
-"""表达归界（论文 §18）：性格层 S 只谈风格，心情层 M 只谈状态。
+"""表达归界：性格层 S 只谈风格，心情层 M 只谈状态。
 
 不变量 I3（表达归界）：
-    S ∩ 状态断言 = ∅      —— 提示词里不出现"你现在…/总是…/绝不…"式状态与强度断言；
-    M ∩ 身份与风格 = ∅    —— 意图包只携带状态量，不携带姓名、关系设定、文体规则。
+    S ∩ 状态断言 = ∅ —— 提示词里不出现"你现在…/总是…/绝不…"式状态与强度断言；
+    M ∩ 身份与风格 = ∅ —— 意图包只携带状态量，不携带姓名、关系设定、文体规则。
 
 实现方式：S 不写死形容词，而由 ψ（大五人格）经单调映射渲染成"表达参数"，
 每次生成按当前 ψ 重算。这样性格只有一个事实源，且随月级漂移而变。
@@ -27,7 +27,7 @@ _STATE_RX = re.compile("|".join(ABSOLUTE_MARKERS))
 _NEGATION_RX = re.compile(r"(禁止|不要|不得|不允许|绝不要|别|不得再|切勿)[^\n。]{0,6}$")
 
 # "绝不+动词"是行为纪律，不是状态断言：
-#   "绝不当冷淡/绝不许复制/绝不说不会/绝不抢戏/绝不允许编造"
+# "绝不当冷淡/绝不许复制/绝不说不会/绝不抢戏/绝不允许编造"
 # 只有"绝不+情绪形容词"（绝不生气/绝不难过）才按人格断言处理。
 _DISCIPLINE_AFTER = set("当许说抢允要准能会得让把再可")
 
@@ -45,7 +45,8 @@ def _is_discipline(marker: str, text: str, end: int) -> bool:
 
 
 def scan_persona(text: str) -> Dict[str, Any]:
-    """S 自检：返回命中的静态断言及其上下文片段（供改写，不自动改）。"""
+    """S 自检：返回命中的静态断言及其上下文片段（供改写，不自动改）。
+"""
     hits: List[Dict[str, str]] = []
     t = text or ""
     for m in _STATE_RX.finditer(t):
@@ -64,13 +65,13 @@ def scan_persona(text: str) -> Dict[str, Any]:
 def style_params(psi: Dict[str, float]) -> Dict[str, float]:
     """ψ → 表达参数（单调、有界）。返回的是"怎么说"的参数，不含"什么心情"。
 
-    映射口径（论文 18.2 的工程实现）：
-      E 外向 → 句长偏短、感叹与主动语气偏多；
-      N 神经质 → 语气谨慎度、负向词敏感度；
-      A 宜人 → 让步/共情句式比例；
-      C 尽责 → 话题保持度（少跑题）；
-      O 开放 → 比喻与联想密度。
-    """
+    映射口径：
+    E 外向 → 句长偏短、感叹与主动语气偏多；
+    N 神经质 → 语气谨慎度、负向词敏感度；
+    A 宜人 → 让步/共情句式比例；
+    C 尽责 → 话题保持度（少跑题）；
+    O 开放 → 比喻与联想密度。
+"""
     def g(k: str, d: float = 0.5) -> float:
         try:
             return max(0.0, min(1.0, float(psi.get(k, d))))
@@ -103,7 +104,8 @@ STYLE_RUBRIC = {
 
 
 def render_style_block(psi: Dict[str, float]) -> str:
-    """把表达参数渲染成提示词可用的段落（只描述"怎么说"）。"""
+    """把表达参数渲染成提示词可用的段落（只描述"怎么说"）。
+"""
     p = style_params(psi)
     lines = ["【表达参数】（由当前人格 ψ 渲染，只规定说话方式，不规定情绪）"]
     for k, v in p.items():
@@ -112,7 +114,8 @@ def render_style_block(psi: Dict[str, float]) -> str:
 
 
 def check_m_fields(packet: Dict[str, Any]) -> Dict[str, Any]:
-    """M 自检：意图包字段不得混入身份/风格信息。"""
+    """M 自检：意图包字段不得混入身份/风格信息。
+"""
     banned = ("name", "identity", "persona", "style", "tone", "关系设定", "姓名")
     bad = [k for k in packet.keys() if any(b in str(k).lower() for b in banned)]
     # 值层面只查显式身份串，不做语义判断（避免引入模型）
@@ -127,7 +130,8 @@ def arbitrate(state_view: Dict[str, Any], style_view: Dict[str, Any]) -> Dict[st
 
     返回合并后的生成约束；state_view 提供 emotion/release/os，
     style_view 提供 style_params。二者键空间不相交，冲突即报错。
-    """
+
+"""
     overlap = set(state_view) & set(style_view)
     if overlap:
         raise ValueError(f"表达层字段重叠，违反 I4：{sorted(overlap)}")

@@ -22,7 +22,8 @@ def check(name: str, cond: bool, extra: str = "") -> bool:
 
 
 def fake_phone(ok: bool = True, detail: str = "点击(0.5,0.8) 完成"):
-    """模拟手机端：拉一条、回一条。"""
+    """模拟手机端：拉一条、回一条。
+"""
 
     def run():
         task = serve._phone_take(3.0)

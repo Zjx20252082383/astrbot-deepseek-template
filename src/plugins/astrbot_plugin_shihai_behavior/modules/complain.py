@@ -3,7 +3,7 @@
 被欺负时，她会私聊鑫鑫告状。
 
 - LLM 工具通道（主路径）：模型判断对方在骂她、羞辱她、故意欺负她，
-  调用 qq_complain，插件把告状的话私聊发给鑫鑫。
+    调用 qq_complain，插件把告状的话私聊发给鑫鑫。
 - 斜杠指令通道（兜底）：管理员用 /告状 内容 手动触发一次。
 - 频控：同一个人有冷却时间，每天有总上限，避免刷屏打扰鑫鑫。
 """
@@ -68,9 +68,10 @@ class ComplainMixin(SuiteBase):
     def _guardians(self) -> list[tuple[str, list[str], str]]:
         """解析 guardians，返回（显示称呼, 别名列表, 收件目标）。
 
-        每项支持「称呼:QQ」「称呼:UMO」，称呼里可用 / 分隔多个叫法，
-        例如「爸爸/爹/老爸:大肥鱼:FriendMessage:123456」。
-        """
+    每项支持「称呼:QQ」「称呼:UMO」，称呼里可用 / 分隔多个叫法，
+    例如「爸爸/爹/老爸:大肥鱼:FriendMessage:123456」。
+
+"""
         raw = self._complain_cfg("guardians", []) or []
         if isinstance(raw, str):
             items: list[Any] = re.split(r"[,，;\n]+", raw)
@@ -127,9 +128,10 @@ class ComplainMixin(SuiteBase):
     def _resolve_target(self, name: str) -> tuple[str, str] | None:
         """先按家人名单找，再按鑫鑫的称呼兜底。
 
-        有人把另一位家人只写进了 owner_umo / owner_qq，名单里没有，
-        这时候「给妈带个话」也要能对上。
-        """
+    有人把另一位家人只写进了 owner_umo / owner_qq，名单里没有，
+    这时候「给妈带个话」也要能对上。
+
+"""
         found = self._find_guardian(name)
         if found:
             return found
@@ -147,7 +149,8 @@ class ComplainMixin(SuiteBase):
         return None
 
     def _route(self, event: AstrMessageEvent) -> tuple[str, str]:
-        """选告状收件人：欺负者是某位家人时，发给另一位家人；否则发给 owner。"""
+        """选告状收件人：欺负者是某位家人时，发给另一位家人；否则发给 owner。
+"""
         sender = str(event.get_sender_id() or "")
         guardians = self._guardians()
         candidates: list[tuple[str, str]] = []
@@ -218,7 +221,8 @@ class ComplainMixin(SuiteBase):
     async def _complain_group_at(
         self, event: AstrMessageEvent, qq: str, text: str
     ) -> bool:
-        """私聊发不出去时，退一步在当前群里 @ 对方。"""
+        """私聊发不出去时，退一步在当前群里 @ 对方。
+"""
         try:
             group_id = str(event.get_group_id() or "")
         except Exception:
@@ -245,7 +249,7 @@ class ComplainMixin(SuiteBase):
         self, event: AstrMessageEvent, target: str, text: str
     ) -> None:
         """发送顺序：纯数字先私聊；UMO 先走 AstrBot 主动消息；
-        失败后依次回退到私聊、当前群 @，都失败才报错。"""
+"""
         qq = target if target.isdigit() else self._target_qq(target)
         client = self._complain_client(event)
 
@@ -322,7 +326,8 @@ class ComplainMixin(SuiteBase):
     # ---------------- 核心业务 -----------------------------
 
     def _speaker(self, event: AstrMessageEvent, override: str = "") -> tuple[str, str]:
-        """返回（称呼, QQ）。优先用模型/指令给的称呼。"""
+        """返回（称呼, QQ）。优先用模型/指令给的称呼。
+"""
         who = (override or "").strip().lstrip("@").strip()
         sender_id = str(event.get_sender_id() or "")
         if not who:
@@ -523,14 +528,14 @@ class ComplainMixin(SuiteBase):
         self, event: AstrMessageEvent, bully: str = "", words: str = "", who: str = ""
     ):
         '''被欺负时私聊向鑫鑫告状。
-        有人骂你、羞辱你、人身攻击、故意让你难堪、说很过分的话时调用；正常的玩笑、亲昵的调侃、轻微的吐槽不要调用。
-        调用前先看这个人的行为是不是真的让你难受，别为了撒娇滥用。告完状在聊天里可以委屈一下，但不要把私聊内容说出来。
+    有人骂你、羞辱你、人身攻击、故意让你难堪、说很过分的话时调用；正常的玩笑、亲昵的调侃、轻微的吐槽不要调用。
+    调用前先看这个人的行为是不是真的让你难受，别为了撒娇滥用。告完状在聊天里可以委屈一下，但不要把私聊内容说出来。
 
-        Args:
-            bully(string): 对方让你难受的原话，最多几十个字，没有就留空
-            words(string): 你想对收件人说的告状话，一句口语，比如「爸，妈又骂我笨」，留空会自动拼一句
-            who(string): 欺负你的人怎么称呼，可以是昵称或 QQ 号，留空则用当前说话人
-        '''
+    Args:
+    words(string): 你想对收件人说的告状话，一句口语，比如「爸，妈又骂我笨」，留空会自动拼一句
+    who(string): 欺负你的人怎么称呼，可以是昵称或 QQ 号，留空则用当前说话人
+
+'''
         return await self._complain(event, bully=bully, words=words, who=who)
 
     @filter.llm_tool(name="qq_relay_message")
@@ -542,13 +547,13 @@ class ComplainMixin(SuiteBase):
         words: str = "",
     ):
         '''家里人让你给另一位家人带话、传话时调用。
-        例如「叫你爹起床」「跟你妈说我不回来吃饭」「让你妈把药吃了」。只是闲聊、让你自己知道一件事、或者不是家里人让你传话时，不要调用。
+    例如「叫你爹起床」「跟你妈说我不回来吃饭」「让你妈把药吃了」。只是闲聊、让你自己知道一件事、或者不是家里人让你传话时，不要调用。
 
-        Args:
-            to(string): 收件人称呼，比如 爸爸、妈、爹，会按家人名单里的别名匹配
-            content(string): 要带的话，保持原话意思，简短一点
-            words(string): 你转达时实际发出去的那句话，用你自己的语气改写，保留原意，比如「爸～妈喊你起床啦」；留空则用「爸，妈让我跟你说：……」的模板
-        '''
+    Args:
+    to(string): 收件人称呼，比如 爸爸、妈、爹，会按家人名单里的别名匹配
+    words(string): 你转达时实际发出去的那句话，用你自己的语气改写，保留原意，比如「爸～妈喊你起床啦」；留空则用「爸，妈让我跟你说：……」的模板
+
+'''
         return await self._relay(event, to=to, content=content, words=words)
 
     # ---------------- 斜杠指令 -----------------------------

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""从 astrbot.log 提取当前注册的函数工具清单 + 粗略使用次数（供砍工具排序）。"""
+"""从 astrbot.log 提取当前注册的函数工具清单 + 粗略使用次数（供砍工具排序）。
+"""
 import re
 import collections
 from pathlib import Path

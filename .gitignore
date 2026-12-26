@@ -147,3 +147,10 @@ dev/tools/_plan_src.*
 /src/clients/desktop_pet/logs.txt
 /src/front_end/_expr_now.json
 /src/clients/*/build_err.txt
+
+# 临时工作目录与一次性脚本（注释审计、编译检查等，不入仓）
+/tmp_turn/
+/tmp_clean/
+/final.py
+*.bak-*
+/src/front_end/sms_filter_stats.json

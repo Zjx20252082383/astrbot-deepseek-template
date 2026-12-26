@@ -1,4 +1,5 @@
-"""收集与验收：只认产物，不承认“它说已完成”。"""
+"""收集与验收：只认产物，不承认“它说已完成”。
+"""
 from __future__ import annotations
 
 import re
@@ -44,7 +45,8 @@ def _scan_sensitive(text: str) -> str | None:
 
 
 def validate(path: Path, deliver: str, min_bytes: int = 200) -> dict:
-    """返回 {ok, reason, meta}。reason 直接进账本，不修饰。"""
+    """返回 {ok, reason, meta}。reason 直接进账本，不修饰。
+"""
     if not path.exists():
         return {"ok": False, "reason": "文件不存在", "meta": {}}
     size = path.stat().st_size
@@ -89,7 +91,8 @@ def validate(path: Path, deliver: str, min_bytes: int = 200) -> dict:
 
 def collect(task_id: str, deliver: str, timeout: int = 900, interval: int = 5,
             min_bytes: int = 200) -> dict:
-    """阻塞等待产物。超时返回 ok=False，由上层如实上报，不假装办成了。"""
+    """阻塞等待产物。超时返回 ok=False，由上层如实上报，不假装办成了。
+"""
     deadline = time.time() + max(1, timeout)
     while time.time() < deadline:
         cands = _candidates(task_id, deliver)

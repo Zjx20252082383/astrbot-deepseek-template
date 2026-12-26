@@ -30,15 +30,11 @@ from __future__ import annotations
 
 FREE_THRESHOLD = 1.5      # |z| 超过这个档位就不再"编辑"自己
 URGENCY_THRESHOLD = 0.7   # 有时限的事，优先讲清楚
-LENGTH_CAP = 60           # 仅作参考量（2026-11-15 起不再当硬上限，见 LENGTH_RULE）
+LENGTH_CAP = 60
 
 # 不管 free 还是 edit，都叠这一条。过去两套规则只管"分不分条"，
 # 没有一条管总量，所以她把话说全的默认倾向一路顶到 100+ 字、三四段。
-# 2026-11-14 实测：一天 35 条里大半是同一段对话被拆成短句连发。
-# 2026-11-15 修正：原版写「不超过 60 字、想到第三句就砍掉」，与 FREE_RULE 的
 # 「把该说的整段说出来、不要拆成三条」直接打架 —— 同一轮里既要讲完整又要砍到两句，
-# 她只能讲一半、剩下半条下一条补，反而更碎（用户原话「词不达意」）。
-# 改成按「事」计数，不再卡字数。
 LENGTH_RULE = (
     "\n【别写长】按发消息的样子来，不按写回复的样子：一条最多两行、大概三十字，说完就停。"
     "一件事说成一句，最多讲两件事，剩下的等他问或隔一条再说。"
@@ -63,7 +59,8 @@ EDIT_RULE = (
 
 def mode_for(e_z: float = 0.0, urgency: float = 0.0,
              comforting: bool = False) -> str:
-    """返回 "free" 或 "edit"。"""
+    """返回 "free" 或 "edit"。
+"""
     try:
         z = abs(float(e_z))
     except (TypeError, ValueError):
@@ -89,7 +86,8 @@ def looks_comforting(text: str) -> bool:
 
     只做粗筛——它的作用是把"可能关心"的场景往 free 推，宁可多推。
     漏推一次就是一次"没倒水"，多推一次只是少分一条。
-    """
+
+"""
     s = str(text or "")
     if not s:
         return False
@@ -111,11 +109,11 @@ def should_hold(msgs_in_90s: int, seconds_since_prev: float = 999.0,
                 last_text: str = "") -> bool:
     """现在该不该闭嘴等对方说完。True = 先别说。
 
-    用在**主动开口**之前：她自己在群聊里插一句「我去给你倒杯热水」，
     如果对方正连着打字，这句就从「关心」变成「抢话」。
 
     被动回复不走这个判断 —— 用户说完才回，天然不抢。
-    """
+
+"""
     try:
         n = int(msgs_in_90s)
     except (TypeError, ValueError):

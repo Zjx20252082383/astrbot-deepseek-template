@@ -1,4 +1,4 @@
-"""SBP-1 受话人闸门纯函数（第 7 章 / 不变式 I6）。
+"""SBP-1 受话人闸门纯函数。
 
 判定三类：
 1. act=meta 的多人群发 → 拦
@@ -16,7 +16,7 @@ E1_PATTERNS = [
     r"你让我", r"你让我说", r"你说过", r"你刚才", r"你刚说",
     r"你上次", r"咱俩", r"我们俩",
     r"我这边", r"向你", r"回答你", r"告诉你", r"跟你说过",
-    # 亲密指向：这类话只对一个人成立，扔进多人群里就是错位（SBP_D6 实测漏放）
+
     r"我想你", r"好想你", r"想你了", r"抱抱你", r"亲你一下", r"爱你哦",
 ]
 _E1 = re.compile("|".join(E1_PATTERNS))
@@ -59,7 +59,8 @@ def hit_e3(text):
 
 
 def addressee_guess(text, from_owner=True):
-    """粗判受话人：owner / group-all / unknown。"""
+    """粗判受话人：owner / group-all / unknown。
+"""
     t = text or ""
     if is_meta(t) or hit_e1(t):
         return "owner"
@@ -72,7 +73,8 @@ def gate(text, target_kind="group", target_size=4, act=None):
     """发送前闸门。
 
     返回 {"ok": True} 或 {"ok": False, "code", "hint"}。
-    """
+
+"""
     t = text or ""
     multi_group = (target_kind == "group" and int(target_size or 0) > 1)
 
@@ -104,7 +106,8 @@ def strip_second_person(text):
     """把私语改写成公开话（保守改写，不做语义重写）。
 
     只处理最明显的三处：我这边→我 / 跟你→（删除）/ 你让我→让我
-    """
+
+"""
     t = text or ""
     t = re.sub(r"我这边", "我", t)
     t = re.sub(r"跟你", "跟你们", t)

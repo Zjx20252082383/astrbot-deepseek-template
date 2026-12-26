@@ -2,9 +2,9 @@
 """Token 预算真实口径度量——基于运行时落盘数据，而非源码正则估算。
 
 数据来源（均为真实运行产物）：
-  - runtime_tools.json：71 个运行时工具的 name + description
-  - fact.json：494 条记忆，按注入层 _mem_format_recall 的真实格式计数
-  - data_v4.db：真实会话历史，模拟框架 truncate_by_turns 截断
+    - runtime_tools.json：71 个运行时工具的 name + description
+    - fact.json：494 条记忆，按注入层 _mem_format_recall 的真实格式计数
+    - data_v4.db：真实会话历史，模拟框架 truncate_by_turns 截断
 只读，不改任何东西。用法：python scripts/token_budget/measure_prompt.py
 """
 import json
@@ -84,7 +84,7 @@ def main():
     print("=" * 64)
     print("一、工具（真实运行时 71 个，按 name+description 计）")
     print(f"  全量 {len(tool_per)} 个 = {sum(t for _, t in tool_per)} token")
-    # 长尾判定集实测（query_set_result.csv）：平均下发 25.5 个工具、约 2.5k 字符
+
     active_tok = tok("x" * 2485)  # 字符→token 近似
     print(f"  active 动态检索+同族召回：平均下发 25.5 个 ≈ {active_tok} token"
           f"（schema 30219→2485 字符，省 91.8%；Top-10 召回 92%，同族兜底后 100%）")

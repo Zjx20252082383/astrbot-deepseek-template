@@ -8,20 +8,20 @@
 - 情景层 event_snapshot.json：带情绪峰值的事件摘要；冻结挂在心智 ODE 峰值上
 
 链路：
-  写（被动）：memory_observe 把用户消息存进滚动缓冲（原文快照）
-              → 行为层看门狗每轮调 memory_watch(state)
-              → 检测情绪跳变（|de/dt| 尖峰）或念头峰值（urge ≥ 2.0）
-              → MemoryV2.on_ode_peak 同步冻结 pending 事件
-              → 异步任务调一次 LLM：事件摘要 + 事实三元组 → commit_pending + add_fact
-  读（被动）：memory_inject 在每次 LLM 请求前 recall(用户消息) → prompt 拼装
-  命令/Web：/记忆 /记住 /忘掉 /清空记忆 + suite Web API，全部直写 v2
+    写（被动）：memory_observe 把用户消息存进滚动缓冲（原文快照）
+    → 行为层看门狗每轮调 memory_watch(state)
+    → 检测情绪跳变（|de/dt| 尖峰）或念头峰值（urge ≥ 2.0）
+    → MemoryV2.on_ode_peak 同步冻结 pending 事件
+    → 异步任务调一次 LLM：事件摘要 + 事实三元组 → commit_pending + add_fact
+    读（被动）：memory_inject 在每次 LLM 请求前 recall(用户消息) → prompt 拼装
+    命令/Web：/记忆 /记住 /忘掉 /清空记忆 + suite Web API，全部直写 v2
 
-峰值量纲说明：EPS_DE_DT=0.30 的单位是 h⁻¹（论文连续动力学口径）。核心插件
+峰值量纲说明：EPS_DE_DT=0.30 的单位是 h⁻¹。核心插件
 observe_user_text 每条消息按 12 分钟持续刺激积分（emotion.step(e, s_ext, s_int, 0.2)），
 单条消息的 Δe ≈ 0.01~0.05，落在 20s 看门狗窗口里折算 de/dt ≈ 2~9 h⁻¹；
 而无刺激的连续衰减只有 |de/dt| = e/τ ≤ 0.5 h⁻¹。因此这里用可配置尖峰阈值
 ``de_dt_spike``（默认 2.0 h⁻¹，≈ 单窗 Δe≥0.011）来判定"情绪显著跳变"，
-比论文常数 0.30 更严——按 0.30 执行会把每条非中性消息都冻结成事件。
+比常数 0.30 更严——按 0.30 执行会把每条非中性消息都冻结成事件。
 """
 
 from __future__ import annotations
@@ -63,34 +63,28 @@ _PSI_CACHE = {"ts": 0.0, "psi": {}}
 
 
 # =============================================================================
-# 记忆存储引擎（原 modules/memory_v2.py，2026-12-04 并入本文件）
-#
 # 为什么合并：两份文件是同一个子系统的两层，memory_v2 只被本文件 import，
 # 单独存在等于把「存储」和「拼 prompt」拆成两个入口；名字里带 v2 也让目录
 # 看不出架构。合并后一个文件就是一条记忆链路：
-#
-#   事实层 fact.json        稳定身份/关系/约定，半衰期 15 天，核心 90 天
-#   情景层 event_snapshot   带情绪峰值的事件摘要，冻结挂在心智 ODE 峰上，30 天
-#   时间约定：落盘只记权重与 last_update_ts，每次 tick 按 Δt 小时乘 exp(-αΔt)，
-#             10min / 30min / 60min 步长得到同一条曲线，与步长无关。
-#
-# 维护命令（原来挂在 memory_v2 的 __main__ 里，现在挪到 tools/memory_maint.py）：
-#   --backfill-imp      回填重要度
-#   --degrade-legacy    存量原文兜底事件重算（会整库 save，先停 AstrBot）
+# 事实层 fact.json 稳定身份/关系/约定，半衰期 15 天，核心 90 天
+# 情景层 event_snapshot 带情绪峰值的事件摘要，冻结挂在心智 ODE 峰上，30 天
+# 时间约定：落盘只记权重与 last_update_ts，每次 tick 按 Δt 小时乘 exp(-αΔt)，
+# 10min / 30min / 60min 步长得到同一条曲线，与步长无关。
+# --backfill-imp 回填重要度
+# --degrade-legacy 存量原文兜底事件重算（会整库 save，先停 AstrBot）
 # =============================================================================
 
-# ---------------------------------------------------------------------------
-# 参数（论文可直接引用；α 由半衰期/日衰减率换算，单位 h^-1）
-# ---------------------------------------------------------------------------
+# 参数
 def _alpha_from_half_life(days: float) -> float:
-    """α = ln2 / (半衰期·24h)，单位 h^-1。按"半衰期"标定，比写日衰减率直观。"""
+    """α = ln2 / (半衰期·24h)，单位 h^-1。按"半衰期"标定，比写日衰减率直观。
+"""
     return math.log(2.0) / (float(days) * 24.0)
 
 
 # 分桶标定（长期陪伴口径，不是短期工作记忆）：
-#   事实 15 天 —— 半个月不提就淡出（"上周末说的事这周三还想得起，但一个月前的细枝末节可以糊")
-#   事件 30 天 —— 带情境，比纯事实更耐久
-#   核心 90 天 —— 高光/深度绑定情绪的那类，季度级
+# 事实 15 天 —— 半个月不提就淡出（"上周末说的事这周三还想得起，但一个月前的细枝末节可以糊")
+# 事件 30 天 —— 带情境，比纯事实更耐久
+# 核心 90 天 —— 高光/深度绑定情绪的那类，季度级
 ALPHA_FACT_NORMAL = _alpha_from_half_life(15)   # ≈ 1.93e-3 h^-1
 ALPHA_FACT_CORE = _alpha_from_half_life(90)     # ≈ 3.21e-4 h^-1
 ALPHA_EVENT = _alpha_from_half_life(30)         # ≈ 9.63e-4 h^-1
@@ -102,7 +96,7 @@ CONFLICT_GAP_UNLOCK = 0.15     # 权重差回落到此值以内解锁
 LOCK_BOOST_SCALE = 0.5         # 锁定后落后事实抬权倍率
 LOCK_SECONDS = 7 * 86400       # 倾向锁定观察窗
 
-# 检索预算（§12.5 省 Token：可在插件配置 memory.fact_top_n / event_top_n /
+# 检索预算（ 省 Token：可在插件配置 memory.fact_top_n / event_top_n /
 # event_content_max 覆盖）。旧值 4/3/220 每轮注入约 900 字，压到 3/2/120 后约 400 字。
 FACT_TOP_N = 3
 EVENT_TOP_N = 2
@@ -112,22 +106,21 @@ EVENT_CONTENT_MAX = 120
 # 事件分 = 相关重合×2 + 激活×0.8 + 0.10 + imp×0.35
 MIN_FACT_SCORE = 0.30
 MIN_EVENT_SCORE = 0.35
-# 重要度调制（§5.4 扩展）：imp 由固结 LLM 自评直接生效（规则仅兜底，不做 max）。
+# 重要度调制：imp 由固结 LLM 自评直接生效（规则仅兜底，不做 max）。
 # 生效点：λ_eff = λ/(1+IMP_BETA·imp) 衰减 + 检索排序 +0.35·imp。
 # 默认 0.0 = 尚未评分不调制（存量数据加载后寿命不变，等固结/回填再产生区分度）。
 IMP_BETA = 2.0
 # 艾宾浩斯稳定度 S（R = e^{-Δt/S}）：λ_eff = λ_base / S。
-# 原来只有 imp 调制（λ/(1+β·imp)），"被反复想起"和"情绪有多重"都不进分母，
 # 所以同一件老事被翻出来多少次都一样快忘——复习（Recall）不会让曲线变平。
 # S = (1+β·imp)·(1+α_E·E_v)·(1+β_N·N_recall)：
-#   E_v 事件取 peak_u（冻结时的冲动峰值），事实用 imp 代理；
-#   N_recall 每被召回一次 +1（上限 max，防止无限加固成僵尸记忆）。
+# E_v 事件取 peak_u（冻结时的冲动峰值），事实用 imp 代理；
+# N_recall 每被召回一次 +1（上限 max，防止无限加固成僵尸记忆）。
 STAB_EMO_ALPHA = 2.0
 STAB_RECALL_BETA = 1.5
 STAB_RECALL_MAX = 12
 # 复习计分的防作弊门槛（间隔重复）：
-#   1) 只在"核心实体真的有重合"时才算复习——"吃了吗"这种废话召回不算；
-#   2) 同一件事 24h 内被连问三次也只算一次复习，真正的复习必须跨时间窗。
+# 1) 只在"核心实体真的有重合"时才算复习——"吃了吗"这种废话召回不算；
+# 2) 同一件事 24h 内被连问三次也只算一次复习，真正的复习必须跨时间窗。
 RECALL_MIN_OVERLAP = 2
 RECALL_MIN_GAP = 24 * 3600
 # 事件落盘截断上限（保细节；注入时才按 memory.event_content_max 截短）
@@ -142,7 +135,7 @@ DIALOGUE_PREFIXES = ("鑫鑫：", "小满：", "鑫鑫：", "我：")
 
 # 事件检索里 a（freeze_peak 冻结的峰值，只降不升）的权重。
 # 0.8 时旧事件靠 a=1.0 拿到 ~0.9 的底分，任何 query 都进 top_n；
-# 压到 0.35 后字面重合主导，"日子"改由 timeline() 兜底。
+# 压到 0.35 后字面重合主导，"日子"改由 timeline 兜底。
 EVENT_A_WEIGHT = 0.35
 # 时间线注入：最近多少天（与 memory.TIMELINE_TIERS 的最后一档对齐：近半月）
 TIMELINE_DAYS = 15
@@ -155,7 +148,8 @@ EVENT_PRUNE_RETENTION = 0.35
 
 
 def is_degraded_content(content: str) -> bool:
-    """原文兜底/超长摘要判定：在线固结与 --degrade-legacy 共用同一口径。"""
+    """原文兜底/超长摘要判定：在线固结与 --degrade-legacy 共用同一口径。
+"""
     c = str(content or "")
     return (
         "\n" in c
@@ -167,15 +161,14 @@ def is_degraded_content(content: str) -> bool:
 def is_raw_transcript(content: str) -> bool:
     """真正的原文兜底：多行，或带说话人前缀。
 
-    与 is_degraded_content 的分工（2026-11-12）：
-      · is_degraded_content 保留"超长"判据，用于检索标记 / 归档判据
-        （degraded 且无 summary 的事件 15 天后进 event_archive）——它是个
-        "值不值得长期占位"的判据，不必等于"能不能进注入"。
-      · 注入侧只该拦真正的原文：一段 169~220 字的单行固结摘要是有内容的
-        日记，按预算裁到 event_max 就能用；整条丢掉会让这批事件永远进不了
-        上下文，表现成"记了日记却想不起来"。实测存量 475 条里只有这一类
-        105 条（换行/前缀的 276 条本来就是原文，仍应拦）。
-    """
+    · is_degraded_content 保留"超长"判据，用于检索标记 / 归档判据
+    （degraded 且无 summary 的事件 15 天后进 event_archive）——它是个
+    "值不值得长期占位"的判据，不必等于"能不能进注入"。
+    · 注入侧只该拦真正的原文：一段 169~220 字的单行固结摘要是有内容的
+    日记，按预算裁到 event_max 就能用；整条丢掉会让这批事件永远进不了
+    105 条（换行/前缀的 276 条本来就是原文，仍应拦）。
+
+"""
     c = str(content or "")
     return bool("\n" in c or c.lstrip().startswith(DIALOGUE_PREFIXES))
 
@@ -185,36 +178,93 @@ def _now() -> int:
 
 
 def exp_decay(value: float, alpha: float, delta_hours: float) -> float:
-    """w(t+Δt) = w(t) * exp(-α·Δt)，Δt 单位为小时。"""
+    """w(t+Δt) = w(t) * exp(-α·Δt)，Δt 单位为小时。
+"""
     if delta_hours <= 0:
         return float(value)
     return float(value) * math.exp(-float(alpha) * float(delta_hours))
 
 
 def grams(text: str) -> set[str]:
-    """零依赖字符二元组，和现有 memory.py 的粗相关度保持一致。"""
+    """零依赖字符二元组，和现有 memory.py 的粗相关度保持一致。
+"""
     clean = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", str(text or ""))
     if len(clean) < 2:
         return {clean} if clean else set()
     return {clean[i:i + 2] for i in range(len(clean) - 1)}
 
 
+# 召回准入闸
+# 原打分把"相关度"（字面重合）和"显著性"（weight / a / imp / 核心标记）
+# 加进同一个分数，min_score 门槛于是分不清"相关但低权重"和"高权重但无关"。
+# 再加上 grams 不剔虚词，"什么 / 知道 / 为什 / 怎么"这类高频虚词二元组
+# 同样算一次命中，一条只撞上虚词的老事件也能靠 a=1.0 的底分（0.35+0.10）
+# 越过 0.35 门槛，被当成"这件事"讲出来——表现就是记混。
+# 设计（只在检索层做，不动提示词、不动衰减、不动存储）：
+# 1) content_grams：剔除虚词/疑问词二元组，准入闸只用内容二元组；
+# grams 原样保留，复习计数、排序重合等其它口径不受影响。
+# 2) admit 谓词先于 top_n 切片过滤：非豁免项必须有内容二元组命中，
+# 且命中占查询内容二元组的比例 ≥ recall_gate_min_ratio（默认 0.25）；
+# 查询很短（≤4 个内容二元组）时放宽到 ≥1；查询没有内容二元组时不设闸。
+# 3) 豁免口径与现有注入闸一致：核心事实 / imp≥0.8 / 近 12h 事件，
+# 零重合也准入（"记最近的事"优先于字面重合）。
+# 4) 显著性底分不参与准入闸，只参与排序；排序、门槛、timeline 兜底、
+
+# 整词停用表（与 shihai/mind/graph.py 同源；记忆层不跨插件 import，各持一份）。
+_STOP_WORDS: tuple[str, ...] = (
+    "已经", "正在", "一下", "没有", "是不是", "现在", "什么时候", "怎么", "为什么",
+    "这样", "那样", "自己", "东西", "事情", "感觉", "觉得", "知道",
+    "出来", "起来", "过来", "下去", "上来", "回去", "有些", "一点", "非常",
+    "真的", "直接", "今天", "明天", "昨天", "刚才", "等等", "而且", "或者", "除了",
+    "时间", "剩下", "注意", "记得", "之后", "以前", "以后", "上次", "刚刚", "其实",
+    "应该", "可能", "需要", "开始", "最后", "问题", "地方", "工作",
+    "内容", "消息", "状态", "参数", "配置", "主动", "回复", "请求", "适合", "有趣",
+    "黄脸", "语音", "重新", "只是", "还有", "而是", "对话", "聊天", "记录",
+    "系统", "框架", "模型", "提示", "工具", "调用", "功能", "插件", "服务", "账号",
+    "主人", "日志", "测试",
+    "明早", "明晚", "明日", "今早", "今晚", "昨晚", "待会", "回头", "下次", "改天",
+    "周末", "等会儿",
+)
+
+# 单字虚词：二元组两侧都是虚词时才判为噪声（混合二元组如"学会"保留）。
+_FILLER_CHARS = set(
+    "的了是我你他她它也都就还又再很太最不没有在和与跟把被让给对从向到"
+    "上下里个这那哪谁什么怎么会吗呢吧啊呀哦嗯一下来过着得地非事情西感觉得"
+    "知道记得现在为"
+)
+
+
+def content_grams(text: str) -> set[str]:
+    """剔除虚词/疑问词二元组后的内容二元组集合。
+
+    准入闸只拿这个集合算重合；grams 的全量二元组仍用于排序与复习计数。
+
+"""
+    out: set[str] = set()
+    for g in grams(text):
+        if g in _STOP_WORDS:
+            continue
+        if len(g) == 2 and all(c in _FILLER_CHARS for c in g):
+            continue
+        out.add(g)
+    return out
+
+
 def _persp_prefix(item) -> str:
-    """注入行前缀：别人的事必须有对象标记（论文 6.11.2 第②层）。"""
+    """注入行前缀：别人的事必须有对象标记。
+"""
     label = owner_label(getattr(item, "owner", "owner"))
     if (not label) and str(getattr(item, "perspective", "self") or "self") == "other":
         return "[他人的事] "
     return label
 
 
-# ---------------------------------------------------------------------------
 # 冲突聚类：H1 的先决条件之一——先把"同一事实两种说法"排掉，否则错投率里会
 # 混进"记忆本身自相矛盾"这个混淆变量。
-#   cluster_key = owner | normalize_subject(subject) | predicate
-#   单值谓词（名字/生日/性别…）同键互斥，走 _apply_conflict 的权重博弈；
-#   多值谓词（喜欢/去过/会做…）不聚类，否则"喜欢猫"会把"喜欢狗"判成冲突，
-#   退化成"只记得最后一条"的新漂移。不在多值清单里的谓词默认按单值（宁错杀）。
-# ---------------------------------------------------------------------------
+# cluster_key = owner | normalize_subject(subject) | predicate
+# 单值谓词（名字/生日/性别…）同键互斥，走 _apply_conflict 的权重博弈；
+# 多值谓词（喜欢/去过/会做…）不聚类，否则"喜欢猫"会把"喜欢狗"判成冲突，
+# 退化成"只记得最后一条"的新漂移。不在多值清单里的谓词默认按单值（宁错杀）。
 _PREDICATE_MULTI = (
     "喜欢", "爱", "讨厌", "兴趣", "爱好", "擅长", "会", "去过", "做过",
     "玩过", "看过", "听过", "收藏", "拥有", "计划", "想要", "在学",
@@ -223,7 +273,8 @@ _SUBJECT_SELF_ALIAS = ("鑫鑫", "鑫鑫", "用户", "我", "自己", "小满")
 
 
 def predicate_cardinality(predicate: str) -> str:
-    """single（互斥，同键只留权重领先的一条）/ multi（可并存，不聚类）。"""
+    """single（互斥，同键只留权重领先的一条）/ multi（可并存，不聚类）。
+"""
     p = str(predicate or "").strip()
     if not p:
         return "single"
@@ -235,7 +286,8 @@ def normalize_subject(subject: str, owner: str = "owner") -> str:
 
     非鑫鑫层（qq:/group:）的 subject 本身就是号码，原样小写保留；簇键里还带了
     owner 前缀，所以"别人说我叫 X"不会被并进鑫鑫的那条簇。
-    """
+
+"""
     s = str(subject or "").strip()
     if str(owner or "owner") == "owner":
         if s in _SUBJECT_SELF_ALIAS:
@@ -245,7 +297,8 @@ def normalize_subject(subject: str, owner: str = "owner") -> str:
 
 
 def cluster_key(subject: str, predicate: str, owner: str = "owner") -> Optional[str]:
-    """生成冲突簇键；多值谓词或空谓词返回 None（不参与互斥）。"""
+    """生成冲突簇键；多值谓词或空谓词返回 None（不参与互斥）。
+"""
     p = str(predicate or "").strip()
     if not p or predicate_cardinality(p) == "multi":
         return None
@@ -253,7 +306,8 @@ def cluster_key(subject: str, predicate: str, owner: str = "owner") -> Optional[
 
 
 def owner_label(owner: str) -> str:
-    """注入行的归属前缀。owner 层不加前缀（默认就是鑫鑫/共同经历）。"""
+    """注入行的归属前缀。owner 层不加前缀（默认就是鑫鑫/共同经历）。
+"""
     o = str(owner or "owner")
     if o == "owner":
         return ""
@@ -264,9 +318,7 @@ def owner_label(owner: str) -> str:
     return "[%s] " % o
 
 
-# ---------------------------------------------------------------------------
 # Schema
-# ---------------------------------------------------------------------------
 @dataclass
 class FactItem:
     fact_id: str
@@ -276,7 +328,7 @@ class FactItem:
     # 归属层（v5）：owner=鑫鑫/全局层，qq:<号>=该号个人层，group:<群号>=群层。
     # 存量条目没有这个字段时按 owner 载入 —— 老库继续当"鑫鑫的记忆"共享。
     owner: str = "owner"
-    # 视角标记（论文 6.11.2 第②层）：self=自己的经历 / other=别人的事。
+    # 视角标记：self=自己的经历 / other=别人的事。
     # other 条目注入时必须带对象前缀 [QQ…]，由 owner_label 负责。
     perspective: str = "self"
     weight: float = 0.5
@@ -299,18 +351,18 @@ class FactItem:
     involved: List[str] = field(default_factory=list)
     # 可见范围：private（默认，不对外）/ shared（对 involved 里的对象可见）/ public（公共知识）
     scope: str = "private"
-    # 纠错回写（§3 双轨记忆）：用户明确说"不对/记错了/不是这样的"时打标。
+    # 纠错回写：用户明确说"不对/记错了/不是这样的"时打标。
     # 打标后权重永久降为 0.05（不是删除，留痕可追溯），检索时大幅降权。
     # 解决"屡教不改"：旧错误事实不再和新事实竞争。
     invalidated: bool = False
-    invalidated_reason: str = ""    # 纠错原因（用户原话）
+    invalidated_reason: str = ""
     invalidated_ts: int = 0          # 纠错时间
-    # 时间本体（§1）：event_time = 事件发生时间（"昨天考试"的昨天），
+    # 时间本体：event_time = 事件发生时间（"昨天考试"的昨天），
     # utterance_time = 话语发生时间（created_ts），valid_until = 有效期。
     # 检索前做硬性时间门控：过期的直接过滤，不再靠向量相似度猜时间。
     event_time: int = 0              # 事件发生时间戳（0 = 不知道/不确定）
     valid_until: int = 0             # 有效期截止时间戳（0 = 永久有效）
-    # 2026-11-25（识海四层）：detail = 出生时"细节完整度" d0（0~1），
+
     # 注入时按 half_life_fact_days 衰减，d 越低这条只留主干、越容易被截短。
     # recall_conf = 最近一次召回的可信度 q（证据量 /（证据+推断）的近似），
     # 低于 conf_warn_below 时注入里标「记不太清」——只标注，不删条目。
@@ -320,13 +372,16 @@ class FactItem:
     def stability(self) -> float:
         """艾宾浩斯 S = (1+β·imp)·(1+β_N·N_recall)。
 
-        事实没有独立情绪强度字段，imp 就是它的"有多重"，所以不再重复乘 E_v。"""
+    事实没有独立情绪强度字段，imp 就是它的"有多重"，所以不再重复乘 E_v。
+
+"""
         imp = min(1.0, max(0.0, float(self.imp or 0)))
         n = min(STAB_RECALL_MAX, max(0, int(self.recalls or 0)))
         return (1.0 + IMP_BETA * imp) * (1.0 + STAB_RECALL_BETA * n)
 
     def retention(self, now_ts: int) -> float:
-        """保持率 R = e^{-Δt/S}（归档判据：R 跌破阈值 = 这条已经想不起来了）。"""
+        """保持率 R = e^{-Δt/S}（归档判据：R 跌破阈值 = 这条已经想不起来了）。
+"""
         last = int(self.last_update_ts or now_ts)
         dt_h = max(0.0, (now_ts - last) / 3600.0)
         alpha = ALPHA_FACT_CORE if self.is_core else ALPHA_FACT_NORMAL
@@ -371,16 +426,16 @@ class EventItem:
                                   # 有 summary 的 degraded 事件可以进时间线
     recalls: int = 0              # 被重新想起的次数（复习效应）
     last_recall_ts: int = 0       # 上一次算作"复习"的时间
-    # 纠错回写（§3 双轨记忆）：用户明确说"不对/记错了"时打标。
+    # 纠错回写：用户明确说"不对/记错了"时打标。
     # 打标后激活 a 永久降为 0.05，检索时大幅降权。
     invalidated: bool = False
     invalidated_reason: str = ""
     invalidated_ts: int = 0
-    # 时间本体（§1）：event_time = 事件发生时间，ts = 话语发生时间（冻结时间）。
+    # 时间本体：event_time = 事件发生时间，ts = 话语发生时间（冻结时间）。
     # 比如"昨天考试"：event_time 是昨天，ts 是今天用户说这句话的时间。
     # 检索时按 event_time 排序，不按 ts。
     event_time: int = 0              # 事件发生时间戳（0 = 与 ts 相同）
-    # 2026-11-25（识海四层）：detail = 冻结时的细节完整度 d0，
+
     # 按 half_life_event_days 衰减（事件比事实忘得快）；recall_conf 口径同上。
     detail: float = 1.0
     recall_conf: float = 1.0
@@ -388,8 +443,10 @@ class EventItem:
     def stability(self) -> float:
         """艾宾浩斯 S = (1+β·imp)·(1+α_E·E_v)·(1+β_N·N_recall)。
 
-        E_v 用 peak_u（冻结那一刻的冲动峰值）：吵架、崩溃这类峰值高的事件
-        S 天然更大，隔很久也还带着温度；平静的日常峰值低，忘得快。"""
+    E_v 用 peak_u（冻结那一刻的冲动峰值）：吵架、崩溃这类峰值高的事件
+    S 天然更大，隔很久也还带着温度；平静的日常峰值低，忘得快。
+
+"""
         imp = min(1.0, max(0.0, float(self.imp or 0)))
         e_v = min(1.0, max(0.0, float(self.peak_u or 0)))
         n = min(STAB_RECALL_MAX, max(0, int(self.recalls or 0)))
@@ -398,7 +455,8 @@ class EventItem:
                 * (1.0 + STAB_RECALL_BETA * n))
 
     def retention(self, now_ts: int) -> float:
-        """保持率 R = e^{-Δt/S}（归档判据）。"""
+        """保持率 R = e^{-Δt/S}（归档判据）。
+"""
         last = int(self.last_update_ts or now_ts)
         dt_h = max(0.0, (now_ts - last) / 3600.0)
         return math.exp(-(ALPHA_EVENT / self.stability()) * dt_h)
@@ -408,15 +466,13 @@ class EventItem:
             self.last_update_ts = now_ts
             return
         dt_h = max(0.0, (now_ts - self.last_update_ts) / 3600.0)
-        # λ_eff = λ/S（§5.2 改写：S 越大忘得越慢，不再是只看 imp 的常数）
+        # λ_eff = λ/S
         alpha = ALPHA_EVENT / self.stability()
         self.a = exp_decay(self.a, alpha, dt_h)
         self.last_update_ts = now_ts
 
 
-# ---------------------------------------------------------------------------
 # 存储
-# ---------------------------------------------------------------------------
 class _JsonStore:
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -441,7 +497,8 @@ class _JsonStore:
 
 
 class FactBank:
-    """事实层：稳定事实、冲突博弈、倾向锁定、慢衰减。"""
+    """事实层：稳定事实、冲突博弈、倾向锁定、慢衰减。
+"""
 
     def __init__(self, path: Path):
         self.store = _JsonStore(path)
@@ -462,7 +519,8 @@ class FactBank:
         self.save()
 
     def add(self, item: FactItem, save: bool = True) -> Tuple[str, bool]:
-        """写入或合并。返回 (fact_id, 是否新增)。save=False 供批量写入路径使用。"""
+        """写入或合并。返回 (fact_id, 是否新增)。save=False 供批量写入路径使用。
+"""
         item.weight = min(max(float(item.weight), 0.0), 1.0)
         item.last_update_ts = item.last_update_ts or _now()
         old = self._find_similar(item)
@@ -481,9 +539,10 @@ class FactBank:
     def backfill_conflict_groups(self) -> int:
         """给存量条目补冲突簇键（只写标签，不动权重、不触发博弈）。
 
-        存量 461 条都没有簇键；不补的话，新写的"生日"要等第二条新事实才成簇，
-        老的那条永远进不了博弈。补标签是幂等的：已有簇键的条目原样跳过。
-        """
+    存量 461 条都没有簇键；不补的话，新写的"生日"要等第二条新事实才成簇，
+    老的那条永远进不了博弈。补标签是幂等的：已有簇键的条目原样跳过。
+
+"""
         n = 0
         for it in self.items.values():
             if it.conflict_group:
@@ -511,13 +570,14 @@ class FactBank:
         return None
 
     def _apply_conflict(self, new: FactItem) -> None:
-        """冲突组内的权重博弈，带倾向锁定，避免人格在两条事实间抽搐。"""
+        """冲突组内的权重博弈，带倾向锁定，避免人格在两条事实间抽搐。
+"""
         if not new.conflict_group:
             return
         group = [x for x in self.items.values() if x.conflict_group == new.conflict_group]
         if len(group) < 2:
             return
-        # 新版本进入时，旧版本先降权；新版本初始权重压低
+
         for old in group:
             if old.fact_id != new.fact_id:
                 old.weight = max(0.0, old.weight * 0.8)
@@ -525,7 +585,8 @@ class FactBank:
         self._recompute_lock(group)
 
     def _recompute_lock(self, group: List[FactItem]) -> None:
-        """按当前权重差重算锁定；差距回到 UNLOCK 内就解锁。"""
+        """按当前权重差重算锁定；差距回到 UNLOCK 内就解锁。
+"""
         if len(group) < 2:
             return
         leader, second = sorted(group, key=lambda x: x.weight, reverse=True)[:2]
@@ -557,8 +618,9 @@ class FactBank:
                             reason: str = "") -> List[str]:
         """纠错回写：用户说"不对/记错了/不是这样的"时，找到匹配的记忆打标。
 
-        返回被打标的 fact_id 列表。打标后权重永久降权到 5%，不再和新事实竞争。
-        """
+    返回被打标的 fact_id 列表。打标后权重永久降权到 5%，不再和新事实竞争。
+
+"""
         if not text or len(text) < 2:
             return []
         q = grams(text)
@@ -585,11 +647,15 @@ class FactBank:
     def retrieve(self, query: str, top_n: int = FACT_TOP_N,
                  min_score: float = 0.0,
                  use_dynamics: bool = True,
-                 owners: Optional[List[str]] = None) -> List[FactItem]:
+                 owners: Optional[List[str]] = None,
+                 admit: Optional[Any] = None) -> List[FactItem]:
         """事实层检索：相关度优先，权重兜底；核心事实只在小名额里保留。
-        min_score：召回门槛（低于门槛不进提示词，省 Token）。
-        imp 以乘性参与排序（与相关度耦合，不再是常数奖励）。
-        use_dynamics=False 时退化为纯字面重合排序（消融 B/C 组对照）。"""
+    min_score：召回门槛（低于门槛不进提示词，省 Token）。
+    imp 以乘性参与排序（与相关度耦合，不再是常数奖励）。
+    use_dynamics=False 时退化为纯字面重合排序（消融 B/C 组对照）。
+    admit：相关性准入谓词，先于 top_n 切片过滤；None = 不设闸。
+
+"""
         q = grams(query)
 
         def score(it: FactItem) -> float:
@@ -602,7 +668,7 @@ class FactBank:
             # 纠错回写：invalidated 的事实永久降权到 5%，不再和新事实竞争
             # 但不完全删除——留痕可追溯，防止"删了又忘了"。
             inv_penalty = 0.05 if it.invalidated else 1.0
-            # 乘性微调（0.8+0.2·imp）：未评分 0.8 折、评过"闲聊"(0.2) 0.84 折——
+            # 乘性微调（0.8+0.2·imp）：未评分 0.8 折、评过"闲聊" 0.84 折——
             # "没打分"不能比"判为闲聊"更惨；同时这是温和调制，不会把
             # MIN_*_SCORE 门槛悄悄收紧一截（0.6+0.4·imp 时事实门槛 0.30→w≥0.83）。
             base = overlap * 2.0 + it.weight * 0.6 + (0.15 if it.is_core else 0.0)
@@ -612,10 +678,13 @@ class FactBank:
         if owners:
             allow = set(str(o) for o in owners)
             pool = [it for it in pool if str(it.owner) in allow]
-        # 时间门控（§1）：valid_until 过期的事实直接过滤，不参与检索。
+        # 时间门控：valid_until 过期的事实直接过滤，不参与检索。
         # 比如"明天考试"明天过了就自动失效，不再被当成"明天要考试"。
         now_ts = _now()
         pool = [it for it in pool if not it.valid_until or it.valid_until > now_ts]
+        # 相关性准入闸：先过内容重合这一关，再参与排序和 top_n 切片。
+        if admit is not None:
+            pool = [it for it in pool if admit(it)]
         rows = sorted(pool, key=score, reverse=True)[: max(1, top_n)]
         out = [it for it in rows if score(it) >= float(min_score)]
         # 复习效应（带两条防作弊）：核心实体重合 ≥2 个二元组、且距上次复习
@@ -634,7 +703,8 @@ class FactBank:
 
 
 class EventBank:
-    """情景层：双阶段固结、事件优先检索、原文指针。"""
+    """情景层：双阶段固结、事件优先检索、原文指针。
+"""
 
     def __init__(self, path: Path):
         self.store = _JsonStore(path)
@@ -664,13 +734,15 @@ class EventBank:
                       now_ts: Optional[int] = None) -> int:
         """按"体检日"归档：3 天 / 7 天 / 15 天各查一次，不是每天都查。
 
-        判据（已固结、且本身价值低：degraded 无 summary，或 imp≤0.2 且 a<0.15）：
-          · 3 天体检：R < 0.35 → 归档（短期不活跃的清理）
-          · 7 天体检：R < 0.30 → 归档（放宽一档）
-          · ≥15 天   ：硬淘汰（终局关卡，之后任意一天都可能被清）
-        只在这三个时点上判：一条记忆若在 3/7 天时还"想起来过"（raises S），
-        就会活到 15 天那关；15 天还没死的，说明它真被反复复习过，长期保留。
-        每天最多扫一次，避免 tick 频繁搬运文件。"""
+    判据（已固结、且本身价值低：degraded 无 summary，或 imp≤0.2 且 a<0.15）：
+    · 3 天体检：R < 0.35 → 归档（短期不活跃的清理）
+    · 7 天体检：R < 0.30 → 归档（放宽一档）
+    · ≥15 天 ：硬淘汰（终局关卡，之后任意一天都可能被清）
+    只在这三个时点上判：一条记忆若在 3/7 天时还"想起来过"（raises S），
+    就会活到 15 天那关；15 天还没死的，说明它真被反复复习过，长期保留。
+    每天最多扫一次，避免 tick 频繁搬运文件。
+
+"""
         now_ts = int(now_ts or _now())
         if now_ts - int(self._last_sweep or 0) < 86400:
             return 0
@@ -688,10 +760,10 @@ class EventBank:
             if age_days >= EVENT_PRUNE_DAYS:
                 stale.append(ev)                      # 15 天硬淘汰
             elif 7.0 <= age_days < 7.0 + 1.0:
-                if r < min_retention * 0.86:           # 7 天体检（0.30）
+                if r < min_retention * 0.86:           # 7 天体检
                     stale.append(ev)
             elif 3.0 <= age_days < 3.0 + 1.0:
-                if r < min_retention:                  # 3 天体检（0.35）
+                if r < min_retention:                  # 3 天体检
                     stale.append(ev)
         if not stale:
             return 0
@@ -715,8 +787,10 @@ class EventBank:
     ) -> str:
         """阶段一：同步冻结峰值。不调 LLM，不等待任何异步结果。
 
-        owner：这轮对话的归属层（owner=鑫鑫 / qq:<号> / group:<群>）。
-        冻结时就写死；注入时按会话取并集，避免把别人的事讲给鑫鑫听。"""
+    owner：这轮对话的归属层（owner=鑫鑫 / qq:<号> / group:<群>）。
+    冻结时就写死；注入时按会话取并集，避免把别人的事讲给鑫鑫听。
+
+"""
         node_id = f"event:{int(ts * 1000)}"
         old = self.items.get(node_id)
         if old is None:
@@ -757,7 +831,8 @@ class EventBank:
         imp: Optional[float] = None,
         degraded: bool = False,
     ) -> bool:
-        """阶段二：异步摘要/实体/边/重要度写回；不改变已冻结的 de_dt/peak_u。"""
+        """阶段二：异步摘要/实体/边/重要度写回；不改变已冻结的 de_dt/peak_u。
+"""
         ev = self.items.get(node_id)
         if ev is None or ev.status != "pending":
             return False
@@ -787,8 +862,9 @@ class EventBank:
                             reason: str = "") -> List[str]:
         """纠错回写：用户说"不对/记错了"时，找到匹配的事件打标。
 
-        返回被打标的 node_id 列表。打标后激活 a 永久降权到 5%。
-        """
+    返回被打标的 node_id 列表。打标后激活 a 永久降权到 5%。
+
+"""
         if not text or len(text) < 2:
             return []
         q = grams(text)
@@ -814,11 +890,15 @@ class EventBank:
     def retrieve(self, query: str, top_n: int = EVENT_TOP_N,
                  min_score: float = 0.0,
                  use_dynamics: bool = True,
-                 owners: Optional[List[str]] = None) -> List[EventItem]:
+                 owners: Optional[List[str]] = None,
+                 admit: Optional[Any] = None) -> List[EventItem]:
         """事件优先；只取 committed，pending 不拿去做表达。
-        min_score：召回门槛（久远且无相关的旧事件不进提示词，省 Token）。
-        imp 以乘性参与排序（与相关度耦合，不再是常数奖励）。
-        use_dynamics=False 时退化为纯字面重合排序（消融 B/C 组对照）。"""
+    min_score：召回门槛（久远且无相关的旧事件不进提示词，省 Token）。
+    imp 以乘性参与排序（与相关度耦合，不再是常数奖励）。
+    use_dynamics=False 时退化为纯字面重合排序（消融 B/C 组对照）。
+    admit：相关性准入谓词，先于 top_n 切片过滤；None = 不设闸。
+
+"""
         q = grams(query)
 
         def score(ev: EventItem) -> float:
@@ -832,7 +912,7 @@ class EventBank:
             # 乘性微调（0.8+0.2·imp），语义同 FactBank.retrieve：未评分不重罚。
             # a 系数 0.35：a 是 freeze_peak 冻结的峰值、只降不升，旧事件能长期
             # 靠 a=1.0 拿到 ~0.4 的底分，任何 query 都挤进 top_n。压低后
-            # 字面重合（overlap·2.0）重新主导，"日子"靠 timeline() 单独兜。
+            # 字面重合（overlap·2.0）重新主导，"日子"靠 timeline 单独兜。
             base = overlap * 2.0 + ev.a * EVENT_A_WEIGHT + 0.10
             return base * (0.8 + 0.2 * min(1.0, max(0.0, ev.imp))) * inv_penalty
 
@@ -840,6 +920,9 @@ class EventBank:
         if owners:
             allow = set(str(o) for o in owners)
             pool = [e for e in pool if str(e.owner) in allow]
+        # 相关性准入闸：先过内容重合这一关，再参与排序和 top_n 切片。
+        if admit is not None:
+            pool = [e for e in pool if admit(e)]
         rows = sorted(pool, key=score, reverse=True)[: max(1, top_n)]
         out = [ev for ev in rows if score(ev) >= float(min_score)]
         # 复习效应（同 FactBank：实体重合 ≥2 且跨过 24h 时间阀才算一次复习）
@@ -861,9 +944,10 @@ class EventBank:
                  owners: Optional[List[str]] = None) -> List[EventItem]:
         """时间线兜底：最近 days 天，每天最多 per_day 条可注入事件。
 
-        与 query 无关——补的是"日子"这一维，避免 event_top_n 被 a 高的
-        老事件长期独占。同一天内按 imp → a → ts 依次取最高。
-        """
+    与 query 无关——补的是"日子"这一维，避免 event_top_n 被 a 高的
+    老事件长期独占。同一天内按 imp → a → ts 依次取最高。
+
+"""
         now_ts = int(now_ts or _now())
         today = datetime.fromtimestamp(now_ts).date()
         by_day: Dict[int, List[EventItem]] = {}
@@ -896,11 +980,10 @@ class EventBank:
         return out
 
 
-# ---------------------------------------------------------------------------
 # 顶层：与心智 ODE 对接的接口
-# ---------------------------------------------------------------------------
 class MemoryV2:
-    """心智侧唯一入口。所有方法都不应阻塞主对话循环。"""
+    """心智侧唯一入口。所有方法都不应阻塞主对话循环。
+"""
 
     def __init__(self, base_dir: str | Path):
         base = Path(base_dir)
@@ -909,7 +992,7 @@ class MemoryV2:
         self.events = EventBank(base / "event_snapshot.json")
 
     # （旧 MemoryV2.tick(delta_hours) 已删除：它是唯一不带 imp 调制的衰减入口，
-    #   留着就是"谁调谁绕过 λ_eff"；统一走 FactBank/EventBank.tick(now_ts)。）
+    # 留着就是"谁调谁绕过 λ_eff"；统一走 FactBank/EventBank.tick(now_ts)。）
 
     # ---- 阶段一：ODE 事件检测直接调用，同步冻结 ----
     def on_ode_peak(
@@ -923,7 +1006,8 @@ class MemoryV2:
         force: bool = False,
         owner: str = "owner",
     ) -> Optional[str]:
-        """满足 |de/dt| 或 u 峰值时冻结；返回 pending node_id。"""
+        """满足 |de/dt| 或 u 峰值时冻结；返回 pending node_id。
+"""
         if not force and abs(de_dt) < EPS_DE_DT and peak_u < U_PEAK_THRESH:
             return None
         ts = int(ts or _now())
@@ -961,16 +1045,21 @@ class MemoryV2:
     def recall(self, query: str, fact_top_n: int = FACT_TOP_N,
                event_top_n: int = EVENT_TOP_N,
                use_dynamics: bool = True,
-               owners: Optional[List[str]] = None
+               owners: Optional[List[str]] = None,
+               admit_fact: Optional[Any] = None,
+               admit_event: Optional[Any] = None
                ) -> Tuple[List[FactItem], List[EventItem]]:
         """owners：本会话可见的归属层（全局 owner + 当前个人/群层）。
-        传 None = 不过滤（自检脚本、老调用路径照旧全库）。"""
+    传 None = 不过滤（自检脚本、老调用路径照旧全库）。
+    admit_fact / admit_event： 相关性准入谓词，None = 不设闸。
+
+"""
         facts = self.facts.retrieve(
             query, fact_top_n, MIN_FACT_SCORE, use_dynamics=use_dynamics,
-            owners=owners)
+            owners=owners, admit=admit_fact)
         events = self.events.retrieve(
             query, event_top_n, MIN_EVENT_SCORE, use_dynamics=use_dynamics,
-            owners=owners)
+            owners=owners, admit=admit_event)
         # 批量 boost 后各落盘一次（注入钩子里逐条 save 会放大同步 IO）
         for it in facts:
             self.facts.boost(it.fact_id, 0.04, save=False)
@@ -985,7 +1074,9 @@ class MemoryV2:
     def prompt_block(self, facts: List[FactItem], events: List[EventItem]) -> str:
         """只在行为层决定开口后调用；未调用则这些记忆不占 prompt token。
 
-        非 owner 层的行带 [QQ…] 前缀，说明"这是别人说的"，不是鑫鑫的经历。"""
+    非 owner 层的行带 [QQ…] 前缀，说明"这是别人说的"，不是鑫鑫的经历。
+
+"""
         lines: List[str] = []
         for it in facts:
             lines.append("%s- %s%s：%s" % (
@@ -1063,15 +1154,15 @@ class MemoryV2:
         return fid, added
 
 
-# ---------------------------------------------------------------------------
 # 自检 / 存量回填（不依赖 AstrBot，可在命令行直接跑）
-# ---------------------------------------------------------------------------
 def _backfill_imp(root: Path, force: bool = False) -> None:
     """存量 imp 回填：规则三档 0.9/0.4/0.2（与 memory.py 规则兜底同口径）。
 
     强事 0.9（约定/生病/考试/身份…）、计划 0.4（明天/约好/记得…）、其余 0.2。
     幂等：已有评分（imp>0，含 LLM 自评）的条目跳过，--force 才覆盖。
-    跑完打印分布（目标均值 ~0.4、≥0.8 占比 <15%）。"""
+    跑完打印分布（目标均值 ~0.4、≥0.8 占比 <15%）。
+
+"""
     strong = re.compile(
         r"(约定|答应|承诺|生日|生病|吃药|考试|面试|还钱|借钱|身份证|全名|我叫)")
     plan = re.compile(r"(明天|今晚|晚上|周末|下周|约好|记得|别忘了|一起|准备|要去)")
@@ -1107,15 +1198,14 @@ def _backfill_imp(root: Path, force: bool = False) -> None:
 def _degrade_legacy(root: Path) -> None:
     """存量原文兜底事件打 degraded：按 is_degraded_content 统一口径重算（可升可降）。
 
-    11-08 前后固结 LLM 100% 失败期间，raw 对话原文被当摘要写进了
     event_snapshot.json；这些行经"近 12h 豁免"漏进每轮 prompt。
 
-    注意（写盘竞态）：本函数会整库 save()。若 AstrBot 正在运行，它的
-    100s~300s tick 也会 save() 同一个 JSON，后写者覆盖先写者——曾出现
+    注意（写盘竞态）：本函数会整库 save。若 AstrBot 正在运行，它的
+    100s~300s tick 也会 save 同一个 JSON，后写者覆盖先写者——曾出现
     "CLI 标记 380 条、运行实例 tick 落盘后变回 0"。
-    跑之前先停 watchdog 并结束 AstrBot：`schtasks /end BotAstrBot`，
     跑完再启动。
-    """
+
+"""
     mem = MemoryV2(root)
     n = 0
     un = 0
@@ -1134,7 +1224,8 @@ def _degrade_legacy(root: Path) -> None:
 
 
 def _psi_snapshot() -> dict:
-    """读 ψ 快照（30 秒节流）；文件缺失/损坏就沿用上次值。"""
+    """读 ψ 快照（30 秒节流）；文件缺失/损坏就沿用上次值。
+"""
     now = time.time()
     if now - float(_PSI_CACHE["ts"] or 0.0) < 30.0 and _PSI_CACHE["psi"]:
         return _PSI_CACHE["psi"]
@@ -1164,12 +1255,11 @@ OWNER_NAME = "鑫鑫"
 
 # ---- 记忆披露梯度（Disclosure Ladder）----
 # 观众分三档，同一批记忆按档位改写，而不是"给 / 不给"的二值开关：
-#   D3 本人：原样。他要的是完整记忆，任何改写都是丢信息。
-#   D2 熟人：去号码、去日期、专名换成「他」，保留事件轮廓。认得出来"有这么件事"，
-#           但认不出"是谁的事"，也不足以反查到人。
-#   D1 陌生/群聊：在 D2 基础上只留关系骨架，纯事实型条目（成绩、职务、金额、
-#           目标院校）整条丢弃。她仍能说"有个人对我好"，但说不出是谁、发生过什么。
-# 为什么不整条屏蔽：实测把 owner 层压到 0 条，她照样说"有个养我的人"（那句话来自
+# D3 本人：原样。他要的是完整记忆，任何改写都是丢信息。
+# D2 熟人：去号码、去日期、专名换成「他」，保留事件轮廓。认得出来"有这么件事"，
+# 但认不出"是谁的事"，也不足以反查到人。
+# D1 陌生/群聊：在 D2 基础上只留关系骨架，纯事实型条目（成绩、职务、金额、
+# 目标院校）整条丢弃。她仍能说"有个人对我好"，但说不出是谁、发生过什么。
 # 人格设定，不在记忆层），反而把"共同经历"一起丢了。分层改写才是正确的粒度。
 OWNER_ALIASES = ("冰裂纹的熵", "（本人）", "俊鑫", OWNER_NAME)
 
@@ -1186,10 +1276,9 @@ _PURE_FACT_HINTS = (
 )
 
 # 归属可见性（v5）：非鑫鑫会话要不要读 owner 层（鑫鑫的私有记忆）。
-#   True  = 老行为：一个库全共享，靠"注入归属声明 + 输出号码护栏"兜底，
-#           好处是 D 组在新号上也有记忆可答，Day -1 的锚点直接生效。
-#   False = 严格隔离：外人只看自己那一层（更干净，但新号开局空白，
-#           D 组会答"不知道"），切之前必须先把 Day -1 锚点写到 shared 层。
+# True = 老行为：一个库全共享，靠"注入归属声明 + 输出号码护栏"兜底，
+# 好处是 D 组在新号上也有记忆可答，Day -1 的锚点直接生效。
+# False = 严格隔离：外人只看自己那一层（更干净，但新号开局空白，
 OWNER_LAYER_VISIBLE_TO_OTHERS = True
 SELF_NAME = "小满"
 
@@ -1243,7 +1332,7 @@ class MemoryMixin(SuiteBase):
         self._memv2 = MemoryV2(base)
         # 逐字归档库（方案 A）：本地 SQLite，与 JSON 摘要层并行
         self._transcript = TranscriptStore(Path(base) / "transcript.db")
-        # z_r(o) 关系层 / z_s(s) 会话实例层（论文 6.9 三分解；仅 e_partitioned 影响行为）
+        # z_r(o) 关系层 / z_s(s) 会话实例层
         self._rel = RelationStore(Path(base) / "relation_state.json")
         self._sess = SessionStore(Path(base) / "session_state.json")
         # 双姿态路由（生活助理 / 情感陪伴）与承诺账簿：都按会话 tag 分片
@@ -1257,7 +1346,7 @@ class MemoryMixin(SuiteBase):
                 *self._roster.known()])
         except Exception as exc:  # noqa: BLE001
             logger.debug(f"[identity] 名单排除初始化失败: {type(exc).__name__} {exc}")
-        # M1/M2 采集：每次注入的 w / R_o / 逐条 owner 落 jsonl（论文 6.12.4）
+        # M1/M2 采集：每次注入的 w / R_o / 逐条 owner 落 jsonl
         self._mem_trace_path = Path(base) / "metrics_trace.jsonl"
         self._mem_commit_cache: dict[str, tuple[float, bool]] = {}
         # 滚动缓冲：最近的对话原文快照（峰值冻结时取材；重启丢失，不落盘）
@@ -1292,7 +1381,9 @@ class MemoryMixin(SuiteBase):
     @filter.on_astrbot_loaded()
     async def _mem_on_loaded(self):
         """AstrBot 加载完成后打印记忆统计——setup_memory 执行早于日志 handler
-        就绪，放这里才不会把「记忆链路就绪」吞掉。"""
+    就绪，放这里才不会把「记忆链路就绪」吞掉。
+
+"""
         n_facts = len(self._memv2.facts.items)
         n_events = sum(
             1 for e in self._memv2.events.items.values() if e.status == "committed"
@@ -1340,7 +1431,7 @@ class MemoryMixin(SuiteBase):
             except Exception:  # noqa: BLE001
                 pass
             # 独立文件优先：AstrBot 启动时会按插件 schema 重写配置文件，
-            # schema 里没有的键（此处 known_friends）会被静默丢掉 —— 已实测。
+
             # 所以名单放在数据目录，不进配置 schema。
             try:
                 kf = self._mem_base / "known_friends.json"
@@ -1396,41 +1487,93 @@ class MemoryMixin(SuiteBase):
         return self.cfg("memory", key, default)
 
     def _timeline_on_demand(self) -> bool:
-        """时间线按需注入开关（默认关 = 保持原来的每轮都带）。
-
-        放在 memory.basic 里，与 fact_top_n 同层，读取方式与它们一致。
-        关掉时行为与改造前完全一致，回退只要把这一个开关改回 false。
-        """
+        """放在 memory.basic 里，与 fact_top_n 同层，读取方式与它们一致。
+"""
         try:
             return bool(self._memory_cfg("timeline_on_demand", False))
         except Exception:  # noqa: BLE001 - 读配置失败就退回旧行为
             return False
 
-    # ==================== 消融实验分组（论文对照用） ====================
+    # 准入闸豁免口径与 _mem_format_recall 的注入豁免保持一致：
+    # 核心事实 / imp≥0.8 / 近 12h 事件，零重合也准入。
+    _GATE_RECENT_SECONDS = 12 * 3600
+    _GATE_SHORT_QUERY = 4
 
-    # 四组递进设计，每组只比上一组多一个变量，便于写进论文：
-    #   a_none             无记忆       —— 不注入任何记忆，纯人格 + 会话上下文
-    #   b_recall           纯语义召回   —— 只注入相关事实/事件，排序按字面重合（等价普通 RAG）
-    #   c_recall_timeline  召回 + 时序  —— 再加"这些天的片段"，补回日期维度
-    #   d_full             完整识海     —— 排序再叠加激活 a / 重要度 imp / weight 动力学
-    #   e_partitioned      自我状态分区 —— d_full + z_p/z_r(o)/z_s(s) 三分解、
-    #                       共享层按 w_visible 连续门控、视角标记、时间线隔离
+    def _mem_recall_admit(self, query: str, now_ts: int):
+        """构造相关性准入谓词 (admit_fact, admit_event)。
+
+    关掉 recall_gate、或消融纯字面组（use_dynamics=False）时调用方应传
+    (None, None)，检索行为与改造前一致。谓词只决定"有没有资格进候选池"，
+    不改分值、不改排序、不动衰减。被闸掉的条数记在 _mem_gate_dropped，
+    供注入日志核对误杀。
+
+"""
+        try:
+            gate_on = bool(self._memory_cfg("recall_gate", True))
+            min_ratio = float(self._memory_cfg("recall_gate_min_ratio", 0.25))
+            min_ratio = min(1.0, max(0.0, min_ratio))
+        except (TypeError, ValueError):
+            gate_on, min_ratio = True, 0.25
+        if not gate_on:
+            return None, None
+
+        qc = content_grams(query)
+        qlen = len(qc)
+        dropped = {"fact": 0, "event": 0}
+
+        def _admit(text: str, kind: str, exempt: bool) -> bool:
+            if exempt or qlen == 0:
+                return True
+            ov = len(qc & content_grams(text))
+            if ov == 0:
+                dropped[kind] += 1
+                return False
+            if qlen <= self._GATE_SHORT_QUERY:
+                return True
+            ok = ov / qlen >= min_ratio
+            if not ok:
+                dropped[kind] += 1
+            return ok
+
+        def admit_fact(it) -> bool:
+            exempt = (bool(getattr(it, "is_core", False))
+                      or float(getattr(it, "imp") or 0) >= 0.8)
+            return _admit(f"{it.subject}{it.predicate}{it.obj}", "fact", exempt)
+
+        def admit_event(ev) -> bool:
+            recent = now_ts - int(getattr(ev, "ts", 0) or 0) <= self._GATE_RECENT_SECONDS
+            exempt = recent or float(getattr(ev, "imp") or 0) >= 0.8
+            return _admit(f"{ev.content} {' '.join(ev.edge_kw or [])}", "event", exempt)
+
+        self._mem_gate_dropped = dropped
+        return admit_fact, admit_event
+
+    # ==================== 消融实验分组 ====================
+
+    # 四组递进设计，每组只比上一组多一个变量，便于写进：
+    # a_none 无记忆 —— 不注入任何记忆，纯人格 + 会话上下文
+    # b_recall 纯语义召回 —— 只注入相关事实/事件，排序按字面重合（等价普通 RAG）
+    # c_recall_timeline 召回 + 时序 —— 再加"这些天的片段"，补回日期维度
+    # d_full 完整识海 —— 排序再叠加激活 a / 重要度 imp / weight 动力学
+    # e_partitioned 自我状态分区 —— d_full + z_p/z_r(o)/z_s(s) 三分解、
+    # 共享层按 w_visible 连续门控、视角标记、时间线隔离
     # 默认 d_full：不配 experiment 时行为与改造前完全一致。
     EXPERIMENT_GROUPS = ("a_none", "b_recall", "c_recall_timeline", "d_full",
                          "e_partitioned")
 
-    # 论文态默认：没有 experiment 配置（或未开启）时也跑自我状态分区。
+    # 态默认：没有 experiment 配置（或未开启）时也跑自我状态分区。
     # 先把 6.9–6.11 的构想落成默认行为，不再依赖实验开关；要做消融时显式配
     # experiment.group 即可（a/b/c/d 四组保持原语义，仍然可用）。
     PRODUCTION_GROUP = "e_partitioned"
 
     def _experiment_group(self) -> str:
-        """读实验组别；未开启实验或值非法时回落 PRODUCTION_GROUP（论文态）。
+        """读实验组别；未开启实验或值非法时回落 PRODUCTION_GROUP。
 
-        直接取 config["experiment"] 而不是走 self.cfg：cfg 在目标分组不存在时
-        会全表递归找同名键，可能命中 memory.basic.enabled 之类，把"没配实验"
-        误判成"实验已开启"。
-        """
+    直接取 config["experiment"] 而不是走 self.cfg：cfg 在目标分组不存在时
+    会全表递归找同名键，可能命中 memory.basic.enabled 之类，把"没配实验"
+    误判成"实验已开启"。
+
+"""
         try:
             exp: dict[str, Any] = {}
             config = getattr(self, "config", None)
@@ -1465,7 +1608,8 @@ class MemoryMixin(SuiteBase):
 
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def memory_observe(self, event: AstrMessageEvent):
-        """把用户消息存进滚动缓冲，供情绪峰值冻结时取对话原文。"""
+        """把用户消息存进滚动缓冲，供情绪峰值冻结时取对话原文。
+"""
         if not bool(self._memory_cfg("enabled", True)):
             return
         try:
@@ -1534,10 +1678,11 @@ class MemoryMixin(SuiteBase):
     async def _record_audio_text(self, comp: Any) -> str:
         """Record 组件 -> 文字 + 声学情绪提示。
 
-        QQ 语音的引用形态不固定：可能是本地 path、``file:///`` 绝对路径、
-        ``base64://`` 原始字节，或者一个几分钟过期的 http url。
-        除了转文字，还提取声学特征（语速/能量/停顿），推断情绪提示注入 prompt。
-        """
+    QQ 语音的引用形态不固定：可能是本地 path、``file:///`` 绝对路径、
+    ``base64://`` 原始字节，或者一个几分钟过期的 http url。
+    除了转文字，还提取声学特征（语速/能量/停顿），推断情绪提示注入 prompt。
+
+"""
         try:
             from .asr import analyze_acoustics, transcribe, transcribe_bytes
         except Exception as exc:  # noqa: BLE001
@@ -1634,7 +1779,7 @@ class MemoryMixin(SuiteBase):
             text = str(getattr(event, "message_str", "") or "")
         text = text.strip()
 
-        # 纠错回写（§3）：检测"不对/记错了/不是这样的"等纠错关键词，
+        # 纠错回写：检测"不对/记错了/不是这样的"等纠错关键词，
         # 自动把匹配的旧记忆打标 invalidated，永久降权。
         # 解决"屡教不改"：旧错误事实不再和新事实竞争。
         if text and len(text) >= 4:
@@ -1642,7 +1787,7 @@ class MemoryMixin(SuiteBase):
 
         return text
 
-    # 纠错关键词：用户说这些话时，意味着"我之前记错了/你记错了"
+
     _INVALIDATE_HINTS = (
         "不对", "记错了", "不是这样的", "不是的", "搞错了",
         "你记错了", "我说的不是", "我没说过", "我不是这个意思",
@@ -1651,9 +1796,10 @@ class MemoryMixin(SuiteBase):
     def _detect_and_invalidate(self, text: str, event: AstrMessageEvent) -> None:
         """检测纠错关键词，自动打标旧记忆。
 
-        同时记录最近一次纠错的时间戳，供关系层（Familiarity）
-        自动降温用——用户纠错 = 对小满不满意，关系温度应该降一点。
-        """
+    同时记录最近一次纠错的时间戳，供关系层（Familiarity）
+    自动降温用——用户纠错 = 对小满不满意，关系温度应该降一点。
+
+"""
         if not any(h in text for h in self._INVALIDATE_HINTS):
             return
         try:
@@ -1684,12 +1830,11 @@ class MemoryMixin(SuiteBase):
                              owner: str = "") -> str:
         """最近 window 秒的对话原文，按说话人标注。
 
-        owner 非空时只取该归属层的消息。原来是把 30 分钟内的消息不分层拼成
-        一段，再由调用方给整段贴一个 owner —— 输入跨层、标签只有一个，等于把
-        别人的话压进最后一层（2026-11-18 实测：517 条事实 owner 全 owner、
-        subject 全鑫鑫，含"冰裂纹的熵说他是在私聊里看到视频的"这种第三人转述）。
-        按层取，输入和标签才同粒度。
-        """
+    一段，再由调用方给整段贴一个 owner —— 输入跨层、标签只有一个，等于把
+    subject 全鑫鑫，含"冰裂纹的熵说他是在私聊里看到视频的"这种第三人转述）。
+    按层取，输入和标签才同粒度。
+
+"""
         now = time.time()
         lines: list[str] = []
         total = 0
@@ -1731,10 +1876,11 @@ class MemoryMixin(SuiteBase):
     def _drain_pending_freeze(self, now: float) -> None:
         """闲时段补跑一条积压固结。一次只取一条，避免 22:00 整点突发打一串请求。
 
-        为什么不复用白天的 raw 快照：白天排队时**不存原文**（省内存也省磁盘），
-        补跑时重新取"最近对话"。代价是节点与原文的对应会松一点——但固结本来就
-        是"把最近的对话写进记忆"，节点只是标记该写的时刻，松这一点不影响语义。
-        """
+    为什么不复用白天的 raw 快照：白天排队时**不存原文**（省内存也省磁盘），
+    补跑时重新取"最近对话"。代价是节点与原文的对应会松一点——但固结本来就
+    是"把最近的对话写进记忆"，节点只是标记该写的时刻，松这一点不影响语义。
+
+"""
         node_id, owner, ts = self._mem_pending_nodes.pop(0)
         age_h = (now - ts) / 3600.0
         if age_h > 12:
@@ -1752,7 +1898,9 @@ class MemoryMixin(SuiteBase):
 
     def _mem_start_quiet_worker(self) -> None:
         """兜底轮询：memory_watch 只在"有对话"时被调用，22 点后若没人说话，
-        白天排队的固结就永远等不到补跑。这里每 5 分钟看一眼，闲时才动作。"""
+    白天排队的固结就永远等不到补跑。这里每 5 分钟看一眼，闲时才动作。
+
+"""
         task = getattr(self, "_mem_quiet_task", None)
         if task is not None and not task.done():
             return
@@ -1771,7 +1919,8 @@ class MemoryMixin(SuiteBase):
                                type(exc).__name__, exc)
 
     async def memory_watch(self, state: dict[str, Any]) -> None:
-        """行为层看门狗每轮调用：衰减推进 + 情绪峰值检测 + 异步固结。"""
+        """行为层看门狗每轮调用：衰减推进 + 情绪峰值检测 + 异步固结。
+"""
         if not bool(self._memory_cfg("enabled", True)):
             return
         now = time.time()
@@ -1825,12 +1974,12 @@ class MemoryMixin(SuiteBase):
         _own = getattr(self, "_mem_last_owner", "owner") or "owner"
 
         # ----- 错峰：忙时段只排队，不花这一次钱 -----
-        # 依据：百炼闲时（22–08）输入 1.0 / 输出 4.0，忙时翻倍（官方价，2026-11-20）。
-        # 记忆提炼是"用户不在等结果"的任务里最典型的一类，11-19 约 24 次/天，
+
+
         # 整段搬到闲时直接省一半。这里不动固结算法，只改"什么时候付钱"：
-        #   · 峰值判定与 on_ode_peak 照常执行（纯本地计算，不产生请求），
-        #     pending 节点照样落地，所以不会丢事件；
-        #   · 只是不发起 _mem_commit 那次 LLM 调用，把 node_id 排进积压队列。
+        # · 峰值判定与 on_ode_peak 照常执行（纯本地计算，不产生请求），
+        # pending 节点照样落地，所以不会丢事件；
+
         if _qh.is_peak(now):
             self._mem_pending_nodes.append((node_id, _own, now))
             if len(self._mem_pending_nodes) > 12:
@@ -1901,7 +2050,8 @@ class MemoryMixin(SuiteBase):
             return {}
 
     async def _mem_commit(self, node_id: str, raw: str, owner: str = "owner") -> None:
-        """阶段二：把冻结的 pending 事件固结——一次 LLM 调用产出事件摘要 + 事实 + 重要度。"""
+        """阶段二：把冻结的 pending 事件固结——一次 LLM 调用产出事件摘要 + 事实 + 重要度。
+"""
         try:
             content = ""
             emotion_tag = None
@@ -1924,7 +2074,7 @@ class MemoryMixin(SuiteBase):
                     emotion_tag = str(data.get("emotion_tag") or "").strip() or None
                     if isinstance(data.get("facts"), list):
                         facts = [f for f in data["facts"] if isinstance(f, dict)]
-                    # 长度埋点（2026-11-20）：raw 是整段 JSON 输出（代价），
+
                     # content 是摘要正文（契约 ≤100 字）。关思考后正文塌到个位数
                     # 或 JSON 结构变简，都要能从这两行看出来。
                     try:
@@ -1987,7 +2137,7 @@ class MemoryMixin(SuiteBase):
                     f_imp = None
                 # add_fact 内部处理合并：命中旧事实时 imp 只升不降
                 # 自动抽取出来的事实按"这一轮是谁在说话"打归属层。
-                # 之前硬编码 subject=OWNER_NAME，等于把所有人说的话都记成鑫鑫 —— 认错人的另一半根因。
+
                 # 群聊的 owner 是 group:<群号>，直接用会把主语写成"group:900000001"，
                 # 所以这里优先用发言人昵称（群名片），退回去才是 QQ 号。
                 _sid = str(getattr(self, "_mem_last_sender", "") or "")
@@ -2019,7 +2169,7 @@ class MemoryMixin(SuiteBase):
                             save=False, owner="qq:" + sid)
                     except Exception:  # noqa: BLE001 - 双写失败不影响主写入
                         pass
-            # 批量落盘：一次固结 events/facts 各只写一次盘（原来最多 8 次全量重写）
+
             if added:
                 self._memv2.facts.save()
             # imp 滚动分布（近 100 条）：目标均值 ~0.4、≥0.8 占比 <15%
@@ -2045,8 +2195,10 @@ class MemoryMixin(SuiteBase):
     def _mem_rule_imp(text: str) -> float:
         """规则兜底重要度：仅在 LLM 未给出 imp（超时/解析失败）时使用。
 
-        不再含 emotion_tag→0.7 与"几乎必中"的计划词抬档：固结本来就由
-        情绪/念头峰值触发，这两条几乎必中，会把兜底值整体抬高。"""
+    不再含 emotion_tag→0.7 与"几乎必中"的计划词抬档：固结本来就由
+    情绪/念头峰值触发，这两条几乎必中，会把兜底值整体抬高。
+
+"""
         t = str(text or "")
         if _RULE_IMP_STRONG_RX.search(t):
             return 0.9
@@ -2057,7 +2209,8 @@ class MemoryMixin(SuiteBase):
     # ==================== 读链路：注入 ====================
 
     def _emotion_baseline(self):
-        """情绪基线单例。落 plugin_data 下，重启后历史还在。"""
+        """情绪基线单例。落 plugin_data 下，重启后历史还在。
+"""
         if EmotionBaseline is None:
             return None
         cached = getattr(self, "_eb_cache", None)
@@ -2079,20 +2232,17 @@ class MemoryMixin(SuiteBase):
     def _mem_abs_day(text: str, d) -> str:
         """把日记句里写死的"今天/今晚/今早/昨天/刚才"换成那一天的具体日期。
 
-        2026-11-21（鑫鑫报"时间观念乱"）：日记是当天写的，句子里的"今天"指的是
-        写日记那天。时间和日记一起注入到 11-21 的上下文里，
-        「·11-20 今天被捉了一回」就被按字面读成今天发生的事，
-        于是她把昨晚的事讲成刚刚。只改**注入侧**的文本，日记落库原文不动。
-        先长词后短词，避免"今晚"被"今天"的替换切坏。
-        """
+    于是她把昨晚的事讲成刚刚。只改**注入侧**的文本，日记落库原文不动。
+    先长词后短词，避免"今晚"被"今天"的替换切坏。
+
+"""
         s = str(text or "")
         if not s:
             return s
         if not hasattr(d, "strftime"):
             return s
-        # [time-anchor2] 2026-11-21 修正：第一批把"今天"换成行首同一个日期，
-        # 渲染成「·11-20 11-20被捉了一回」，日期撞车还白占字符。
-        # 改成相对行首那一行的日期说话：行首已经给了绝对日期，句内只说"当天/前一天"。
+
+
         # 顺序：先长词后短词，"今天早上"先于"今天"，别让短词把长词切坏。
         for _k, _v in (("今晚", "当晚"), ("今早", "当天早上"),
                        ("今天早上", "当天早上"), ("今天", "当天"),
@@ -2106,10 +2256,11 @@ class MemoryMixin(SuiteBase):
     def _mem_time_anchor() -> str:
         """当前时刻的本地锚点。零 Token，纯系统时间，不经过 LLM。
 
-        只给客观事实（几点、星期几、时段），**不带任何指令**。
-        原因：说话轻重该由状态层（e / 语片）决定，锚点一旦写"说话要轻"，
-        就变成两条链路同时下指令，出问题时分不清是谁的责任。
-        """
+    只给客观事实（几点、星期几、时段），**不带任何指令**。
+    原因：说话轻重该由状态层（e / 语片）决定，锚点一旦写"说话要轻"，
+    就变成两条链路同时下指令，出问题时分不清是谁的责任。
+
+"""
         lt = time.localtime()
         wd = "一二三四五六日"[lt.tm_wday]
         h = lt.tm_hour
@@ -2128,7 +2279,8 @@ class MemoryMixin(SuiteBase):
         return f"（现在是 {lt.tm_mon} 月 {lt.tm_mday} 日 周{wd} {seg} {lt.tm_hour}:{lt.tm_min:02d}）"
 
     async def memory_inject(self, event: AstrMessageEvent, req: Any):
-        """每次 LLM 请求前：recall(当前消息) → 事实+事件拼进 system_prompt。"""
+        """每次 LLM 请求前：recall(当前消息) → 事实+事件拼进 system_prompt。
+"""
         if not bool(self._memory_cfg("enabled", True)):
             return
         if not bool(self._memory_cfg("inject_enabled", True)):
@@ -2156,13 +2308,13 @@ class MemoryMixin(SuiteBase):
                         _eb.observe(_ev, e=(_st or {}).get("e"))
             except Exception:  # noqa: BLE001 - 采样失败不能影响注入
                 pass
-            # §12.5 注入预算：条数与单条字数可在插件配置 memory.* 里调（省 Token 旋钮）
+            # 注入预算：条数与单条字数可在插件配置 memory.* 里调（省 Token 旋钮）
             try:
                 fact_top_n = max(1, int(self._memory_cfg("fact_top_n", FACT_TOP_N)))
                 event_top_n = max(1, int(self._memory_cfg("event_top_n", EVENT_TOP_N)))
             except (TypeError, ValueError):
                 fact_top_n, event_top_n = FACT_TOP_N, EVENT_TOP_N
-            # §6.1：ψ_O 调制检索宽度（开放性高 → 联想拉得更远，多取几条）。
+            # ψ_O 调制检索宽度（开放性高 → 联想拉得更远，多取几条）。
             # 注意这里用"绝对映射"0.5+1.2·O，不用"以出厂值为锚的增量"：
             # 增量写法在 O=0.55 时乘数恰为 1.0，而 ψ 在运行时不演化、只有手动
             # psyche_tune 才变，于是这个维度实际上永远是 1.0——公式在、效果零。
@@ -2209,7 +2361,7 @@ class MemoryMixin(SuiteBase):
                         logger.info("[brief] injected tag=%s lines=%d :: %s",
                                     tag, commit_block.count("\n- "),
                                     commit_block.replace("\n", " | ")[:160])
-                    # 名单提议也只有鑫鑫能看到："定之前跟他说"是硬要求
+
                     roster_block = self._roster.brief(time.time(), 3)
                 logger.debug("[identity] mode=%s tag=%s 承诺=%d 条",
                              mode, tag, commit_block.count("\n- ") if commit_block else 0)
@@ -2234,10 +2386,15 @@ class MemoryMixin(SuiteBase):
             else:
                 w_vis, r_obj = 1.0, None
                 owners = ["owner", tag] + own_layer
+            # 相关性准入闸：只在动力学组（d/e）启用；消融纯字面组 b 不设闸，
+            # 保持"普通 RAG 基线"语义。关闭 recall_gate 同样返回 None。
+            admit_fact = admit_event = None
+            if use_dynamics:
+                admit_fact, admit_event = self._mem_recall_admit(query, _now())
             facts, events = self._memv2.recall(
                 query, fact_top_n, event_top_n, use_dynamics=use_dynamics,
-                owners=owners)
-            # 共享层名额 ⌈w·K⌉：参与预算分配，不是硬剔除（论文 6.11.1）
+                owners=owners, admit_fact=admit_fact, admit_event=admit_event)
+            # 共享层名额 ⌈w·K⌉：参与预算分配，不是硬剔除
             if partitioned and not is_owner:
                 facts = self._mem_owner_quota(facts, quota(w_vis, fact_top_n))
                 events = self._mem_owner_quota(events, quota(w_vis, event_top_n))
@@ -2260,7 +2417,7 @@ class MemoryMixin(SuiteBase):
             if group not in ("c_recall_timeline", "d_full", "e_partitioned"):
                 tl_max = 0
             # 按需注入（timeline_on_demand，默认关）：用户这句里出现回溯表达
-            # 才带时间线。实测 190 条入站消息里含回溯词的仅 2 条（1.1%），其余
+
             # 轮次这块只是背景噪声，还常被她当成话题讲出来——09:52 用户只发了
             # 一个「?」，她回「昨天那事，昨天已经翻篇了」就是这个来源。
             # 主动开口不经过这里（走 _generate → provider.text_chat），不受影响。
@@ -2287,7 +2444,7 @@ class MemoryMixin(SuiteBase):
                     kept = list(pairs)
             else:
                 kept = []
-            # 总字数预算（§12.5）：注入内容 ≤ inject_char_budget（默认 240 字）。
+            # 总字数预算：注入内容 ≤ inject_char_budget（默认 240 字）。
             # 豁免行（核心/高重要度/近因）优先保留，不被普通行挤出预算。
             try:
                 budget = max(80, int(self._memory_cfg("inject_char_budget", 240)))
@@ -2297,7 +2454,7 @@ class MemoryMixin(SuiteBase):
             trimmed_owners: list[str] = []
             used = 0
             for t, _ex, _ow in sorted(kept, key=lambda p: not p[1]):
-                # 装不下就跳过这一条、继续试后面的短行：原来 break 会让一条
+
                 # 超长行把后面本该装得下的豁免行一起丢掉。首条即使超预算也
                 # 保留（trimmed 为空时不 continue），保证不会空注入。
                 if used + len(t) + 1 > budget and trimmed:
@@ -2308,7 +2465,7 @@ class MemoryMixin(SuiteBase):
             # 时序块独立预算：与"事实+语义事件"的 inject_char_budget 各算各的，
             # 保证加了日期维度也不会把身份事实挤掉。同一件事不许在两个块里
             # 重复讲（"事件别交叉"）：时间线行要有 ≥60% 的二元组已出现在相关块
-            # 里才算重复——阈值不能低，2 字二元组很吵，低阈值会把"11-08 考试"
+
             # 这种只有两三个词撞上的关键日子一起误杀。
             relied = grams("\n".join(trimmed)) if trimmed else set()
             tl_kept: list[tuple[str, int]] = []
@@ -2332,22 +2489,25 @@ class MemoryMixin(SuiteBase):
             tl_lines = [t for t, _i in tl_kept]
             tier_counts = [sum(1 for _t, i in tl_kept if i == k)
                            for k in range(len(TIMELINE_TIERS))]
+            # 被准入闸挡掉的条数（误杀核对用）；未设闸时为 0。
+            gate_dropped = getattr(self, "_mem_gate_dropped", None) or {"fact": 0, "event": 0}
             logger.info(
                 "[memoryv2][exp:%s] 注入记忆：相关 %d 行（事实 %d / 事件 %d）/ 时间线 %d 行"
                 "（近三 %d · 近一周 %d · 近半月 %d，相关 %d 字 + 时序 %d 字；"
-                "obj=%s w=%.2f R=%s 共享层上限=%s）",
+                "准入闸挡掉 事实%d/事件%d；obj=%s w=%.2f R=%s 共享层上限=%s）",
                 group, len(trimmed), len(facts), len(events), len(tl_lines),
                 tier_counts[0], tier_counts[1], tier_counts[2], used, tl_used,
+                gate_dropped["fact"], gate_dropped["event"],
                 tag, w_vis, ("-" if r_obj is None else "%.2f" % r_obj),
                 ("-" if is_owner else str(quota(w_vis, fact_top_n))))
-            # M1 采集（论文 6.12.4）：逐条记 owner 与当时的 R_o / w
+
             self._mem_trace_entry(group, tag, w_vis, r_obj, trimmed,
                                   trimmed_owners, tl_lines)
             parts: list[str] = []
             # 时间锚点：她得知道现在是几点、星期几。必须本地取（零 Token），
             # 不能让她猜 —— 否则凌晨三点会发"早上好"、周一提醒"周末好好休息"。
             _anchor = self._mem_time_anchor()
-            # [time-anchor] 2026-11-21：main.py 已经在 req.prompt 里给过时间锚，
+
             # 同一轮再叠一个「现在是」会让她把时间当口头禅（"现在是上午…"），
             # 也白占约 30 字符。已经有了就跳过。
             if _anchor and "（现在是" not in str(getattr(req, "prompt", "") or ""):
@@ -2399,15 +2559,15 @@ class MemoryMixin(SuiteBase):
 
     @staticmethod
     def _mem_rel_time(ts: int) -> str:
-        """相对时间**按天分桶**（上线红线，见 docs/TOKEN_BUDGET.md §3）。
+        """相对时间**按天分桶**。
 
-        记忆是注进 system prompt 的，这段文本一变，整段前缀缓存全废。
-        旧实现按分钟/小时实时算（"23分钟前"→"24分钟前"），同一份记忆每分钟
-        都产出一段新文本——缓存命中率被白白打掉。改成天级分桶后，同一天内
-        注入文本一字不变，跨天才翻一次页。回滚只需把下面几行换回分钟/小时。
-        """
-        # 2026-11-17 修：原来按「距今多少小时」分桶（<24h 算今天），跨零点一律偏一天，
-        # 实测 1934 条记忆里 531 条（27%）被贴错标签。改为按自然日差，仍是一天内文本不变。
+    记忆是注进 system prompt 的，这段文本一变，整段前缀缓存全废。
+    旧实现按分钟/小时实时算（"23分钟前"→"24分钟前"），同一份记忆每分钟
+    注入文本一字不变，跨天才翻一次页。回滚只需把下面几行换回分钟/小时。
+
+"""
+
+
         try:
             day = datetime.fromtimestamp(float(ts or 0)).date()
         except (TypeError, ValueError, OSError):
@@ -2427,7 +2587,8 @@ class MemoryMixin(SuiteBase):
 
     @staticmethod
     def _mem_clip(text: str, limit: int = TIMELINE_LINE_MAX) -> str:
-        """按标点收口，别把一句话截在半句上（"同一个坑—"这种读起来像坏的）。"""
+        """按标点收口，别把一句话截在半句上（"同一个坑—"这种读起来像坏的）。
+"""
         text = str(text or "").strip()
         if len(text) <= limit:
             return text
@@ -2442,9 +2603,11 @@ class MemoryMixin(SuiteBase):
     def _mem_day_line(self, text: str, limit: int = TIMELINE_LINE_MAX) -> str:
         """从一篇日记里挑一句最实的话。
 
-        取最后一节（当天夜里那篇通常是收束）的正文段落，跳过「## 12:36」这类
-        时间戳行和「2026年11月10日」这类日期行，按"够长但不啰嗦"取最好的一句。
-        日记是她自己的话，比事件原文干净，也自带日期。limit 由所在时间档决定。"""
+    取最后一节（当天夜里那篇通常是收束）的正文段落，跳过「## 12:36」这类
+    时间戳行和「2026年11月10日」这类日期行，按"够长但不啰嗦"取最好的一句。
+    日记是她自己的话，比事件原文干净，也自带日期。limit 由所在时间档决定。
+
+"""
         text = str(text or "").replace("主人", OWNER_NAME).replace("宠物", SELF_NAME)
         sections = re.split(r"\n##\s*", text)
         body = sections[-1] if sections else text
@@ -2461,7 +2624,8 @@ class MemoryMixin(SuiteBase):
 
     @staticmethod
     def _mem_tier_index(delta: int) -> int:
-        """把"距今多少天"落到三档之一：0~2 → 0，3~6 → 1，7~14 → 2，更远 → -1。"""
+        """把"距今多少天"落到三档之一：0~2 → 0，3~6 → 1，7~14 → 2，更远 → -1。
+"""
         for i, (edge, _w, _lim, _name) in enumerate(TIMELINE_TIERS):
             if delta < edge:
                 return i
@@ -2471,8 +2635,10 @@ class MemoryMixin(SuiteBase):
     def _mem_tier_quota(max_lines: int) -> list[int]:
         """按系数把总条数分配到三档（最大余数法）。
 
-        系数就是"这一档值几分名额"：近三天 1.0、近一周 0.85、近半月 0.7。
-        max_lines=8 → 3 / 3 / 2；=6 → 3 / 2 / 1；=4 → 2 / 1 / 1。"""
+    系数就是"这一档值几分名额"：近三天 1.0、近一周 0.85、近半月 0.7。
+    max_lines=8 → 3 / 3 / 2；=6 → 3 / 2 / 1；=4 → 2 / 1 / 1。
+
+"""
         weights = [t[1] for t in TIMELINE_TIERS]
         total = sum(weights) or 1.0
         raw = [max_lines * w / total for w in weights]
@@ -2489,9 +2655,11 @@ class MemoryMixin(SuiteBase):
                       ) -> list[tuple[str, int, int]]:
         """近 15 天分三档取句：日记优先，事件 summary 兜底。
 
-        三档互斥（每一天只落到一档），名额按系数分配，档内按日期由近到远等距
-        抽样。返回 (行文本, ts, 档序)，整体按日期正序——这一块只讲"什么时候
-        发生了什么"，不掺任何相关性排序（相关性归 recall，两块分开渲染）。"""
+    三档互斥（每一天只落到一档），名额按系数分配，档内按日期由近到远等距
+    抽样。返回 (行文本, ts, 档序)，整体按日期正序——这一块只讲"什么时候
+    发生了什么"，不掺任何相关性排序（相关性归 recall，两块分开渲染）。
+
+"""
         if max_lines <= 0:
             return []
         today = datetime.fromtimestamp(int(time.time())).date()
@@ -2505,7 +2673,7 @@ class MemoryMixin(SuiteBase):
                                      "astrbot_plugin_dafeiyu", "diary")
         except Exception:
             diary_dir = ""
-        # 会话实例隔离（论文 6.11.2 第③层）：关系弱的人看不到她的日记，
+        # 会话实例隔离：关系弱的人看不到她的日记，
         # 否则"昨天写了篇日记"会被当成对方也知道的共同经历。
         if diary_dir and include_diary:
             try:
@@ -2586,15 +2754,15 @@ class MemoryMixin(SuiteBase):
     def _scope_label(item_owner: str, viewer: str) -> Optional[str]:
         """④ 归属标注（注入侧、纯展示、不动落库文本）。
 
-        职责分工：**门控决定看不看**（注入前，w/名额/脱敏），
-        **标签只帮模型理解已注入内容的归属**（注入后）。
+    职责分工：**门控决定看不看**（注入前，w/名额/脱敏），
+    **标签只帮模型理解已注入内容的归属**（注入后）。
 
-        标签必须中性、短、无指令性——写成"私人事实（请勿向他人提及）"会被模型
-        当权限指令执行，反过来滑向客服腔（"抱歉我不能说"）。所以只用：
-            【记忆·鑫鑫】 / 【记忆·与{对方}】 / 【记忆·群{号}】
-        返回 None 表示"不该出现在这个视角"：对话对象自己的原话对他本人不是
-        新信息，注入只会让她把对方说过的话复述给本人听，像自证记得，很怪。
-        """
+    标签必须中性、短、无指令性——写成"私人事实（请勿向他人提及）"会被模型
+    当权限指令执行，反过来滑向客服腔（"抱歉我不能说"）。所以只用：
+    【记忆·鑫鑫】 / 【记忆·与{对方}】 / 【记忆·群{号}】
+    新信息，注入只会让她把对方说过的话复述给本人听，像自证记得，很怪。
+
+"""
         it = str(item_owner or "owner")
         vw = str(viewer or "owner")
         is_owner_viewer = vw in ("", "owner")
@@ -2610,11 +2778,13 @@ class MemoryMixin(SuiteBase):
 
     @staticmethod
     def _mem_redact(text: str) -> str:
-        """兼容旧调用：等价于按 D1（陌生人档）改写。"""
+        """兼容旧调用：等价于按 D1（陌生人档）改写。
+"""
         return MemoryPlugin._mem_disclose(text, 1)
 
     def _mem_disclosure_level(self, viewer: str) -> int:
-        """观众视角 → 披露档位。3 本人 / 2 熟人 / 1 陌生或群聊。"""
+        """观众视角 → 披露档位。3 本人 / 2 熟人 / 1 陌生或群聊。
+"""
         vw = str(viewer or "owner")
         if vw in ("", "owner"):
             return 3
@@ -2633,11 +2803,11 @@ class MemoryMixin(SuiteBase):
     def _mem_disclose(text: str, level: int) -> str:
         """按观众档位改写一条记忆。level>=3 原样返回。
 
-        D2/D1 共同：去号码、去日期、所有鑫鑫专名换成「他」。
-        D1 额外：纯事实型条目整条丢弃（返回空串，调用方跳过）。
-        用「他」而不是「对方」：中文里「对方」在对话中指当前说话的人，
-        换上去等于把鑫鑫的事贴到陌生人身上——实测她会因此更敢说「我鑫鑫」。
-        """
+    D2/D1 共同：去号码、去日期、所有鑫鑫专名换成「他」。
+    D1 额外：纯事实型条目整条丢弃（返回空串，调用方跳过）。
+    用「他」而不是「对方」：中文里「对方」在对话中指当前说话的人，
+
+"""
         t = str(text or "")
         if not t:
             return t
@@ -2657,7 +2827,7 @@ class MemoryMixin(SuiteBase):
         t = t.replace("他她", "她").replace("他他", "他")
         if level <= 1:
             # D1 只保留关系骨架：没有情感/关系词的条目一律不注入。
-            # 反过来做（"含事实词才丢"）实测只筛掉 45 条 / 463 条，等于没筛——
+
             # 存量事实里大量是"某天他做了某事"，既不含成绩也不含金额，但仍然是
             # 只有鑫鑫才知道的经历。陌生人档的正确口径是"白名单"而非"黑名单"。
             if not any(k in t for k in _RELATION_HINTS):
@@ -2670,9 +2840,10 @@ class MemoryMixin(SuiteBase):
     def _mem_half_life_days(self, kind: str) -> float:
         """细节半衰期（天）。事件默认 30 天、事实 90 天，配置可覆盖。
 
-        只影响"细节完整度 d"，不影响原有 weight/activation 那套遗忘动力学——
-        d 掉下去只压缩注入时的长度，不删条目、不改排序分。
-        """
+    只影响"细节完整度 d"，不影响原有 weight/activation 那套遗忘动力学——
+    d 掉下去只压缩注入时的长度，不删条目、不改排序分。
+
+"""
         key = "half_life_event_days" if kind == "event" else "half_life_fact_days"
         default = 30.0 if kind == "event" else 90.0
         try:
@@ -2684,12 +2855,12 @@ class MemoryMixin(SuiteBase):
     def _mem_detail_ratio(self, item: Any, kind: str) -> float:
         """d(t) = d0 · 2^(-Δt / (半衰期 · S))，0~1。
 
-        半衰期不再固定：乘上现成的 stability()（imp / peak_u / recalls），
-        情绪越强、被想起越多次，S 越大，细节掉得越慢 —— 这是小凌那条
-        λd = λ0(1-αe)(1-βc)(1+γa) 的可落地版。
-        但只夹在 0.5~3 倍：实测吵架事件 S 能到 7.8，直接乘会让 30 天后细节
-        还剩 92%，与「最先消失的是细节」正好相反。
-        """
+    半衰期不再固定：乘上现成的 stability（imp / peak_u / recalls），
+    情绪越强、被想起越多次，S 越大，细节掉得越慢 —— 这是小凌那条
+    λd = λ0(1-αe)(1-βc)(1+γa) 的可落地版。
+    还剩 92%，与「最先消失的是细节」正好相反。
+
+"""
         try:
             d0 = float(getattr(item, "detail", 1.0) or 1.0)
         except (TypeError, ValueError):
@@ -2714,16 +2885,17 @@ class MemoryMixin(SuiteBase):
         except (TypeError, ValueError):
             return 0.35
 
-    # 模糊措辞：出现越多，说明这条越像"概括/脑补"，不是当时的原话
+
     _MEM_VAGUE_WORDS = ("好像", "似乎", "大概", "可能", "记不清", "印象里",
                         "应该是", "估计", "不确定", "之类的", "差不多")
 
     def _mem_evidence_weight(self, item: Any) -> float:
         """证据权重 Σw：这条背后有多少能回查的原始证据（0.3~1.0）。
 
-        1.0 = 有逐字原文（transcript_turn_id）或结构化事实（subject+obj）；
-        0.6 = 有 summary 压缩句；0.3 = 只剩一句概括。
-        """
+    1.0 = 有逐字原文（transcript_turn_id）或结构化事实（subject+obj）；
+    0.6 = 有 summary 压缩句；0.3 = 只剩一句概括。
+
+"""
         if str(getattr(item, "transcript_turn_id", "") or ""):
             return 1.0
         if str(getattr(item, "subject", "") or "") and str(getattr(item, "obj", "") or ""):
@@ -2738,9 +2910,10 @@ class MemoryMixin(SuiteBase):
     def _mem_inference_amount(self, text: str) -> float:
         """推断量：这条里有多少像是脑补补出来的（≥0，不调模型）。
 
-        · 每个模糊词 0.15，最多计 4 个；
-        · 通篇没有时间/数字/时段锚点，再加 0.3（"整件事只剩个大概"）。
-        """
+    · 每个模糊词 0.15，最多计 4 个；
+    · 通篇没有时间/数字/时段锚点，再加 0.3（"整件事只剩个大概"）。
+
+"""
         body = str(text or "")
         if not body:
             return 1.0
@@ -2753,10 +2926,10 @@ class MemoryMixin(SuiteBase):
     def _mem_recall_conf(self, item: Any, text: str, query: str = "") -> float:
         """召回可信度 q = Σ证据权重 / (1 + 推断量)，0~1。
 
-        不靠字面重合（那个量测的其实是"相不相关"），而是问：这条是当时
-        留下的原话/事实，还是后来脑补压缩的概括。q 低 → 注入里标
-        「记不太清」，让她自己也不敢说"100% 就是这样"。
-        query 只用于日志对照，不参与打分。"""
+    「记不太清」，让她自己也不敢说"100% 就是这样"。
+    query 只用于日志对照，不参与打分。
+
+"""
         try:
             ev = self._mem_evidence_weight(item)
             inf = self._mem_inference_amount(text)
@@ -2771,9 +2944,11 @@ class MemoryMixin(SuiteBase):
                            query: str = "") -> list[tuple[str, bool, str]]:
         """召回行格式化，返回 (text, 豁免标记)。
 
-        豁免 = 核心事实 / 高重要度（imp≥0.8）/ 近 12h 事件：
-        相关性闸零交集时仍保留（"记最近的事"优先于字面重合）。
-        行数不在此截断——memory_inject 按 240 字预算统一裁剪。"""
+    豁免 = 核心事实 / 高重要度（imp≥0.8）/ 近 12h 事件：
+    相关性闸零交集时仍保留（"记最近的事"优先于字面重合）。
+    行数不在此截断——memory_inject 按 240 字预算统一裁剪。
+
+"""
         lvl = self._mem_disclosure_level(viewer)
         lines: list[tuple[str, bool, str]] = []
         # 群聊定会双写（group 层 + 本人 qq 层），取并集时同一条会命中两次，
@@ -2801,7 +2976,7 @@ class MemoryMixin(SuiteBase):
 
             # 单条事实显示上限：存量 v1 导入的事实体常超 80 字，一条就吃掉
             # 近一半预算（240 字），把同批相关事实全挤出去。
-            # 2026-11-25：上限再按"细节完整度 d"缩放 —— 越久的事实只留主干。
+
             d = self._mem_detail_ratio(it, "fact")
             if d >= 0.6:
                 cap = FACT_LINE_MAX
@@ -2834,14 +3009,14 @@ class MemoryMixin(SuiteBase):
             if not ev.content:
                 continue
             # 质量闸：只拦真正的原文兜底（多行 / 带说话人前缀）。
-            # 2026-11-12 收窄：原来走 is_degraded_content，把"超长"也算降级，
+
             # 169~220 字的单行固结摘要于是整条被丢——存量 475 条里有 105 条
             # 仅因长度进不了注入，表现成"记了日记却想不起来"。这类是可用内容，
             # 按标点裁到 event_max 注入即可；degraded 字段仍留原口径，只做检索
             # 标记与归档判据（degraded 且无 summary 的 15 天后归档）。
             if is_raw_transcript(ev.content):
                 continue
-            # 2026-11-25：事件字数上限也跟 d 走 —— 记忆淡了，就只留一句主干。
+
             d = self._mem_detail_ratio(ev, "event")
             if d >= 0.6:
                 cap = event_max
@@ -2882,14 +3057,16 @@ class MemoryMixin(SuiteBase):
     # ---------- E 组（自我状态分区）支撑 ----------
 
     def _mem_relation(self, tag: str) -> float:
-        """取该对象的关系强度 R_o（不存在时按冷启动默认值建一条）。"""
+        """取该对象的关系强度 R_o（不存在时按冷启动默认值建一条）。
+"""
         try:
             return float(self._rel.get(tag))
         except Exception:  # noqa: BLE001
             return 0.0
 
     def _mem_touch(self, tag: str, origin: str, text: str, name: str = "") -> None:
-        """每条入站消息：推进 z_r(o) 的互动窗与 z_s(s) 的会话情绪。"""
+        """每条入站消息：推进 z_r(o) 的互动窗与 z_s(s) 的会话情绪。
+"""
         try:
             now = time.time()
             # 熟人名单：非鑫鑫的号只统计"来过几次"；鑫鑫的话才可能触发决定。
@@ -2908,7 +3085,7 @@ class MemoryMixin(SuiteBase):
             v = valence_from_text(text)
             self._sess.touch(origin or tag, tag, text, v, now)
             self._rel.note(tag, v, now, text=text)  # RA_BREADTH_V1
-            # 会话结束回写（论文 6.9）：空闲超时的分片把效价增量交给关系层
+            # 会话结束回写：空闲超时的分片把效价增量交给关系层
             for old in self._sess.rollover(now):
                 self._rel.note(old["obj"], old["valence"], now)
             self._rel.set_commitment(tag, self._mem_promise(tag))
@@ -2932,14 +3109,16 @@ class MemoryMixin(SuiteBase):
             logger.debug(f"[selfstate] 推进失败: {type(exc).__name__} {exc}")
 
     def memory_tick_relation(self) -> None:
-        """看门狗每轮调用：关系层按 0.5h 步长推进到此刻并落盘。"""
+        """看门狗每轮调用：关系层按 0.5h 步长推进到此刻并落盘。
+"""
         try:
             self._rel.step_all()
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"[rel] 关系层推进失败: {type(exc).__name__} {exc}")
 
     def _mem_promise(self, tag: str) -> bool:
-        """该对象是否存在未完成承诺 c_o（论文 6.10.2 的 γ 项）。10 分钟缓存。"""
+        """该对象是否存在未完成承诺 c_o。10 分钟缓存。
+"""
         now = time.time()
         hit = self._mem_commit_cache.get(tag)
         if hit and now - hit[0] < 600:
@@ -2960,7 +3139,8 @@ class MemoryMixin(SuiteBase):
 
     @staticmethod
     def _mem_owner_quota(rows, owner_quota: int):
-        """共享层名额裁剪：owner 层最多留 owner_quota 条，其余层不设限。"""
+        """共享层名额裁剪：owner 层最多留 owner_quota 条，其余层不设限。
+"""
         out, used = [], 0
         for r in rows:
             if str(getattr(r, "owner", "owner")) == "owner":
@@ -2972,7 +3152,8 @@ class MemoryMixin(SuiteBase):
 
     def _mem_trace_entry(self, group: str, tag: str, w: float, r_o,
                          lines, owners, tl_lines) -> None:
-        """M1/M2 采集：把本次注入的 w、R_o、逐条 owner 追加到 metrics_trace.jsonl。"""
+        """M1/M2 采集：把本次注入的 w、R_o、逐条 owner 追加到 metrics_trace.jsonl。
+"""
         try:
             rec = {"ts": int(time.time()), "group": group, "obj": tag,
                    "w": round(float(w), 3),
@@ -2988,9 +3169,10 @@ class MemoryMixin(SuiteBase):
     def _session_self_block(self, sender: str, origin: str) -> str:
         """非鑫鑫会话的自我状态块：全局底色 + 本会话强度的混合视图。
 
-        只给"此刻的我"和"跟这个人多熟"，不含鑫鑫任何内容（具体 z_p、
-        G_active、fire_pending、last_decision、共享层记忆都不出现）。
-        """
+    只给"此刻的我"和"跟这个人多熟"，不含鑫鑫任何内容（具体 z_p、
+    G_active、fire_pending、last_decision、共享层记忆都不出现）。
+
+"""
         try:
             tag = self._mem_owner_tag(sender, origin)
             return session_block(self._sess.effective(origin or tag),
@@ -3001,9 +3183,10 @@ class MemoryMixin(SuiteBase):
     def _scene_recall_block(self, origin: str, hours: float = 6.0) -> str:
         """鑫鑫会话专用：把最近在别的会话里经历过的场面补进来。
 
-        只给鑫鑫用。鑫鑫是数据所有者；这段若注入到别人的会话，等于把
-        别人群里聊的内容转述给第三人。
-        """
+    只给鑫鑫用。鑫鑫是数据所有者；这段若注入到别人的会话，等于把
+    别人群里聊的内容转述给第三人。
+
+"""
         try:
             return scene_recall_block(
                 self._sess.recent_other(exclude_key=origin, hours=hours))
@@ -3011,7 +3194,8 @@ class MemoryMixin(SuiteBase):
             return ""
 
     def _mem_owner_tag(self, sender: str, origin: str = "") -> str:
-        """归属层：鑫鑫=owner（全局层）；群=group:<群号>；其他私聊=qq:<号>。"""
+        """归属层：鑫鑫=owner（全局层）；群=group:<群号>；其他私聊=qq:<号>。
+"""
         sender = str(sender or "").strip()
         if sender and sender == str(self.owner_qid):
             return "owner"
@@ -3019,7 +3203,7 @@ class MemoryMixin(SuiteBase):
         if len(parts) >= 3 and parts[1] == "GroupMessage" and parts[2]:
             # origin 第三段有两种写法：纯群号（napcat:GroupMessage:900000001）
             # 和「发言人QQ_群号」（qq:GroupMessage:10000003_900000001）。
-            # 原来把整段当群号，等于每个群成员自成一个"群层"：
+
             # 群里别人的话按 group:<群号> 去查永远为空，群内共享记忆直接失效。
             return "group:" + parts[2].split("_")[-1]
         return ("qq:" + sender) if sender else "owner"
@@ -3032,7 +3216,8 @@ class MemoryMixin(SuiteBase):
         return re.sub(r"\s+", "", str(text or "")).strip("。，,.;；")[:40]
 
     def _memory_add(self, sender: str, text: str, weight: int = 1) -> bool:
-        """写入一条事实。weight 沿用 v1 语义：1 普通 / 2 导入 / 3 手动核心。"""
+        """写入一条事实。weight 沿用 v1 语义：1 普通 / 2 导入 / 3 手动核心。
+"""
         clean = self._memory_norm(text)
         if not clean:
             return False
@@ -3071,7 +3256,8 @@ class MemoryMixin(SuiteBase):
         return len(hits)
 
     def _memory_clear(self, sender: str | None = None) -> int:
-        """清空事实层；sender=None 时清全部并连同情景事件一起清。"""
+        """清空事实层；sender=None 时清全部并连同情景事件一起清。
+"""
         removed = 0
         if sender is None:
             removed = len(self._memv2.facts.items)

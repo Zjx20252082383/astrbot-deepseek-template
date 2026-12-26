@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
-"""验证：主人在私聊里能不能取回群里的原话。
-
-不启动 AstrBot，直接调 TranscriptStore.search 打真实库（只读），
+"""不启动 AstrBot，直接调 TranscriptStore.search 打真实库（只读），
 对比"只按当前 origin"与"带上他待过的群"两种范围。
 不硬编码任何 QQ 号：owner 从配置文件读，群号从库里推导。
 """
@@ -56,7 +54,7 @@ def main():
     check("库里存在主人的私聊记录",
           len(st.search("我", origin=friend, limit=50)) > 0)
 
-    # 自动挑一条"只在群里出现过"的样本：取群里一条较长原话的中段做关键词，
+
     # 先确认它在私聊范围内确实搜不到，再看放宽后能不能取回。这样不靠手挑词。
     import sqlite3
     conn = sqlite3.connect(str(tmp))

@@ -3,16 +3,13 @@
 
 规矩（写在这里，改代码的人不用再猜）：
     1) 全工程只允许这一个函数把中文时间变数字；旧的三套实现
-       （commitments.parse_due_ts / tasks._parse_hm / memory._mem_abs_day）
-       逐步转调这里，然后删掉。
+    （commitments.parse_due_ts / tasks._parse_hm / memory._mem_abs_day）
+    逐步转调这里，然后删掉。
     2) 解析不了就明说解析不了：confidence=0，residual 原样带回。
-       绝不"猜一个默认值顶上"——历史 bug 里"回退到默认 20 点"就是这么来的。
     3) 区间优先于时刻：'14:00–16:00' 必须出一条 [14:00,16:00] 的区间，
-       而不是只取第一个 14:00 把 16:00 丢掉。
-    4) 输出全绝对：区间只含 epoch 秒，中文原话进 residual，供审计，不供注入。
+    而不是只取第一个 14:00 把 16:00 丢掉。
     5) 幂等：resolve(render(x)) 收窄回原精度后必须等于 x（property test 保证）。
 
-槽位装配（2026-11-27 重写，原因见 docs/TEMPORAL_ARCH.md「P1-b」）：
     一句话里可以有多个时间窗、多个日期词，逐个整句匹配必然取错。
     所以先把三类记号各扫一遍带位置：日期词、时段词、时间窗；
     再给每个时间窗配日期——**前置优先（继承），无前置取后置（修饰）**，
@@ -21,7 +18,7 @@
 
 已知缺口（明确不做，别让它悄悄进 P2 双写）：
     - 动词分隔的双时间点：「说好十一点睡拖到一点」不是区间，是两个独立事件。
-      现在会被当成两个点，其中前者是计划、后者是实际，语义未区分。
+    现在会被当成两个点，其中前者是计划、后者是实际，语义未区分。
 """
 from __future__ import annotations
 
@@ -86,7 +83,8 @@ _RX_FULL_RANGE = re.compile(
 
 
 def cn2int(s: str) -> Optional[int]:
-    """中文小整数：七→7，十二→12，二十→20，四十五→45。"""
+    """中文小整数：七→7，十二→12，二十→20，四十五→45。
+"""
     s = str(s or "").strip()
     if not s:
         return None
@@ -102,7 +100,8 @@ def cn2int(s: str) -> Optional[int]:
 
 @dataclass
 class Resolution:
-    """一次解析的结果。confidence=0 表示没认出，调用方必须自己决定兜底。"""
+    """一次解析的结果。confidence=0 表示没认出，调用方必须自己决定兜底。
+"""
     intervals: List[Interval] = field(default_factory=list)
     confidence: float = 0.0
     consumed: Tuple[str, ...] = ()
@@ -156,7 +155,8 @@ def _weekday_day(base: datetime, rel: Optional[str], wd: int) -> datetime:
 
     周五说「下周三」是 5 天后（下周的周三），不是 12 天后；
     差一天在日程上就是事故，这条规则单独写、单独测。
-    """
+
+"""
     mon = base - timedelta(days=base.weekday())
     if rel == "下":
         day_dt = mon + timedelta(days=7 + wd)
@@ -171,7 +171,8 @@ def _weekday_day(base: datetime, rel: Optional[str], wd: int) -> datetime:
 
 
 def _date_tokens(s: str, base: datetime) -> List[dict]:
-    """带位置的日期词。重叠的丢弃（长写法优先）。"""
+    """带位置的日期词。重叠的丢弃（长写法优先）。
+"""
     cands: List[dict] = []
 
     for m in _RX_FULL_DATE.finditer(s):
@@ -215,7 +216,7 @@ def _locate_month_day(base: datetime, month: int, day: int) -> datetime:
                           second=0, microsecond=0)
     except ValueError:
         return base.replace(hour=0, minute=0, second=0, microsecond=0)
-    if (dt - base).days < -180:      # 说了个很久以前的月日，按明年算
+    if (dt - base).days < -180:
         try:
             dt = dt.replace(year=dt.year + 1)
         except ValueError:
@@ -224,7 +225,8 @@ def _locate_month_day(base: datetime, month: int, day: int) -> datetime:
 
 
 def _dedupe_spans(toks: List[dict]) -> List[dict]:
-    """同一处被两种写法识别时只留一个（起点早的、写法长的优先）。"""
+    """同一处被两种写法识别时只留一个（起点早的、写法长的优先）。
+"""
     keep: List[dict] = []
     for t in sorted(toks, key=lambda x: (x["pos"], -(x["end"] - x["pos"]))):
         if any(not (t["end"] <= k["pos"] or t["pos"] >= k["end"]) for k in keep):
@@ -242,7 +244,8 @@ def _period_tokens(s: str) -> List[dict]:
 
 
 def _window_tokens(s: str) -> List[dict]:
-    """带位置的时间窗。区间写法优先于单点（同一处只留一个）。"""
+    """带位置的时间窗。区间写法优先于单点（同一处只留一个）。
+"""
     cands: List[Tuple[int, int, int, dict]] = []   # (pos, end, 优先级, 数据)
 
     for m in _RX_RANGE_HM.finditer(s):
@@ -316,7 +319,7 @@ def _pick_date(date_toks: List[dict], pos: int) -> Optional[dict]:
     同一侧有多个候选时**先看具体度、再看远近**：'周二（11月24日）下午五点半'
     里两个日期词都在窗口前面，最近的是"周二"，但真正指名的是"11月24日"，
     只按"最近"取会把日子过成周二的下一次——差一天就是事故。
-    """
+"""
     def _score(t):
         return t.get("spec", 1)
 
@@ -341,9 +344,10 @@ def resolve(text: str, anchor: Optional[float] = None, *,
     """把一句中文里的时间说法折成一个或多个区间。
 
     anchor：这句话"被说出/被写下"的时刻（epoch 秒），相对时间的基准点。
-            不传则用当前时间——只在人工调试时这么用，线上必须显式传。
+    不传则用当前时间——只在人工调试时这么用，线上必须显式传。
     返回的 intervals 按句中顺序排列；一句话几个时间窗就是几个区间。
-    """
+
+"""
     s = str(text or "")
     if not s.strip():
         return Resolution(residual=s, reason="空文本")
@@ -467,7 +471,8 @@ def resolve(text: str, anchor: Optional[float] = None, *,
 
 
 def resolve_all(text: str, anchor: Optional[float] = None, **kw) -> Resolution:
-    """语义等价于 resolve()：多窗时返回全部区间。留作显式入口，便于调用方表态。"""
+    """语义等价于 resolve：多窗时返回全部区间。留作显式入口，便于调用方表态。
+"""
     return resolve(text, anchor, **kw)
 
 
@@ -475,7 +480,8 @@ def render_human(iv: Interval, tz=CST) -> str:
     """把区间渲染成绝对文本——**永不输出相对说法**。
 
     精度不到分钟就不显示分钟（日级事件不显示 13:20 这种假精确）。
-    """
+
+"""
     dt = datetime.fromtimestamp(iv.start, tz)
     if iv.precision == "day":
         return dt.strftime("%Y-%m-%d") + " 全天"
@@ -487,7 +493,8 @@ def render_human(iv: Interval, tz=CST) -> str:
 
 
 def status_label(iv: Interval, now: float, tz=CST) -> str:
-    """给模型看的结论词：不给时刻表，只给"过没过、还有多久"。"""
+    """给模型看的结论词：不给时刻表，只给"过没过、还有多久"。
+"""
     st = iv.status(now)
     if st == "ongoing":
         return "正在进行"
@@ -505,5 +512,3 @@ def status_label(iv: Interval, now: float, tz=CST) -> str:
     if gap < 86400:
         return "今天早些时候结束"
     return "已结束 %d 天" % int(gap // 86400)
-
-

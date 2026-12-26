@@ -1,4 +1,4 @@
-"""SBP-1 场景注册表数据层（第 5 章 / 附录 A）。
+"""SBP-1 场景注册表数据层。
 
 职责：读写、原子替换、改名折叠、索引重建、渲染标签。
 不做：网络拉取（由调用方传数据）、日志（由 main 打）。
@@ -6,7 +6,7 @@
 纪律：
 - 先加别名、后改名字（顺序反了中间态会丢名字）。
 - 来源等级仲裁：等级低的来源不覆盖高等级名字，只更新 ts。
-- aliases 只增不减（I4）。
+- aliases 只增不减。
 """
 
 import json
@@ -51,7 +51,8 @@ def load_registry(path):
 
 
 def save_registry(path, R):
-    """原子替换：写 tmp 再 os.replace（同卷原子）。"""
+    """原子替换：写 tmp 再 os.replace（同卷原子）。
+"""
     R["version"] = int(R.get("version", 0)) + 1
     R["generated_at"] = now_iso()
     tmp = path + ".tmp"
@@ -62,7 +63,8 @@ def save_registry(path, R):
 
 
 def rebuild_index(R):
-    """主表 → 索引，同时算冲突别名。"""
+    """主表 → 索引，同时算冲突别名。
+"""
     by_alias, by_member, conflicts = {}, {}, {}
     for gid, S in R.get("scenes", {}).items():
         for a in S.get("aliases", []) or []:
@@ -79,7 +81,8 @@ def rebuild_index(R):
 
 def upsert_scene(R, gid, name=None, members=None, member_names=None,
                  role=None, kind="group", name_source="event", size=None):
-    """新建或更新一个场景。"""
+    """新建或更新一个场景。
+"""
     gid = str(gid)
     S = R["scenes"].setdefault(gid, {
         "kind": kind, "name": "", "name_source": "bootstrap", "name_ts": 0,
@@ -103,7 +106,8 @@ def upsert_scene(R, gid, name=None, members=None, member_names=None,
 
 
 def apply_rename(R, gid, new_name, src="user-stated", ts=0):
-    """改名折叠的核心操作。返回 (R, changed)。"""
+    """改名折叠的核心操作。返回 (R, changed)。
+"""
     gid = str(gid)
     S = R.get("scenes", {}).get(gid)
     if not S:
@@ -120,7 +124,7 @@ def apply_rename(R, gid, new_name, src="user-stated", ts=0):
         S["name_ts"] = ts or S.get("name_ts", 0)
         return R, False
 
-    # 先加别名（I4），再改名字
+    # 先加别名，再改名字
     if old and old not in S.get("aliases", []):
         S.setdefault("aliases", []).append(old)
         R = rebuild_index(R)
@@ -149,7 +153,8 @@ def append_event(path, gid, new_name, src, ts=None):
 
 
 def fold_events(events):
-    """把事件流折叠成 {gid: {name, aliases}}。"""
+    """把事件流折叠成 {gid: {name, aliases}}。
+"""
     acc = {}
     for ev in events:
         gid = str(ev.get("id"))
@@ -165,7 +170,8 @@ def fold_events(events):
 
 
 def render_label(R, gid, with_tag=True):
-    """渲染成「名（号）」，名字来源不可靠时加标记。"""
+    """渲染成「名（号）」，名字来源不可靠时加标记。
+"""
     S = R.get("scenes", {}).get(str(gid))
     if not S:
         return "未知群（%s）" % gid
@@ -177,7 +183,8 @@ def render_label(R, gid, with_tag=True):
 
 
 def tallies(R):
-    """自检用：返回几个统计量。"""
+    """自检用：返回几个统计量。
+"""
     scenes = R.get("scenes", {})
     return {
         "count": len(scenes),
@@ -189,9 +196,7 @@ def tallies(R):
 
 
 # =============================================================================
-# 寻址层（原 scene_resolve.py，2026-12-04 并入本文件）
-#
-# 五段匹配、查不到就弃权（I5）。和上面的注册表读写是同一套场景数据的两半：
+# 五段匹配、查不到就弃权。和上面的注册表读写是同一套场景数据的两半：
 # 一个管存（registry），一个管按人说出的名字找回 gid（resolve）。
 # 合并前 norm_eq 还要在函数体里跨文件 import 一次，绕的是自己的数据层。
 # =============================================================================
@@ -205,7 +210,8 @@ def norm(s):
     """归一化：全角转半角、剥尾部装饰、压缩空白、去首尾空格。
 
     不做大小写折叠（中文无意义）、不做拼音、不做编辑距离（违反 I5）。
-    """
+
+"""
     if s is None:
         return ""
     t = unicodedata.normalize("NFKC", str(s))
@@ -232,9 +238,10 @@ def resolve(raw, R):
     """把用户/模型给的指称解析为群号。
 
     返回 dict：
-      {"ok": True,  "id", "name", "via"}   via ∈ id-direct / name-exact / alias
-      {"ok": False, "reason", "candidates"} reason ∈ empty / unknown / ambiguous
-    """
+    {"ok": True, "id", "name", "via"} via ∈ id-direct / name-exact / alias
+    {"ok": False, "reason", "candidates"} reason ∈ empty / unknown / ambiguous
+
+"""
     scenes = R.get("scenes", {}) if isinstance(R, dict) else {}
     s = norm(raw)
     if not s:
@@ -288,7 +295,8 @@ def render_list(R, header="哪个群？写群名或群号都行，现在是这 %
     - 顺序稳定（按注册表写入顺序）
     - 不超过 5 行
     - 名字可能过期时打标记
-    """
+
+"""
     scenes = R.get("scenes", {}) if isinstance(R, dict) else {}
     items = [(gid, S) for gid, S in scenes.items() if S.get("active", True)]
     if not items:
@@ -302,6 +310,7 @@ def render_list(R, header="哪个群？写群名或群号都行，现在是这 %
 
 
 def is_group_id(s):
-    """粗判群号：6–10 位纯数字。"""
+    """粗判群号：6–10 位纯数字。
+"""
     t = norm(s)
     return t.isdigit() and 6 <= len(t) <= 10

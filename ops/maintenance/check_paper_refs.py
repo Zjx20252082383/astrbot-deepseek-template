@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""论文引用完整性检查：扫 paper_build.md，把"见 X.Y""表 X-Y""图 X-Y""式 (X-Y)"找出来，
+"""引用完整性检查：扫 paper_build.md，把"见 X.Y""表 X-Y""图 X-Y""式 (X-Y)"找出来，
 逐个确认目标是否真的存在。
 
     python scripts\\check_paper_refs.py
 
 输出三类：
-  A 悬空章节引用   （见 6.4 但 6.4 节不存在）
-  B 悬空表/图/式   （表 6-3 但正文没有这张表）
-  C 编号跳号       （表 6-1、表 6-3 没有 6-2）
+    A 悬空章节引用 （见 6.4 但 6.4 节不存在）
+    B 悬空表/图/式 （表 6-3 但正文没有这张表）
+    C 编号跳号 （表 6-1、表 6-3 没有 6-2）
 """
 from __future__ import annotations
 

@@ -5,13 +5,13 @@ astrbot_plugin_shihai_sms - 识海·信使（短信收件人）
 插件解析快递信息（取件码/运单号/驿站/状态），主动发给主人。
 
 流程：
-  手机短信 → SmsForwarder App → HTTP POST http://电脑IP:6187/sms
-           → 本插件解析 → 快递入库 + 主动私聊上报主人
+    手机短信 → SmsForwarder App → HTTP POST http://电脑IP:6187/sms
+    → 本插件解析 → 快递入库 + 主动私聊上报主人
 
 指令：
-  /快递            查看最近的快递信息
-  /短信 [条数]     查看最近收到的短信
-  /短信测试 <内容>  模拟一条短信，测试解析（不用真发短信）
+    /快递 查看最近的快递信息
+    /短信 [条数] 查看最近收到的短信
+    /短信测试 <内容> 模拟一条短信，测试解析（不用真发短信）
 """
 import asyncio
 import hashlib
@@ -64,7 +64,8 @@ def _local_ips() -> list[str]:
 
     Windows 上 getaddrinfo 常常只吐出局域网口，Tailscale 的虚拟网卡要靠读
     ipconfig 才能捞到——手机在外网时只有那个地址能打通，所以要一起列出来。
-    """
+
+"""
     ips: list[str] = []
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
@@ -106,7 +107,8 @@ _SMS_OPENERS = [
 class ExpressParser:
     @staticmethod
     def parse(text: str, sender: str) -> dict | None:
-        """解析一条短信，是快递相关则返回结构化 dict，否则 None。"""
+        """解析一条短信，是快递相关则返回结构化 dict，否则 None。
+"""
         if not text:
             return None
         m_carrier = CARRIER_RE.search(text)
@@ -168,7 +170,7 @@ class ShihaiSmsPlugin(Star):
         self._records: list[dict] = []
         self._seen: set[str] = set()
         self._runner: web.AppRunner | None = None
-        # 2026-12-11 诊断用：入站流水 + 最近一次成功入站，用来区分
+
         # "真没短信" 和 "手机端根本没打过来"（后台上一个月空窗就是这么发现的）
         self._started_at = time.time()
         self._last_inbound: dict = {}
@@ -182,7 +184,7 @@ class ShihaiSmsPlugin(Star):
         os.makedirs(data_dir, exist_ok=True)
         self._store_path = os.path.join(data_dir, "sms_records.json")
         self._inbound_path = os.path.join(data_dir, "inbound.jsonl")
-        # 旧版数据在插件目录下：存在则搬迁（一次性迁移）
+
         old_path = os.path.join(os.path.dirname(__file__), "data", "sms_records.json")
         try:
             if os.path.exists(old_path) and not os.path.exists(self._store_path):
@@ -221,11 +223,28 @@ class ShihaiSmsPlugin(Star):
     def _save_records(self):
         try:
             os.makedirs(os.path.dirname(self._store_path), exist_ok=True)
+
+            # 它是另一个进程、内存里没有这些行。写盘前先把盘上的行并回来，
+            # 否则谁后写谁把对方的记录整段擦掉。
+            try:
+                if os.path.exists(self._store_path):
+                    with open(self._store_path, encoding="utf-8-sig") as f:
+                        on_disk = json.load(f)
+                    if isinstance(on_disk, list):
+                        known = {r.get("dedup") for r in self._records if isinstance(r, dict)}
+                        for r in on_disk:
+                            if isinstance(r, dict) and r.get("dedup") not in known:
+                                self._records.append(r)
+                                known.add(r.get("dedup"))
+            except Exception:
+                pass
             cutoff = time.time() - self.keep_days * 86400
             self._records = [
                 r for r in self._records
                 if r.get("ts", 0) >= cutoff
-            ][-self.max_records:]
+            ]
+            self._records.sort(key=lambda r: r.get("ts", 0))
+            self._records = self._records[-self.max_records:]
             with open(self._store_path, "w", encoding="utf-8") as f:
                 json.dump(self._records, f, ensure_ascii=False, indent=1)
         except Exception as e:
@@ -279,8 +298,9 @@ class ShihaiSmsPlugin(Star):
                      detail: str = "") -> None:
         """记一条入站流水（含被拒、重复、空短信），用于判断链路是否真的打通。
 
-        不记短信正文，只记来源 IP、结果和前 4 位号码，避免把隐私写进诊断文件。
-        """
+    不记短信正文，只记来源 IP、结果和前 4 位号码，避免把隐私写进诊断文件。
+
+"""
         self._inbound_count += 1
         row = {
             "ts": int(time.time()),
@@ -300,7 +320,8 @@ class ShihaiSmsPlugin(Star):
             pass
 
     async def _handle_health(self, request: web.Request):
-        """/health：一眼看出服务活着、收到过什么、最后一条什么时候。"""
+        """/health：一眼看出服务活着、收到过什么、最后一条什么时候。
+"""
         last = self._last_inbound or {}
         last_ts = float(last.get("ts") or 0)
         return web.json_response({
@@ -332,7 +353,8 @@ class ShihaiSmsPlugin(Star):
         return web.json_response({"code": 0, "msg": "pong", "time": _now_str()})
 
     async def _handle_sms(self, request: web.Request):
-        """兼容 SmsForwarder WebHook 的 JSON / 表单 / GET 请求。"""
+        """兼容 SmsForwarder WebHook 的 JSON / 表单 / GET 请求。
+"""
         try:
             if request.method == "GET":
                 data = {k: request.query.get(k, "") for k in ("from", "text", "channel", "timestamp")}
@@ -441,7 +463,8 @@ class ShihaiSmsPlugin(Star):
 
     @filter.command("快递")
     async def cmd_express(self, event: AstrMessageEvent):
-        """查看最近的快递信息"""
+        """查看最近的快递信息
+"""
         express_recs = [r for r in self._records if r.get("express")]
         if not express_recs:
             yield event.plain_result("最近还没有收到过快递短信哦～")
@@ -462,7 +485,8 @@ class ShihaiSmsPlugin(Star):
 
     @filter.command("短信")
     async def cmd_sms(self, event: AstrMessageEvent, count: str = "5"):
-        """查看最近收到的短信"""
+        """查看最近收到的短信
+"""
         try:
             n = max(1, min(20, int(count)))
         except ValueError:
@@ -480,7 +504,8 @@ class ShihaiSmsPlugin(Star):
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("短信测试")
     async def cmd_sms_test(self, event: AstrMessageEvent, content: str = ""):
-        """模拟一条短信测试解析，如：/短信测试 顺丰快递：您的快递已到菜鸟驿站，取件码8-1-302"""
+        """模拟一条短信测试解析，如：/短信测试 顺丰快递：您的快递已到菜鸟驿站，取件码8-1-302
+"""
         if not content:
             yield event.plain_result("用法：/短信测试 <短信内容>")
             return
@@ -496,7 +521,9 @@ class ShihaiSmsPlugin(Star):
     @filter.llm_tool(name="get_recent_express")
     async def tool_get_recent_express(self, event: AstrMessageEvent):
         """查询主人最近收到的快递信息（取件码、运单号、快递状态）。
-        当主人问「有没有快递」「我的包裹到哪了」「取件码是多少」等时调用本工具。"""
+    当主人问「有没有快递」「我的包裹到哪了」「取件码是多少」等时调用本工具。
+
+"""
         express_recs = [r for r in self._records if r.get("express")]
         if not express_recs:
             return "最近 30 天内没有收到任何快递相关的短信。"

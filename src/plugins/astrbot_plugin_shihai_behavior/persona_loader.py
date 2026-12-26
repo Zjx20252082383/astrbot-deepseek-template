@@ -4,12 +4,11 @@
 部署方在本机放一份 JSON（默认 data/config/shihai_persona.local.json）：
 
     {
-      "persona_base": "<QQ / 聊天侧人格提示词>",
-      "voice_prompt": "<TTS 音色风格提示词>"
+    "persona_base": "<QQ / 聊天侧人格提示词>",
+    "voice_prompt": "<TTS 音色风格提示词>"
     }
 
 该文件位于 data/ 下，已被 .gitignore 排除。找不到文件或字段为空时，
-调用方回退到 persona_loader 里的模板文案。
 """
 
 from __future__ import annotations
@@ -30,7 +29,8 @@ TEMPLATE_VOICE_PROMPT = (
 
 
 def _local_persona_path() -> Path:
-    """data/config/shihai_persona.local.json（与本插件配置同目录）。"""
+    """data/config/shihai_persona.local.json（与本插件配置同目录）。
+"""
     try:
         from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 
@@ -40,7 +40,8 @@ def _local_persona_path() -> Path:
 
 
 def load_local_persona() -> dict:
-    """读本地人格文件；缺失或损坏时返回空 dict（调用方用模板）。"""
+    """读本地人格文件；缺失或损坏时返回空 dict（调用方用模板）。
+"""
     try:
         p = _local_persona_path()
         if p.exists():

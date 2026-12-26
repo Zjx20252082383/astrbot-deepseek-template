@@ -5,7 +5,7 @@
 全程只上传一次、只触发一次短信，不重复走风控。
 
 进度写在 .douyin_publish_status.json，供插件轮询：
-  starting / waiting_media / waiting_code / verified / ok / failed
+    starting / waiting_media / waiting_code / verified / ok / failed
 """
 import argparse
 import json
@@ -55,13 +55,13 @@ def _click_verify(page) -> bool:
 def _acquire_single_instance(lock_path: Path):
     """拿发布进程的单实例锁。拿到返回文件句柄，拿不到返回 None。
 
-    为什么必须有这道锁：11-17 11:45 那条其实已经发布成功，但旧的成功判据
     （只找「作品管理」一词）把它误判成 failed，小满以为没发出去又喊了一次「发」，
     11:57 起了第二个进程。两个进程共用同一份 persistent profile（同一个
     user_data_dir），第二个的上传入口被抢、`set_input_files` 等 30 秒超时，
     于是报"上传卡死"；更糟的是它一旦成功就会重复发一条一模一样的作品。
     锁由操作系统持有，进程退出自动释放，不需要手工清残留。
-    """
+
+"""
     fh = open(lock_path, "a+")
     try:
         if sys.platform == "win32":
@@ -83,7 +83,8 @@ def _verify_work_list(page, caption, prev_head_id=None, tries=3, gap_s=30):
     重查，只有查到了 True 才提前收。None 表示接口本身没拉通，也重试。
 
     prev_head_id 是发布前记下的头条 id，传进来才能识别"本次根本没新增"。
-    """
+
+"""
     last = (None, "")
     for i in range(max(1, tries)):
         try:
@@ -137,7 +138,7 @@ def main() -> int:
     prev_head_id = ""      # 发布前的头条 id，供"必须新增"的硬核对用；取不到就留空
     try:
         # 先摸一把当前作品列表的头条 id，作为"这次到底有没有新增"的基线。
-        # 必须在进上传页之前摸：进了编辑页再跳走会丢编辑状态。
+
         try:
             page.goto(wd.MANAGE_URL, wait_until="domcontentloaded")
             page.wait_for_timeout(2500)
@@ -158,10 +159,10 @@ def main() -> int:
         except Exception:
             body = wd._body_text(page)
             page.screenshot(path=str(d / "_hold_noupload.png"))
-            # 判"真的要重新登录"必须用明确的字样。原来只写 "登录" in body[:200]，
+
             # 页面里随便出现一次「退出登录」「登录后可见」就会命中，然后报一句
-            # "登录态失效了"把人往扫码登录上带——2026-11-19 16:42 就是这么误报的，
-            # 那次其实是两个发布进程抢同一个 profile，登录一直是好的。
+
+
             if "扫码登录" in body or "请登录" in body or "登录后可见" in body:
                 raise RuntimeError("上传页要求重新登录，登录态失效了")
             raise RuntimeError("上传页 90 秒没有出现上传入口（可能是页面改版、被风控拦下，"
@@ -263,7 +264,7 @@ def main() -> int:
         page.wait_for_timeout(1500)
         page.screenshot(path=str(d / "_hold_result.png"))
 
-        # 页面文案会随改版变（11-16「作品管理」改叫「内容管理」就误报过一次失败），
+
         # 所以不管页面怎么说，都以作品列表接口为准：列表里查到 = 真发出去了。
         verified, vwhy = _verify_work_list(page, a.caption, prev_head_id=prev_head_id)
         if verified is True:
@@ -281,7 +282,7 @@ def main() -> int:
         return 0 if ok else 1
     except Exception as e:  # noqa: BLE001 - 兜底把异常写进状态，别让插件干等
         say(f"异常 {type(e).__name__}: {e}")
-        # 流程炸了不等于没发出去：11-17 11:58 那条就是页面早跳走了、脚本补上传超时，
+
         # 实际 11:58:21 已入库。异常路径同样先问一次作品列表再下结论。
         verified, vwhy = None, ""
         try:

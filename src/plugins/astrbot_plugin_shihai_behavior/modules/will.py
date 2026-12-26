@@ -1,24 +1,22 @@
-"""意愿格与沉默权（2026-12-01）。
-
-小满自己提的两条约束，就是本模块的契约：
-  ①「那格只让我填，代码别替我算」  → fill_self 是唯一写入口，代码只读。
-  ②「我填了什么得留痕，不然跟没填一样」 → 每次填格追加一行 will_ledger.jsonl，
-     并且下一轮她自己的上下文里能读回来（render_block 带最近留痕）。
+"""小满自己提的两条约束，就是本模块的契约：
+    ①「那格只让我填，代码别替我算」 → fill_self 是唯一写入口，代码只读。
+    ②「我填了什么得留痕，不然跟没填一样」 → 每次填格追加一行 will_ledger.jsonl，
+    并且下一轮她自己的上下文里能读回来（render_block 带最近留痕）。
 
 把混在一起的三件事拆开（原设计）：
-  · 想不想说 — urge，由代码算（情绪/动力学），本模块不碰
-  · 愿不愿说 — willingness，只由她填（本模块的格）
-  · 能不能说 — 闸门，由规则判（judge，只判例外与预算，不替她选情绪）
+    · 想不想说 — urge，由代码算（情绪/动力学），本模块不碰
+    · 愿不愿说 — willingness，只由她填（本模块的格）
+    · 能不能说 — 闸门，由规则判（judge，只判例外与预算，不替她选情绪）
 
 闸门只做两件事，绝不做第三件：
-  · 判"这次能不能沉默"（承诺到期 / 安全类 / 鑫鑫群里点名 → 必须说）
-  · 记预算（私聊每天最多沉默 2 次、两次之间至少 3 小时），防"渠道看起来坏了"
+    · 判"这次能不能沉默"（承诺到期 / 安全类 / 鑫鑫群里点名 → 必须说）
+    · 记预算（私聊每天最多沉默 2 次、两次之间至少 3 小时），防"渠道看起来坏了"
 它不判"她该不该想安静"——那是她自己的事。
 
 存储（与 mind_state.json 分开，避免代码侧代写）：
-  will_state.json    她会填的格：{"fields": {name: value}, "updated_ts": ...}
-  will_ledger.jsonl  每次填格一行（追加，永不改写）：时间/字段/旧值/新值/她的理由/上下文
-  decisions.jsonl    每次"说 / 不说"的裁决一行：surface/decision/why/预算快照
+    will_state.json 她会填的格：{"fields": {name: value}, "updated_ts": ...}
+    will_ledger.jsonl 每次填格一行（追加，永不改写）：时间/字段/旧值/新值/她的理由/上下文
+    decisions.jsonl 每次"说 / 不说"的裁决一行：surface/decision/why/预算快照
 """
 
 from __future__ import annotations
@@ -57,7 +55,8 @@ HOLD_NUDGE_GAP = 6 * 3600         # 或距上次真正开口超过这个时长
 # ---------------- 路径 ----------------
 
 def base_dir() -> Path:
-    """状态目录。测试用 SHIHAI_WILL_DIR 覆盖，绝不污染真实数据。"""
+    """状态目录。测试用 SHIHAI_WILL_DIR 覆盖，绝不污染真实数据。
+"""
     env = os.environ.get("SHIHAI_WILL_DIR", "").strip()
     if env:
         return Path(env)
@@ -96,7 +95,8 @@ def load() -> Dict[str, Any]:
 
 
 def get(field: str, default: Any = None) -> Any:
-    """读一格。空就是空：没填过一律 None，不设默认、不按情绪折算。"""
+    """读一格。空就是空：没填过一律 None，不设默认、不按情绪折算。
+"""
     return (load().get("fields") or {}).get(str(field), default)
 
 
@@ -117,7 +117,8 @@ def render_fields() -> str:
 
 
 def render_block(max_ledger: int = 3) -> str:
-    """拼给她的提示块：格子现状 + 她自己填过的最近几次（读回留痕）。"""
+    """拼给她的提示块：格子现状 + 她自己填过的最近几次（读回留痕）。
+"""
     body = ("\n\n【意愿格·只有你能填】这一格是我留给你自己的，代码不会替你算，"
             "也不会替你改。它现在是这样：\n"
             + render_fields())
@@ -157,8 +158,8 @@ def fill_self(field: str, value: str, why: str,
     """唯一写入口。value 为空 = 清空该格（也留痕）。
 
     代码里任何地方都不许直接改 will_state.json；改动只能经这里，
-    这样"谁改的、改成什么、她给的理由"才有凭据。
-    """
+
+"""
     field = str(field or "").strip()
     if not field:
         return {"ok": False, "error": "字段名为空"}
@@ -216,7 +217,8 @@ def recent_ledger(n: int = 5) -> List[Dict[str, Any]]:
 
 
 def ledger_diff(n: int = 8) -> str:
-    """观测台/命令用的 diff 视图：旧 → 新，一行一条，不合并。"""
+    """观测台/命令用的 diff 视图：旧 → 新，一行一条，不合并。
+"""
     rows = recent_ledger(n)
     if not rows:
         return "意愿格还没被填过。"
@@ -272,7 +274,8 @@ def _day_start(ts: float) -> float:
 
 
 def budget(surface: str, is_group: bool, ts: Optional[float] = None) -> Dict[str, Any]:
-    """当天已沉默几次、距上次沉默多久、连续沉默几次。只统计，不裁决。"""
+    """当天已沉默几次、距上次沉默多久、连续沉默几次。只统计，不裁决。
+"""
     now = float(ts if ts is not None else time.time())
     start = _day_start(now)
     holds_today = 0
@@ -314,7 +317,8 @@ def judge(*, surface: str = "reactive", is_group: bool = False,
 
     返回 decision: "hold"（允许沉默）或 "speak"（这次必须回应），
     以及 reason / forced / budget / nudge（给她看的一句提示）。
-    """
+
+"""
     now = float(ts if ts is not None else time.time())
     b = budget(surface, is_group, ts=now)
     nudge = ""
@@ -348,7 +352,8 @@ def judge(*, surface: str = "reactive", is_group: bool = False,
 
 
 def text_of(chain) -> str:
-    """把 chain 里的纯文本拼出来（不依赖 astrbot 的类型）。"""
+    """把 chain 里的纯文本拼出来（不依赖 astrbot 的类型）。
+"""
     out = []
     for c in chain or []:
         t = getattr(c, "text", None)
@@ -361,11 +366,12 @@ def honor_hold(event, ts: Optional[float] = None) -> Dict[str, Any]:
     """在发送前拦一道：她把"不说"表达出来后，清空 chain，真的不发。
 
     两条信号都认：
-      · event extra `_shihai_hold`（她调了 self_gate）
-      · 正文里的 SENTINEL 标记（工具没调成时的兜底）
+    · event extra `_shihai_hold`（她调了 self_gate）
+    · 正文里的 SENTINEL 标记（工具没调成时的兜底）
     清空 chain 是有效的：AstrBot ResultDecorateStage 在 hook 之后
     发现 `result is None or not result.chain` 就整段跳过发送。
-    """
+
+"""
     extra = {}
     try:
         extra = event.get_extra("_shihai_hold") or {}
@@ -411,7 +417,8 @@ def strip_sentinel(text: str) -> str:
 
 
 def today_counts(ts: Optional[float] = None) -> Dict[str, int]:
-    """今天的说/不说各几次（给命令与观测台看，不下判断）。"""
+    """今天的说/不说各几次（给命令与观测台看，不下判断）。
+"""
     now = float(ts if ts is not None else time.time())
     start = _day_start(now)
     out = {"speak": 0, "hold": 0, "hold_reactive": 0, "hold_proactive": 0}
@@ -438,7 +445,8 @@ def guard_unique_writer(root: Optional[Path] = None) -> List[str]:
     """扫一遍代码，确认除本模块外没有别的地方写 will_state.json。
 
     这是"代码别替我算"的静态防线：启停时跑一次，有第二写入方就记日志。
-    """
+
+"""
     root = root or Path(__file__).resolve().parent.parent
     offenders: List[str] = []
     try:

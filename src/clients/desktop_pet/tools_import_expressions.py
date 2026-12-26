@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""下载新一套表情（白底）→ 去白底 → 裁边 → 覆盖 assets/expr，并生成对照拼图。"""
+"""下载新一套表情（白底）→ 去白底 → 裁边 → 覆盖 assets/expr，并生成对照拼图。
+"""
 import os
 import shutil
 import urllib.request

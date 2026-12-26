@@ -1,6 +1,6 @@
 """编排：派单 → 执行 → 收集 → 验收 → 记账，一条链。
 
-宿主只需调 dispatch()，拿到结果后自己决定怎么转述给用户。
+宿主只需调 dispatch，拿到结果后自己决定怎么转述给用户。
 """
 from __future__ import annotations
 
@@ -27,7 +27,8 @@ def dispatch(
     min_bytes: int = 200,
     async_run: bool = False,
 ) -> dict:
-    """受理并执行一张工单。返回 {ok, task_id, path, reason, meta, executor}。"""
+    """受理并执行一张工单。返回 {ok, task_id, path, reason, meta, executor}。
+"""
     # 已被撤回的单一律不再开工。worker 线程里 current_jid 就是本单，
     # 非后台场景（CLI/serve）没有 current_jid，这里恒为 False，不影响。
     from . import queue as _q
@@ -136,7 +137,8 @@ def selfcheck() -> dict:
 
 
 def handle_http(path: str, params: dict) -> tuple[int, dict]:
-    """极简路由，宿主 serve.py 里 if path.startswith('/delegation') 调它即可。"""
+    """极简路由，宿主 serve.py 里 if path.startswith('/delegation') 调它即可。
+"""
     if path.endswith("/dispatch"):
         r = dispatch(**params)
         return (200 if r["ok"] else 200), r

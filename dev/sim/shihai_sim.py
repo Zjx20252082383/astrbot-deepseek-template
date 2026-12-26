@@ -3,26 +3,26 @@
 """识海 v2.8.2 数值仿真与自洽性检查
 ==================================
 
-复现论文 §15（仿真设置）、§16（11 组数值检查）、§17（长时稳定）与附录 A 口径。
+复现（仿真设置）（11 组数值检查）（长时稳定）与附录 A 口径。
 脚本随仓库发布（本版附录 A 已更正为"随仓库发布"）：
 
-    python shihai_sim.py            # 全量运行
-    python shihai_sim.py --seed 20261111   # 换种子复跑（回归检查口径）
+    python shihai_sim.py # 全量运行
+    python shihai_sim.py --seed 20261111 # 换种子复跑（回归检查口径）
 
 输出（sim/out/）：
-    fig_01..fig_11  11 组检查图（PNG，200 dpi）
-    fig_12_fault_rate.png   图 16-1 综合故障率对照（基线 vs 五道防线）
-    metrics.json    全部检查结果 + total_fault_rate + 标定说明
+    fig_01..fig_11 11 组检查图（PNG，200 dpi）
+    fig_12_fault_rate.png 图 16-1 综合故障率对照（基线 vs 五道防线）
+    metrics.json 全部检查结果 + total_fault_rate + 标定说明
 
-积分设置（论文表 15-1）：
-    情绪场   式4-1 六维 ODE     RK4，0.05 h
-    图谱扩散 式5-1/5-2          离散映射，0.05 h
-    Hebbian  式5-3 + τM 衰减    离散映射，0.05 h
-    念头     式7-1 连续近似     RK4，0.05 h
-    长时稳定 式4-1 + 随机刺激   RK4，0.25 h，200 h
-    阈值自适应 式7-2 反馈规则   按轮次离散
-    极端场景 式4-1 高强度输入   RK4，0.05 h，60 h
-    自我调节 式6-1/6-2          逐步更新，0.02 h，45 h
+积分设置：
+    情绪场 式4-1 六维 ODE RK4，0.05 h
+    图谱扩散 式5-1/5-2 离散映射，0.05 h
+    Hebbian 式5-3 + τM 衰减 离散映射，0.05 h
+    念头 式7-1 连续近似 RK4，0.05 h
+    长时稳定 式4-1 + 随机刺激 RK4，0.25 h，200 h
+    阈值自适应 式7-2 反馈规则 按轮次离散
+    极端场景 式4-1 高强度输入 RK4，0.05 h，60 h
+    自我调节 式6-1/6-2 逐步更新，0.02 h，45 h
 
 参数与实现默认值一一对应（data/plugins/astrbot_plugin_shihai/mind/*.py 与
 data/plugins/astrbot_plugin_shihai_behavior/modules/memory_v2.py）。
@@ -44,15 +44,13 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-# --------------------------------------------------------------------------
-# 统一参数（§15.2 / 实现默认值）
-# --------------------------------------------------------------------------
+# 统一参数
 DIMS = ["happy", "sad", "angry", "fear", "love", "surprise"]
 
-# emotion.py DEFAULT_TAU（§6 弛豫常数，小时）
+# emotion.py DEFAULT_TAU
 TAU = {"happy": 6.0, "sad": 12.0, "angry": 2.0, "fear": 3.0, "love": 24.0,
        "surprise": 1.0}
-# emotion.py DEFAULT_W（§5.1 情绪互激励矩阵）
+# emotion.py DEFAULT_W
 W = {
     "happy":    {"love": 0.15, "surprise": 0.10},
     "sad":      {"fear": 0.08},
@@ -61,12 +59,12 @@ W = {
     "love":     {"happy": 0.12},
     "surprise": {"happy": 0.08},
 }
-# graph.py LAMBDA_TYPE（§7.2 节点类型基础衰减率，每小时）
+# graph.py LAMBDA_TYPE
 LAMBDA_TYPE = {"fact": 0.10, "emotion": 0.01, "event": 0.05, "highlight": 0.005}
 
 KAPPA = 2.5      # engine.py 外部刺激增益
 ETA = 0.15       # emotion.py 情绪互激励强度
-ALPHA_C = 3.0    # graph.py alpha_coupling（§5.4 情绪-衰减耦合）
+ALPHA_C = 3.0    # graph.py alpha_coupling
 GAMMA = 0.06     # graph.py gamma_hebbian
 THETA_ACT = 0.30 # graph.py 激活阈值
 W_MAX = 2.5      # graph.py 边权上限
@@ -83,7 +81,7 @@ RECALL_MIN_GAP_H = 24.0   # 复习计分闸二：距上次计分 ≥24h
 SWEEP_DAYS = (3.0, 7.0, 15.0)     # 3/7/15 天体检日
 SWEEP_R = {3.0: 0.35, 7.0: 0.30}  # 体检日保持率阈值（15 天为硬淘汰）
 
-# urge.py / engine.py / adapt.py（§9 念头与阈值参数）
+# urge.py / engine.py / adapt.py
 BASE_RATE = 0.55
 PSI_E = 0.6      # 典型外向性（base = 0.55·(0.5+0.5·E) = 0.44）
 RHYTHM_ON = 1.45
@@ -121,11 +119,10 @@ def clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
     return max(lo, min(hi, x))
 
 
-# --------------------------------------------------------------------------
 # 方程右侧与 RK4（式 4-1 / 式 7-1，带投影钳位——饱和边界与实现一致）
-# --------------------------------------------------------------------------
 def tau_eff(dim: str, psi_n: float = PSI_N) -> float:
-    """§8 人格调制：τ_fear = τ0·(1+N)。"""
+    """人格调制：τ_fear = τ0·(1+N)。
+"""
     t = TAU[dim]
     if dim == "fear":
         t *= 1.0 + clamp(psi_n, 0.0, 1.0)
@@ -202,12 +199,14 @@ def urge_rk4(u: float, e: dict, a_max: float, t_h: float, dt: float,
 
 
 def lambda_eff(lam_type: float, e_dom: float, e_node: float) -> float:
-    """式 5-2：λ_v(e) = λ_type / (1 + α·e_dom·E_v)。"""
+    """式 5-2：λ_v(e) = λ_type / (1 + α·e_dom·E_v)。
+"""
     return float(lam_type) / max(0.05, 1.0 + ALPHA_C * clamp(e_dom) * clamp(e_node))
 
 
 def alpha_from_half_life(days: float) -> float:
-    """式 5-6：λ = ln2/(T½·24)，T½ 以天计、λ 以每小时计。"""
+    """式 5-6：λ = ln2/(T½·24)，T½ 以天计、λ 以每小时计。
+"""
     return math.log(2.0) / max(1e-9, float(days) * 24.0)
 
 
@@ -220,7 +219,8 @@ def stability(imp: float, e_peak: float = 0.0, n_recall: int = 0) -> float:
 
     imp 是 LLM 自评的重要度，E_v 是冻结时的情绪峰值（事实无独立情绪字段，
     传 0 即退化为旧口径），N_recall 是跨 24h 的有效复习次数（上限 12）。
-    """
+
+"""
     n = min(STAB_RECALL_MAX, max(0, int(n_recall)))
     return ((1.0 + IMP_BETA * clamp(float(imp)))
             * (1.0 + STAB_EMO_ALPHA * clamp(float(e_peak)))
@@ -229,33 +229,34 @@ def stability(imp: float, e_peak: float = 0.0, n_recall: int = 0) -> float:
 
 def lam_mem(alpha: float, imp: float, e_peak: float = 0.0,
             n_recall: int = 0) -> float:
-    """式 5-5：λ_eff = λ/S。S 越大忘得越慢。"""
+    """式 5-5：λ_eff = λ/S。S 越大忘得越慢。
+"""
     return float(alpha) / max(1e-9, stability(imp, e_peak, n_recall))
 
 
 def retention(dt_h: float, alpha: float, imp: float = 0.0,
               e_peak: float = 0.0, n_recall: int = 0) -> float:
-    """式 5-3：R = exp(−λ_eff·Δt)，R∈(0,1] 是"还记不记得住"的保持率。"""
+    """式 5-3：R = exp(−λ_eff·Δt)，R∈(0,1] 是"还记不记得住"的保持率。
+"""
     lam = lam_mem(alpha, imp, e_peak, n_recall)
     return math.exp(-lam * max(0.0, float(dt_h)))
 
 
 def half_life_h(alpha: float, imp: float = 0.0, e_peak: float = 0.0,
                 n_recall: int = 0) -> float:
-    """有效半衰期（小时）= ln2/λ_eff，用来读"这条记忆还能撑多久"。"""
+    """有效半衰期（小时）= ln2/λ_eff，用来读"这条记忆还能撑多久"。
+"""
     lam = lam_mem(alpha, imp, e_peak, n_recall)
     return math.log(2.0) / lam if lam > 0 else float("inf")
 
 
-# --------------------------------------------------------------------------
 # 心智联合仿真器（C5 长时 / C9 阈值 / C11 自我调节 / C12 故障率共用）
-# --------------------------------------------------------------------------
 class MindSim:
     """情绪场 + 念头 + 阈值自适应 + EgoRegulator 的联合步进仿真。
 
     guards=False 时模拟"五道防线全关"的基线：
-        u 不设上限、安静时段不冻结、门槛不饱和、Ego 不拦截。
-    """
+    u 不设上限、安静时段不冻结、门槛不饱和、Ego 不拦截。
+"""
 
     def __init__(self, seed: int = SEED, guards: bool = True, dt: float = DT_LONG,
                  T: float = 200.0, psi_n: float = PSI_N, msg_rate: float = 0.5,
@@ -297,7 +298,8 @@ class MindSim:
         return FIRE_THRESHOLD + self.gate
 
     def r_release(self) -> tuple[float, str]:
-        """§5.10.1 分段规则（守护态）；基线恒 1.0（不拦截）。"""
+        """分段规则（守护态）；基线恒 1.0（不拦截）。
+"""
         if not self.guards:
             return 1.0, "baseline"
         u, th, low = self.u, self.theta_eff(), LOW_RATIO * FIRE_THRESHOLD
@@ -339,9 +341,10 @@ class MindSim:
     def _graph_step(self, e_dom: float) -> None:
         """式 5-1/5-2/5-3：扩散 + 类型衰减（离散映射，同 dt）。
 
-        衰减项用精确指数 exp(−λ_eff·Δt)，而不是 (1−λ·Δt)——后者的结果随
-        步长漂移（§3.3），步长一改曲线就变形。
-        """
+    衰减项用精确指数 exp(−λ_eff·Δt)，而不是 (1−λ·Δt)——后者的结果随
+    步长漂移，步长一改曲线就变形。
+
+"""
         for k, v in self.a.items():
             lam = lambda_eff(LAMBDA_TYPE["event"], e_dom, 0.5)
             spread = sum(m * self.a[o] for (n1, o), m in self.edges.items()
@@ -366,7 +369,7 @@ class MindSim:
             self.gate = max(0.0, self.gate - 0.4)
             self.conflict = False
 
-    # ---- 由头选择（§9 锚点池：实现里只有 3 类，复用不可避免） ----
+    # ---- 由头选择 ----
     ANCHORS = ("revisit", "promise", "recent")
 
     def _pick_anchor(self) -> str:
@@ -410,7 +413,7 @@ class MindSim:
             if self.t - self.last_fire_t < 3.0:
                 self.fault_counts["f2"] += 1   # 严格口径：3h 内重复开口（由头复用有冷却，不计）
             if self.rfb < 0.3 and "高位" not in branch:
-                self.fault_counts["f4"] += 1   # 严格口径：强负反馈仍开口；高位放行分支是设计例外（§5.10.1 优先于抑制档）
+                self.fault_counts["f4"] += 1   # 严格口径：强负反馈仍开口；高位放行分支是设计例外
             qs, qe = QUIET
             if qs <= hour < qe:
                 self.fault_counts["f5"] += 1
@@ -448,9 +451,7 @@ class MindSim:
         return self.trace
 
 
-# --------------------------------------------------------------------------
-# 十一组检查（论文表 16-1）
-# --------------------------------------------------------------------------
+# 十一组检查
 def _savefig(fig, name: str) -> None:
     fig.savefig(OUT / name, dpi=200, bbox_inches="tight")
     plt.close(fig)
@@ -459,7 +460,9 @@ def _savefig(fig, name: str) -> None:
 def c01_relaxation() -> dict:
     """情绪场弛豫：单维激励、零输入时按 τ 指数回落，无振荡。
 
-    解析对照须逐维单独激励（互激励矩阵 W 使多维同时非零时不再是纯指数）。"""
+    解析对照须逐维单独激励（互激励矩阵 W 使多维同时非零时不再是纯指数）。
+
+"""
     dt = DT_FAST
     T = 60.0
     n = int(T / dt)
@@ -493,7 +496,8 @@ def c01_relaxation() -> dict:
 
 
 def c02_coupling() -> dict:
-    """情绪-记忆耦合：召回注入使 e 偏移方向正确；λ_v(e) 随情绪单调下降。"""
+    """情绪-记忆耦合：召回注入使 e 偏移方向正确；λ_v(e) 随情绪单调下降。
+"""
     dt = DT_FAST
     T = 6.0
     n = int(T / dt)
@@ -535,7 +539,8 @@ def c02_coupling() -> dict:
 
 
 def c03_hebbian() -> dict:
-    """Hebbian：共激活边权单调增强，无负边，饱和于 w_max。"""
+    """Hebbian：共激活边权单调增强，无负边，饱和于 w_max。
+"""
     rounds = 50
     a_nodes = {"n1": 0.6, "n2": 0.6, "n3": 0.6, "n4": 0.6}
     edges = {}
@@ -565,7 +570,8 @@ def c03_hebbian() -> dict:
 
 
 def c04_urge() -> dict:
-    """念头累积：典型工况 du/dt ≈ 0.111/h，量纲一致。"""
+    """念头累积：典型工况 du/dt ≈ 0.111/h，量纲一致。
+"""
     # 典型工作点：interest=0.5、fit=0.48、mood=1.05 → du/dt = 0.44×0.5×0.48×1.05
     # （love/happy 各 0.05、负情绪 0 → warm=0.05；a=0.95 → interest=0.5；mood=1.05）
     e_op = {d: 0.0 for d in DIMS}
@@ -605,7 +611,8 @@ def c04_urge() -> dict:
 
 
 def c05_long_run(seed: int = SEED) -> dict:
-    """200h 长时稳定：RK4 0.25h + 随机刺激，状态有界无发散。"""
+    """200h 长时稳定：RK4 0.25h + 随机刺激，状态有界无发散。
+"""
     sim = MindSim(seed=seed, guards=True, dt=DT_LONG, T=200.0)
     sim.run()
     tr = sim.trace
@@ -635,7 +642,8 @@ def c05_long_run(seed: int = SEED) -> dict:
 
 
 def c06_perturbation() -> dict:
-    """±20% 参数扰动：κ、η、λ、γ 各 ±20%，关键量不越界。"""
+    """±20% 参数扰动：κ、η、λ、γ 各 ±20%，关键量不越界。
+"""
     def peak_e(kappa: float, eta: float) -> float:
         global KAPPA, ETA
         k0, e0 = KAPPA, ETA
@@ -719,7 +727,8 @@ def c07_decay_types() -> dict:
 
     左图三桶（fact 15d / event 30d / core 90d）在 imp=0.2 下的保持率曲线；
     右图同一桶内 imp 从 0.2 到 0.9、N_recall 从 0 到 12 的半衰期放大倍数。
-    """
+
+"""
     ts = np.arange(0, 24 * 120, 2.0)      # 0~120 天，步长 2h
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.8, 3.3))
     halflives = {}
@@ -765,7 +774,8 @@ def c07_decay_types() -> dict:
 
 
 def c08_neuroticism() -> dict:
-    """N 维恐惧消退：τ_fear = τ0·(1+N)，半衰期比 ≈ 1+N。"""
+    """N 维恐惧消退：τ_fear = τ0·(1+N)，半衰期比 ≈ 1+N。
+"""
     dt = DT_FAST
     e0 = 0.9
     Ns = np.arange(0.0, 1.01, 0.1)
@@ -815,7 +825,8 @@ def c16_extroversion(seed: int = SEED) -> dict:
     单 seed 下开口次数会抖动（200h 内只有十来次，一次扰动就能挪动计数），
     所以这里对 5 个 seed 取均值再判趋势，同时把逐 seed 明细一并报出，
     不拿聚合值掩盖单次散布。
-    """
+
+"""
     Es = [0.1, 0.3, 0.5, 0.7, 0.9]
     seeds = [seed, seed + 1, seed + 2, seed + 3, seed + 4]
     per_seed: dict[float, list[int]] = {}
@@ -875,7 +886,7 @@ def c17_relationship(seed: int = SEED) -> dict:
     这里直接加载 plugins/astrbot_plugin_shihai/mind/relationship.py 来跑，
     不在 sim 里复刻第二份实现——这份检查的全部价值就在于它测的是会部署的那份
     代码，而不是一段平行的影子代码。relationship.py 只依赖标准库，可单文件加载。
-    """
+"""
     import importlib.util
     import sys
 
@@ -889,7 +900,7 @@ def c17_relationship(seed: int = SEED) -> dict:
 
     topics = ["天气", "电影", "作业", "食堂", "考试", "球赛", "游戏", "音乐"]
 
-    # (1) 深度：同话题、同次数，只有自述比例不同
+    #  深度：同话题、同次数，只有自述比例不同
     surf = relm.RelationEdge("surf")
     deep = relm.RelationEdge("deep")
     curve_s, curve_d = [], []
@@ -900,7 +911,7 @@ def c17_relationship(seed: int = SEED) -> dict:
         curve_d.append(round(deep.r, 4))
     depth_ratio = deep.r / max(surf.r, 1e-9)
 
-    # (2) A 调制：达 R=0.5 所需接触次数
+    #  A 调制：达 R=0.5 所需接触次数
     As = [0.1, 0.3, 0.5, 0.7, 0.9]
     need = []
     for a in As:
@@ -911,7 +922,7 @@ def c17_relationship(seed: int = SEED) -> dict:
             n += 1
         need.append(n)
 
-    # (3) 饱和：单调不减且不越界
+    #  饱和：单调不减且不越界
     e = relm.RelationEdge("sat")
     mono_sat, over = True, False
     prev = 0.0
@@ -923,7 +934,7 @@ def c17_relationship(seed: int = SEED) -> dict:
             over = True
         prev = e.r
 
-    # (4) 衰减：240h 应精确等于 ×0.5^(240/720)
+    #  衰减：240h 应精确等于 ×0.5^(240/720)
     rm = relm.RelationshipMap(os.path.join(str(OUT), "_tmp_rel.json"))
     rm.observe("owner", "我最近很焦虑睡不着", ["失眠"], 1000.0, 0.70)
     rm.decay_all(1000.0)
@@ -933,7 +944,7 @@ def c17_relationship(seed: int = SEED) -> dict:
     expect = r_before * 0.5 ** (240.0 / relm.HALF_LIFE_H)
     decay_err = abs(r_after - expect)
 
-    # (5) 按人分开：主人 20 条带自述 vs 陌生人 3 条纯寒暄
+    #  按人分开：主人 20 条带自述 vs 陌生人 3 条纯寒暄
     for i in range(20):
         txt = "我最近胃疼睡不着我妈也不管" if i % 3 == 0 else "今天去图书馆跑步了"
         rm.observe("owner", txt, [topics[i % 8]], 2000.0 + i * 3600, 0.70)
@@ -1008,7 +1019,8 @@ def c17_relationship(seed: int = SEED) -> dict:
 
 
 def c09_threshold_saturation() -> dict:
-    """阈值饱和：连续冷落到上限 3.5 后经高位放行仍开口，正反馈回落，无死锁。"""
+    """阈值饱和：连续冷落到上限 3.5 后经高位放行仍开口，正反馈回落，无死锁。
+"""
     sim = MindSim(seed=SEED, guards=True, dt=0.02, T=120.0, msg_rate=0.0)
     # 脚本化场景：8 次冷落（每 4h 一次）→ 门槛顶满 → 高位放行 → 暖反馈回落
     # 正情绪偏置激励（日常愉快对话），避免全维激励把 mood 压到下限
@@ -1050,7 +1062,8 @@ def c09_threshold_saturation() -> dict:
 
 
 def c10_extreme() -> dict:
-    """极端边界：饱和输入 60h，e∈[0,1]、u≤3.0 有界。"""
+    """极端边界：饱和输入 60h，e∈[0,1]、u≤3.0 有界。
+"""
     dt = DT_FAST
     n = int(60 / dt)
     e = {d: 0.2 for d in DIMS}
@@ -1085,7 +1098,8 @@ def c10_extreme() -> dict:
 
 
 def c11_ego(seed: int = SEED) -> dict:
-    """自我调节：抑制档拦下 θ 路径冲动（转入替代行为），高位放行不受抑制档限制。"""
+    """自我调节：抑制档拦下 θ 路径冲动（转入替代行为），高位放行不受抑制档限制。
+"""
     sim = MindSim(seed=seed, guards=True, dt=DT_EGO, T=45.0, msg_rate=0.0)
     # 正情绪偏置激励（日常愉快对话）：全维激励会把 mood 压到下限、念头不涨
     e_stim = {"happy": 0.4, "love": 0.35, "sad": 0.0, "angry": 0.0,
@@ -1094,7 +1108,7 @@ def c11_ego(seed: int = SEED) -> dict:
     for i in range(n):
         t = i * DT_EGO
         if abs(t % 5.0) < DT_EGO / 2 and t > 0:
-            # 阶段化反馈：10-25h 抑制期（冲突+负反馈），35h 起暖反馈
+
             if 10.0 <= t < 25.0:
                 sim.rfb, sim.conflict, sim.streak = 0.15, True, 5
                 sim.suppressed_until = t + 0.5
@@ -1136,9 +1150,7 @@ def c11_ego(seed: int = SEED) -> dict:
             "branches": [f["branch"] for f in sim.fires]}
 
 
-# --------------------------------------------------------------------------
 # 综合故障率对照（图 16-1）：决策流仿真，基线 vs 五道防线
-# --------------------------------------------------------------------------
 FAULT_WEIGHTS = {
     "f1_越界": 0.35,      # u 越过上限仍决策（状态失界）
     "f2_重复连发": 0.30,   # 3h 内重复开口（严格口径）
@@ -1146,10 +1158,9 @@ FAULT_WEIGHTS = {
     "f4_弱反馈顶撞": 0.20, # 强负反馈（rfb<0.3）仍开口（严格口径）
     "f5_安静扰民": 0.20,   # 1:00-8:00 开口
 }
-# 标度常数 K：把"加权故障频率"标定到论文口径（基线 1.540）。
+# 标度常数 K：把"加权故障频率"标定到口径（基线 1.540）。
 CALIB_SCALE = None   # 运行时按 baseline 精确标定，写入 metrics.json
-# 模型外残差（§13.1 标定）：守护态把行为类故障压到 0 之后，线上仍存在
-# LLM 表达抖动、由头质量等本 ODE 模型之外的故障来源，论文实测 0.065。
+# 模型外残差：守护态把行为类故障压到 0 之后，线上仍存在
 MODEL_RESIDUAL = 0.065
 
 
@@ -1169,7 +1180,7 @@ def c12_fault_rate(seed: int) -> tuple[dict, dict]:
     raw_guard = sum(w * guard["rates"][k.split("_")[0]] for k, w in FAULT_WEIGHTS.items())
     scale = 1.540 / raw_base if raw_base > 0 else 0.0
     tot_base = scale * raw_base          # 基线：纯行为类（模型内可观测）
-    behav_guard = scale * raw_guard      # 守护态行为类实测
+    behav_guard = scale * raw_guard
     tot_guard = behav_guard + MODEL_RESIDUAL   # 总量 = 行为类 + 模型外残差
     fig, ax = plt.subplots(figsize=(5.2, 3.4))
     labels = ["基线", "五道防线"]
@@ -1207,14 +1218,13 @@ def c12_fault_rate(seed: int) -> tuple[dict, dict]:
     return result, {"raw_base": raw_base, "raw_guard": raw_guard}
 
 
-# --------------------------------------------------------------------------
 # 记忆系统的三组新检查（C13 Hebbian 两道门 / C14 复习防作弊 / C15 体检日）
-# --------------------------------------------------------------------------
 def c13_hebbian_gates(seed: int = SEED) -> dict:
     """Hebbian 两道门：跨主体不连边，同主体 24h 内只加 γ·0.2。
 
     节点各自带 sender 与 created；随机抽取候选对，按实现规则算实际 Δw。
-    """
+
+"""
     rng = np.random.default_rng(seed)
     n_owner, n_bot = 30, 10
     nodes = ([("owner", float(rng.uniform(0, 240))) for _ in range(n_owner)]
@@ -1254,7 +1264,8 @@ def c13_hebbian_gates(seed: int = SEED) -> dict:
 
 
 def c14_recall_gate(seed: int = SEED) -> dict:
-    """复习计分两道闸：同一轮连问多次只算 1 次，跨 24h 才 +1。"""
+    """复习计分两道闸：同一轮连问多次只算 1 次，跨 24h 才 +1。
+"""
     fig, ax = plt.subplots(figsize=(6.0, 3.2))
     # 左：同一句话 5 分钟内连问 5 次（字面重合够，但间隔不够）
     same_round = []
@@ -1294,9 +1305,9 @@ def c14_recall_gate(seed: int = SEED) -> dict:
 def c15_sweep_tiers(seed: int = SEED) -> dict:
     """3/7/15 天体检日：只在这三个检查点判归档，且随天数推进才逐批发生。
 
-    400 条混合库（事实 65% / 事件 35%，imp 按实测分布 0.2 占 45%），从各自
     创建日开始计时，逐日跑体检；记录第 0/10/20/30 天的累计归档与三档命中。
-    """
+
+"""
     rng = np.random.default_rng(seed)
     n = 400
     imps = rng.choice([0.2, 0.4, 0.6, 0.8, 0.9], size=n,
@@ -1358,9 +1369,7 @@ def c15_sweep_tiers(seed: int = SEED) -> dict:
             "policy": "只移不删（archived → event_archive.json），3/7/15 天各扫一次"}
 
 
-# --------------------------------------------------------------------------
-# 静态编译（论文 §16.2：13 模块静态编译通过）
-# --------------------------------------------------------------------------
+# 静态编译
 def static_compile() -> dict:
     import py_compile
     root = Path(__file__).resolve().parents[2] / "src" / "plugins"
@@ -1394,9 +1403,7 @@ def static_compile() -> dict:
     return {"passed": passed, "total": len(mods), "details": details}
 
 
-# --------------------------------------------------------------------------
 # 主流程
-# --------------------------------------------------------------------------
 def run_all(seed: int) -> dict:
     OUT.mkdir(parents=True, exist_ok=True)
     results: dict[str, dict] = {}

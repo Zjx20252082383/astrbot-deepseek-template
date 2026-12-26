@@ -15,6 +15,9 @@
     <!-- 设闹钟：荣耀/Honor 的时钟（com.hihonor.deskclock）会校验这个权限，
          不声明就直接 Permission Denial 拒绝 SET_ALARM intent。
          这是 normal 级权限，装包即授予，不会弹授权框。 -->
+    <!-- 快递/取件码短信：收到就转给 serve.py 落账，否则提醒链路整条是断的 -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS"/>
+    <uses-permission android:name="android.permission.READ_SMS"/>
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
     <!-- 安卓 11 起的「应用可见性」：不声明就看不到别的应用的桌面入口，
          按名字找「抖音」会一个都查不到，douyin:// 也没有应用认领它。
@@ -92,6 +95,15 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+        <!-- 短信进站口：快递到站的短信 → POST /api/ingest → 建待办并提醒 -->
+        <receiver
+            android:name=".SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

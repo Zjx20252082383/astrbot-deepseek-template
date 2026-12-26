@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""更严格的归因：只认强标记，避免工具名列表污染。"""
+"""更严格的归因：只认强标记，避免工具名列表污染。
+"""
 import bisect
 import csv
 import datetime as dt

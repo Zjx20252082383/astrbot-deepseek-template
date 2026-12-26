@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """验证私聊里补群背景这条链路：从真实 session_state.json 解析出群号，
-再用真实 transcript 库补出群原话。
 
 不启动 AstrBot：抽出 _origin_group_id / _owner_group_ids / _group_recent_block
 三段源码，用一个假 self 绑定已经加载好的 SessionStore 与 TranscriptStore。
@@ -37,7 +36,8 @@ METHODS = ("_origin_group_id", "_owner_group_ids", "_group_recent_block",
 
 
 def load_parts():
-    """从 main.py 抽方法与类常量，避免测试另写一份逻辑（那测的就不是真代码）。"""
+    """从 main.py 抽方法与类常量，避免测试另写一份逻辑（那测的就不是真代码）。
+"""
     src = MAIN.read_text(encoding="utf-8")
     tree = ast.parse(src)
     code, consts = {}, {}
@@ -60,7 +60,8 @@ class Cfg:
 
 
 class FakeSess:
-    """SessionStore 的最小替身：真实实现是 modules/selfstate.py L61 的 items 字典。"""
+    """SessionStore 的最小替身：真实实现是 modules/selfstate.py L61 的 items 字典。
+"""
 
     def __init__(self, items):
         self.items = items

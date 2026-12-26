@@ -1,19 +1,19 @@
 """关系子系统：多主体关系强度的可计算表示。
 
-论文 §10.6。补的是 g(t) 里 g_relation 之外缺的那一半：
+补的是 g(t) 里 g_relation 之外缺的那一半：
 
-    g_relation  是"此刻想不想维持关系"的动机标量，端级、随互动推拉
-    本模块       是"这段关系有多强"的度量，月级、按人分开
+    g_relation 是"此刻想不想维持关系"的动机标量，端级、随互动推拉
+    本模块 是"这段关系有多强"的度量，月级、按人分开
 
 两个可观测输入，取自社会渗透理论（Altman & Taylor 1973）的广度/深度分解：
 
     广度 breadth = 与该人讨论过的话题集合大小
-    深度 depth   = 该人自述的私密事实条数
+    深度 depth = 该人自述的私密事实条数
 
 两者都是计数，不引入不可观测的心理量。关系强度分两步走：
 
-    向目标收敛  R ← R + k_A·(R_target - R)·STEP     （每次有效接触）
-    时间衰减    R ← R·0.5^(Δt/HALF_LIFE_H)          （30 天半衰期）
+    向目标收敛 R ← R + k_A·(R_target - R)·STEP （每次有效接触）
+    时间衰减 R ← R·0.5^(Δt/HALF_LIFE_H) （30 天半衰期）
 
 k_A = 0.5 + 0.5·A，与念头累积的 (0.5+0.5·E) 同族：宜人性调制"一次互动能把
 关系推动多远"。A∈[0,1] 时 k_A∈[0.5,1.0]，白拿一半，不会让低宜人性的人
@@ -32,7 +32,7 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Optional, Set
 
-# —— 参数（全部集中在这里，便于论文与代码对齐）——
+# —— 参数——
 BREADTH_SAT = 8.0      # 话题数到 8 个时广度饱和（1-exp(-1)=0.63，到 16 约 0.86）
 DEPTH_SAT = 5.0        # 私密自述到 5 条时深度饱和
 SURFACE_FLOOR = 0.4    # 只聊过表面话题时的关系上限：广度满分也只到 0.4
@@ -60,8 +60,9 @@ def _is_self_disclosure(text: str) -> bool:
 
     为什么用启发式而不是分类器：本模块要能在 tick 里同步跑完，不调模型。
     代价是误判——"我妈也说这电影好看"会被算成一次自述。误判率未标定，
-    论文里按"启发式、未校准"标注，不按"识别的准确率"标注。
-    """
+    里按"启发式、未校准"标注，不按"识别的准确率"标注。
+
+"""
     t = text or ""
     if len(t) < 4:
         return False
@@ -72,7 +73,8 @@ def _is_self_disclosure(text: str) -> bool:
 
 @dataclass
 class RelationEdge:
-    """与一个人的关系边。全部字段可观测、可落盘。"""
+    """与一个人的关系边。全部字段可观测、可落盘。
+"""
 
     person: str
     topics: Set[str] = field(default_factory=set)   # 广度：聊过的话题
@@ -91,15 +93,17 @@ class RelationEdge:
     def r_target(self) -> float:
         """广度定上限、深度决定能不能接近上限。
 
-        纯表面关系封顶在 SURFACE_FLOOR；深度饱和后到 1.0。这是"熟人 vs 朋友"
-        在数值上的区别：认识很久但从不交心，R 到 0.4 就停。
-        """
+    纯表面关系封顶在 SURFACE_FLOOR；深度饱和后到 1.0。这是"熟人 vs 朋友"
+    在数值上的区别：认识很久但从不交心，R 到 0.4 就停。
+
+"""
         return self.breadth() * (SURFACE_FLOOR + (1.0 - SURFACE_FLOOR) * self.depth())
 
     # ---------- 推进 ----------
     def contact(self, topics: Iterable[str], private_delta: int,
                 now: float, k_a: float) -> None:
-        """一次有效接触：更新计数，再把 R 朝目标推一步。"""
+        """一次有效接触：更新计数，再把 R 朝目标推一步。
+"""
         self.contacts += 1
         self.last_contact = max(self.last_contact, now)
         for tp in topics:
@@ -138,12 +142,14 @@ class RelationEdge:
 
 
 def k_of_agreeableness(a: float) -> float:
-    """k_A = 0.5 + 0.5·A。与 (0.5+0.5·E) 同族，保证 A=0 时仍有一半推力。"""
+    """k_A = 0.5 + 0.5·A。与 (0.5+0.5·E) 同族，保证 A=0 时仍有一半推力。
+"""
     return K_A_BASE + (1.0 - K_A_BASE) * clamp(a, 0.0, 1.0)
 
 
 class RelationshipMap:
-    """多主体关系表。落盘 JSON，原子写，与 MindState 同一套写法。"""
+    """多主体关系表。落盘 JSON，原子写，与 MindState 同一套写法。
+"""
 
     def __init__(self, path: str):
         self.path = path
@@ -189,7 +195,8 @@ class RelationshipMap:
     # ---------- 更新 ----------
     def observe(self, person: str, text: str, topics: Iterable[str],
                 now: float, agreeableness: float) -> Optional[RelationEdge]:
-        """一条来自某人的消息。person 为空时不分主体，直接返回 None。"""
+        """一条来自某人的消息。person 为空时不分主体，直接返回 None。
+"""
         person = (person or "").strip()
         if not person:
             return None
@@ -203,9 +210,10 @@ class RelationshipMap:
         return edge
 
     def decay_all(self, now: float) -> None:
-        """按上次衰减时刻到现在的时间差衰减全部边；每 tick 调一次。"""
+        """按上次衰减时刻到现在的时间差衰减全部边；每 tick 调一次。
+"""
         if self._last_decay_at <= 0:
-            # 首次调用：只记下起点，不衰减。用 1.0 兜底而不是 now——
+
             # now 若恰为 0 会被下一次的 <=0 判断再吃一遍，永远初始化不了
             self._last_decay_at = now if now > 0 else 1.0
             return

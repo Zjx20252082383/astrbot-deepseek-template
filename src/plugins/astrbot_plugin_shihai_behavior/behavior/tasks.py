@@ -1,10 +1,10 @@
 """生活任务层：把短信里的“待办”接成可确认、可排期、可回执的任务状态机。
 
-设计边界（与论文 §15 一致）：
-  · 任务提醒走确定性即时通道，不进入念头阈值 u(t) → 不会被“想不想开口”延迟；
-  · 任务层仍读 z(t) 快照，用情绪主导维与念头占比决定语气，但不改变触发时刻；
-  · 短信原文、命中字段、情境依据（课表/关门/步行）全部落档，提醒理由可追溯；
-  · 本模块不依赖 AstrBot，便于单测；发送函数由 main.py 注入。
+设计边界：
+    · 任务提醒走确定性即时通道，不进入念头阈值 u(t) → 不会被“想不想开口”延迟；
+    · 任务层仍读 z(t) 快照，用情绪主导维与念头占比决定语气，但不改变触发时刻；
+    · 短信原文、命中字段、情境依据（课表/关门/步行）全部落档，提醒理由可追溯；
+    · 本模块不依赖 AstrBot，便于单测；发送函数由 main.py 注入。
 """
 
 from __future__ import annotations
@@ -28,8 +28,11 @@ except Exception:  # noqa: BLE001
 
 DEFAULT_CONTEXT: Dict[str, Any] = {
     "timezone": "Asia/Shanghai",
-    "class_end": "16:00",
-    "station_close": "18:00",
+
+    # 排出来的出发时刻就是编的。现在没有课表就按"关门前 lead 分钟动身"来排。
+
+    # 写一个固定值就等于替他把时间编好了。空串 = 不知道，按"趁早去取"排。
+    "station_close": "",
     "walk_minutes": 8,
     "pickup_location": "菜鸟驿站",
     "quiet_hours": [23, 7],
@@ -48,7 +51,6 @@ STATUS_LABELS = {
     "expired": "已过期",
 }
 
-# 自测短信的识别口径（2026-12-11）。/短信测试 用 sender=TEST；链路自检短信
 # 来自自己手机号或 10086。这些不许变成真实待办。
 TEST_SENDERS = {"TEST", "DEMO", "TEST_SENDER", "测试", "测试机"}
 TEST_MARKS = ("链路自检", "测试短信", "自测短信")
@@ -69,6 +71,65 @@ CONFIRM_RX = re.compile(
 IGNORE_RX = re.compile(r"(忽略|不用|不取|取消|算了|先不管)")
 DONE_RX = re.compile(r"(已取|取了|拿到|取到|办好了|办完|完成)")
 DEFER_RX = re.compile(r"(延后|晚点|等会|下午再|晚上再|明天再)")
+
+# 起因：任务卡上写着「回『确认 tk_5921ac0763』我就排时间」——一半像后台工单，
+# 一半要他去复制一串十六进制，看着就不像人在说话。现在卡片只问一句人话，
+# 回「取吧」「帮我取」「不取了」「取到了」都认；多条待办用取件码或承运商点名，
+# 说不清就反问一句，不猜。tk_ 编号只做兼容，不再出现在任何文案里。
+# 顺序很重要：先否（"不取了"里含"取了"）→ 再延后 → 再完成 → 最后才是同意。
+NEG_RX = re.compile(r"(不取|不用取|别取|先不管|算了|忽略|取消|不要了|不去了)")
+DEFER_RX_NL = re.compile(r"(延后|晚点|等会|等会儿|过会儿|下午再|晚上再|明天再|回头再|待会儿)")
+DONE_RX_NL = re.compile(r"(已取|取到了|取回来|取完了|拿到了|取了快递|快递取了|拿回来了)")
+OK_RX_NL = re.compile(
+    r"(取吧|去取|帮我取|帮我拿|取一下|去拿|顺路取|那就取|安排一下|安排吧"
+    r"|确认|取了吧|取呗|拿了吧|可以取|帮我排)")
+_CARRIER_WORDS = ("圆通", "中通", "申通", "韵达", "顺丰", "京东", "极兔",
+                  "邮政", "EMS", "ems", "德邦", "丹鸟", "菜鸟", "丰巢", "驿站")
+_PICKUP_TOKEN_RX = re.compile(r"\d{1,3}-\d{1,2}-\d{2,5}")
+
+
+def _norm_text(text: str) -> str:
+    """去掉标点和空白，只留可判断的字，避免"取吧！"vs"取吧"漏判。
+
+    连字符必须留着：取件码 3-4-2224 把横线去掉就认不出来了。
+
+"""
+    return re.sub(r"[\s，。！、,.!?？~…—]+", "", str(text or ""))
+
+
+def _task_short(task: Dict[str, Any]) -> str:
+    """人话指认用：圆通 3-4-2224；没有码就只用承运商。
+"""
+    ev = task.get("evidence") or {}
+    carrier = str(ev.get("carrier") or "").strip()
+    pickup = str(ev.get("pickup") or "").strip()
+    base = carrier or str(task.get("title") or "快递").replace("取快递：", "").strip()
+    return f"{base} {pickup}".strip()
+
+
+def _title_plain(task: Dict[str, Any]) -> str:
+    """说话用的名字：剥掉"取快递："这种前缀，别念得像工单标题。
+"""
+    got = str(task.get("title") or "").replace("取快递：", "").strip()
+    return got or "快递"
+
+
+_QUESTION_TAIL_RX = re.compile(r"[?？]\s*$")
+_QUESTION_WORD_RX = re.compile(r"(吗|呢|啥|多少|几时|什么时候|哪个|哪儿|哪里)\s*$")
+
+
+def norm_end_q(text: str) -> bool:
+    """是不是在问，而不是在回报执。
+
+    "取了吗""什么时候取"里都有"取了"，当成"已经取了"就会把待办错误归档。
+
+"""
+    s = str(text or "").strip()
+    if not s:
+        return False
+    return bool(_QUESTION_TAIL_RX.search(s) or _QUESTION_WORD_RX.search(s))
+
+
 # 口述补录时从自由文本里抠取件码（"取件码 5-2-108" / "凭 8-1-302 取"）
 PICKUP_MANUAL_RE = re.compile(
     r"(?:取件码|提货码|取货码|领件码)[码号:：\s]*([0-9A-Za-z\-]{3,15})"
@@ -76,7 +137,6 @@ PICKUP_MANUAL_RE = re.compile(
 )
 TASK_WORD_RX = re.compile(r"(快递|取件|包裹|任务|待办|驿站|取一下)")
 
-# 明确回执白名单（2026-12-14 移植自队友的 fix/personality-tuning）。
 # 旧口径 CONFIRM_RX 是子串正则，含“知道了/收到/可以/行”，鑫鑫随口回一个“行”
 # 就会被当成确认取件并排出时间——这就是“回执误触发”的根。现在只认下面这些
 # 整句，第二个词可以带任务编号 tk_xxxxxxxxxx。
@@ -129,8 +189,26 @@ def _short(text: str, limit: int = 120) -> str:
     return text[:limit]
 
 
+# 驿站/代收点名字：只认「牌子 + 后面的门店名」，不许把正文一起吃进去。
+_PLACE_RX = re.compile(
+    r"((?:菜鸟驿站|丰巢|驿站|自提柜|快递柜|服务点)"
+    r"[^【】\[\]，,。；;:：\s]{0,10})")
+_PLACE_BARE = {"菜鸟驿站", "丰巢", "驿站", "自提柜", "快递柜", "服务点"}
+
+
+def _extract_place(text: str) -> str:
+    m = _PLACE_RX.search(str(text or ""))
+    if not m:
+        return ""
+    name = m.group(1).strip()
+    if name in _PLACE_BARE:
+        return ""      # 只有牌子名，没有具体门店 —— 当地点写等于编
+    return name
+
+
 class TaskStore:
-    """tasks.json 的唯一读写入口；坏文件不覆盖，回退空表。"""
+    """tasks.json 的唯一读写入口；坏文件不覆盖，回退空表。
+"""
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -168,7 +246,8 @@ class TaskStore:
 
 
 class TaskEngine:
-    """短信 → 任务卡 → 确认/排期 → 提醒 → 已取 → 归档。"""
+    """短信 → 任务卡 → 确认/排期 → 提醒 → 已取 → 归档。
+"""
 
     def __init__(
         self,
@@ -264,6 +343,14 @@ class TaskEngine:
             self.store.tasks.append(task)
             self._ingested.add(ref)
             self._event(task, "discovered", "短信解析命中快递字段")
+
+
+            # 再等一句"确认"就等于把提醒挂在他的回复上，他没回就永远不会响。
+            # 直接排期，到点由 tick 提醒；排好后发一条"几点提醒你"。
+            try:
+                self.plan(task, now=float(rec.get("ts") or now), by="system")
+            except Exception as exc:  # noqa: BLE001 - 排期失败不能吞掉待办
+                logger.warning("[tasks] 快递待办自动排期失败: %s", exc)
             created.append(task)
         if created:
             self.store.save()
@@ -276,9 +363,8 @@ class TaskEngine:
         carrier = _short(exp.get("carrier", "快递"), 40)
         pickup = _short(exp.get("pickup", ""), 60)
         raw_text = str(rec.get("text") or exp.get("summary") or "")
-        m_place = re.search(r"(菜鸟驿站[^，,。；;\s]*)", raw_text)
         place = _short(exp.get("location") or exp.get("place")
-                       or (m_place.group(1) if m_place else ""), 80)
+                       or _extract_place(raw_text), 80)
         location = _short(place or self.context.get("pickup_location", ""), 80)
         # title 只放承运商；取件码属于 evidence，由 format_card/format_reminder 单独显示，
         # 不再拼进括号（否则看起来像房间号，且会和正文的“取件码”重复）
@@ -332,11 +418,12 @@ class TaskEngine:
     def _schedule_state(self, now: float) -> tuple:
         """(课表是否可用, 今天最后一节课的下课时刻)。
 
-        三态要分清：
-          · 没配课表 / 课表坏了 → (False, None)，退回 task_context 的 class_end；
-          · 有课表、今天有课 → (True, 最晚那节的下课时刻)；
-          · 有课表、今天没课 → (True, None)，按"没课"排，不硬套一个下课点。
-        """
+    三态要分清：
+    · 没配课表 / 课表坏了 → (False, None)，退回 task_context 的 class_end；
+    · 有课表、今天有课 → (True, 最晚那节的下课时刻)；
+    · 有课表、今天没课 → (True, None)，按"没课"排，不硬套一个下课点。
+
+"""
         sch = self.schedule
         if sch is None:
             return False, None
@@ -358,15 +445,19 @@ class TaskEngine:
         return True, latest
 
     def _plan_window(self, now: float) -> Dict[str, Any]:
-        close = _today_at(now, str(self.context.get("station_close", "18:00")))
+        close_raw = str(self.context.get("station_close") or "").strip()
+        close = _today_at(now, close_raw) if close_raw else None
         walk = max(1, int(self.context.get("walk_minutes", 8) or 8))
         lead = max(1, int(self.context.get("remind_before_close_minutes", 90) or 90))
         now_dt = datetime.fromtimestamp(now)
         if close is None:
-            return {"start": now, "end": now + 2 * 3600, "walk": walk,
-                    "reason": "按当前时间安排", "immediate": True}
+            # 不知道几点关门（鑫鑫：快递的时间不固定，别留）：
+            # 不编一个关门时刻，也不排"赶不上"——只按"趁早去取"给一条即时提醒。
+            return {"start": now, "end": now + 6 * 3600, "walk": walk,
+                    "immediate": True,
+                    "reason": "没说几点关门，趁早去取，别等到晚上"}
         if close <= now_dt:
-            # 今天已经关门了，直接判不可行，交给 plan() 说“今天来不及”。
+            # 今天已经关门了，直接判不可行，交给 plan 说“今天来不及”。
             # 旧写法把 close 顺延到明天，却仍拿今天的下课时间算出发，会排出
             # “18:15 出发、赶在（明天）18:00 关门前”这种自相矛盾的条。
             return {"start": now, "end": close.timestamp(), "walk": walk,
@@ -374,16 +465,17 @@ class TaskEngine:
                     "reason": f"驿站 {close.strftime('%H:%M')} 已经关门"}
 
         schedule_known, class_end = self._schedule_state(now)
+        # 没接课表（单测、CLI、课表坏了）：不再退回手填的"下课时间"——
+        # 那个值本身就是编的。按今天没课处理，跟着关门时间往前推。
         if not schedule_known:
-            # 没接课表（单测、CLI、课表坏了）：退回手填的 class_end，别把功能整个关掉
-            class_end = _today_at(now, str(self.context.get("class_end", "16:00")))
+            class_end = None
         if class_end is None:
-            # 今天没课：不编一个"下课时间"，改成关门前 lead 分钟起身
+
             ideal_start = close - timedelta(minutes=lead)
             basis = "今天没课"
         else:
-            # 下课那一刻才是出发时刻。2026-12-12 之前这里写的是“下课减 10 分钟”，
-            # 等于让人在上课中间往外走，计划书里“15:05 下课、14:55 出发”的矛盾就是它。
+
+            # 等于让人在上课中间往外走里“15:05 下课、14:55 出发”的矛盾就是它。
             ideal_start = class_end
             basis = f"{class_end.strftime('%H:%M')} 下课"
 
@@ -393,7 +485,7 @@ class TaskEngine:
         if start_dt + timedelta(minutes=walk) >= close:
             # 出发时刻加上步行时间已经越过关门时间。旧写法把它硬挤成
             # close - walk，等于凭空造一个出发时间，接着还会在关门后继续提醒。
-            # 现在直接判不可行，交给 plan() 置 expired，不再排期。
+            # 现在直接判不可行，交给 plan 置 expired，不再排期。
             arrive = start_dt + timedelta(minutes=walk)
             return {"start": start_dt.timestamp(), "end": close.timestamp(),
                     "walk": walk, "immediate": immediate, "infeasible": True,
@@ -427,7 +519,7 @@ class TaskEngine:
         if window.get("infeasible") or float(window.get("end") or 0) < now:
             self._transition(task, "expired", "system", "计划时已过关门时间")
             self.store.save()
-            return f"今天这个时间点来不及了：{task.get('title', '')}。明天再取，或回我「延后」。"
+            return f"今天这个时间点来不及了：{_title_plain(task)}。明天再取，或回我「延后」。"
         task["window_start"] = window["start"]
         task["window_end"] = window["end"]
         task["walk_minutes"] = int(window.get("walk") or 8)
@@ -451,14 +543,14 @@ class TaskEngine:
         task["completed_at"] = now
         self._transition(task, "archived", "system", "完成后归档")
         self.store.save()
-        return f"已归档：{task.get('title', '')}。这件事不再提醒。"
+        return f"{_title_plain(task)}已归档，这事不再提醒。"
 
     def mark_ignored(self, task: Dict[str, Any], now: Optional[float] = None,
                      by: str = "user") -> str:
         now = float(now or time.time())
         self._transition(task, "ignored", by, "用户选择忽略")
         self.store.save()
-        return f"已忽略：{task.get('title', '')}。需要时再说一声。"
+        return f"行，{_title_plain(task)}这件就不提醒了，需要时再说一声。"
 
     def defer(self, task: Dict[str, Any], now: Optional[float] = None,
               by: str = "user") -> str:
@@ -467,7 +559,7 @@ class TaskEngine:
         task["remind_at"] = task["defer_until"]
         self._transition(task, "deferred", by, "延后 1 小时")
         self.store.save()
-        return f"先记着：{task.get('title', '')}。一小时后我再提醒你。"
+        return f"先记着：{_title_plain(task)}。一小时后我再提醒你。"
 
     # ---------- 提醒 ----------
 
@@ -505,7 +597,18 @@ class TaskEngine:
                          and not float(t.get("last_notify_at") or 0)]
         if pending_cards:
             task = max(pending_cards, key=lambda t: float(t.get("created_at", 0)))
-            if await self._send_card(task, state):
+            # 快递到站、短信里有取件码：不等他点头，直接按"现在去取"提醒一次。
+            # 旧路径是发一张"待确认"卡，他不回就一直卡在 awaiting_confirm，
+
+            pickup = str((task.get("evidence") or {}).get("pickup") or "").strip()
+            if task.get("kind") == "express_pickup" and pickup:
+                self.plan(task, now, by="system")
+                text = self.format_planned(task, immediate=not task.get("remind_at"))
+                if await self._send(text):
+                    task["last_notify_at"] = now
+                    self.store.save()
+                    sent.append(task.get("id", ""))
+            elif await self._send_card(task, state):
                 sent.append(task.get("id", ""))
         # 关门前已来不及：直接作废，别再补发一条“该去取快递了”。
         # 旧逻辑要等窗口过去 1 小时才置 expired，中间这段 tick 一跑就会把
@@ -539,6 +642,18 @@ class TaskEngine:
                     task["last_notify_at"] = now
                     self.store.save()
                     sent.append(task.get("id", ""))
+        # 自动排好期、还没告诉他"几点提醒"的那条：补一条回执，同一轮最多一条。
+        # 放在到点提醒之后：同一轮里两件事都到时，先说"该去取了"，别再说"已经排好了"。
+        fresh_planned = [t for t in self.store.tasks
+                         if t.get("status") == "planned"
+                         and not float(t.get("last_notify_at") or 0)]
+        if fresh_planned:
+            task = max(fresh_planned, key=lambda t: float(t.get("created_at", 0)))
+            text = self.format_planned(task, immediate=not task.get("remind_at"))
+            if await self._send(text):
+                task["last_notify_at"] = now
+                self.store.save()
+                sent.append(task.get("id", ""))
         # 窗口已过：标记过期，避免第二天继续提醒
         for task in self.store.tasks:
             if task.get("status") in ("planned", "reminded", "deferred"):
@@ -551,10 +666,10 @@ class TaskEngine:
     async def _send(self, text: str) -> bool:
         """发送一条主动消息。
 
-        这里原来把三种失败压成同一个 False，且不留任何痕迹：send_text 未注入、
-        抛异常、接口返回空。表现就是"该提醒的没提醒""她明明说了却没人收到"，
-        事后只能翻聊天记录才发现。主动消息是无人值守链路，丢了必须留证据。
-        """
+    抛异常、接口返回空。表现就是"该提醒的没提醒""她明明说了却没人收到"，
+    事后只能翻聊天记录才发现。主动消息是无人值守链路，丢了必须留证据。
+
+"""
         if not text:
             return False
         if not self.send_text:
@@ -584,26 +699,35 @@ class TaskEngine:
 
     def format_card(self, task: Dict[str, Any], state: Dict[str, Any] | None = None) -> str:
         ev = task.get("evidence") or {}
-        bits = [f"有一件要你点头的事：{task.get('title', '待办')}"]
-        if ev.get("place"):
-            bits.append(f"地点：{ev['place']}")
+        raw_title = str(task.get("title") or "").strip()
+        name = raw_title.replace("取快递：", "").strip()
+        if task.get("kind") == "express_pickup" and name:
+            head = f"{name}的快递到驿站了"
+        elif raw_title:
+            head = raw_title
+        else:
+            head = "有件快递到驿站了"
+        bits = [head]
         if ev.get("pickup"):
-            bits.append(f"取件码：{ev['pickup']}")
-        if ev.get("status"):
+            bits.append(f"取件码 {ev['pickup']}")
+        if ev.get("place"):
+            bits.append(f"在{ev['place']}")
+        if ev.get("status") and task.get("kind") != "express_pickup":
             bits.append(f"状态：{ev['status']}")
         # 短信原文只落档（source.raw）供追溯，不再贴进任务卡——避免把原始日志暴露到聊天里
-        bits.append(f"回「确认 {task.get('id', '')}」我就排时间；"
-                    f"回「忽略 {task.get('id', '')}」就不提醒。")
-        return "\n".join(bits)
+
+        tail = ("要我帮你挑个顺路的时间、到点提醒你去取吗？回「取吧」就行，"
+                "不取就说「不取了」。")
+        return "，".join(bits) + "\n" + tail
 
     def format_planned(self, task: Dict[str, Any], immediate: bool = False) -> str:
         reason = task.get("plan_reason") or "按当前时间安排"
         if immediate:
-            return (f"排好了：{task.get('title', '')}\n"
+            return (f"排好了：{_title_plain(task)}\n"
                     f"{reason}。现在去正好，我不再重复催你；"
-                    f"取完回「已取 {task.get('id', '')}」就归档。")
-        return (f"排好了：{task.get('title', '')}\n"
-                f"{reason}。到点我叫你；取完回「已取 {task.get('id', '')}」就归档。")
+                    f"取完回一句「取到了」我就归档。")
+        return (f"排好了：{_title_plain(task)}\n"
+                f"{reason}。到点我叫你；取完回一句「取到了」我就归档。")
 
     def format_reminder(self, task: Dict[str, Any],
                         state: Optional[Dict[str, Any]] = None) -> str:
@@ -611,10 +735,10 @@ class TaskEngine:
         prefix = self._mood_prefix(state)
         reason = task.get("plan_reason") or "现在出发比较顺路"
         ev = task.get("evidence") or {}
-        line = f"{prefix}该去取快递了：{task.get('title', '')}"
+        line = f"{prefix}该去取快递了：{_title_plain(task)}"
         if ev.get("pickup"):
             line += f"，取件码 {ev['pickup']}"
-        line += (f"。{reason}。取完回「已取 {task.get('id', '')}」，我就归档。")
+        line += f"。{reason}。取完回我一句「取到了」，我就归档。"
         return line
 
     def format_list(self) -> str:
@@ -625,7 +749,7 @@ class TaskEngine:
         for task in sorted(active, key=lambda t: float(t.get("created_at", 0)),
                            reverse=True)[:8]:
             label = STATUS_LABELS.get(str(task.get("status")), task.get("status"))
-            line = f"- {task.get('id')}｜{label}｜{task.get('title', '')}"
+            line = f"- {task.get('id')}｜{label}｜{_title_plain(task)}"
             if task.get("plan_reason"):
                 line += f"｜{task['plan_reason']}"
             lines.append(line)
@@ -637,9 +761,9 @@ class TaskEngine:
                       by: str = "owner") -> str:
         """口述补录：短信链路断了，鑫鑫说"顺丰到了，取件码 5-2-108"也能记一条。
 
-        2026-12-11 加。原来只有短信这一条入路，SmsForwarder 一断，
-        "未来管理"就彻底空着。这条是兜底：需要 AsyncIO 无关、纯本地。
-        """
+    "未来管理"就彻底空着。这条是兜底：需要 AsyncIO 无关、纯本地。
+
+"""
         text = str(text or "").strip()
         now = float(now or time.time())
         if not text:
@@ -654,8 +778,10 @@ class TaskEngine:
             if name in text:
                 carrier = name
                 break
-        m_place = re.search(r"(菜鸟驿站[^，,。；;\s]*|丰巢[^，,。；;\s]*)", text)
+        m_place = re.search(r"(菜鸟驿站[^，,。；;】\]\s]*|丰巢[^，,。；;】\]\s]*)", text)
         place = m_place.group(1) if m_place else ""
+        if place in ("菜鸟驿站", "丰巢"):
+            place = ""      # 只有牌子名、没有具体门店，就别当地点写进待办
         ref = "manual:" + hashlib.md5(text.encode("utf-8")).hexdigest()[:16]
         if ref in self._ingested:
             return "这条刚才已经记过了。"
@@ -681,45 +807,91 @@ class TaskEngine:
                 + (f" · 取件码 {pickup}" if pickup else "")
                 + "。要现在安排吗？")
 
+    def _pool_hint(self, pool: List[Dict[str, Any]]) -> str:
+        names = "、".join(_task_short(t) for t in pool[:3])
+        return names or ""
+
+    def _pick_task(self, norm: str, pool: List[Dict[str, Any]]) -> tuple:
+        """从一句人话里指认是哪条待办：取件码 > 承运商/驿站 > 只剩一条。
+
+    返回 (task, 反问的话)。指认不清时 task 为 None，反问一句人话，不猜。
+
+"""
+        if not pool:
+            return None, None
+        m = _PICKUP_TOKEN_RX.search(norm)
+        if m:
+            code = m.group(0)
+            for task in pool:
+                if str((task.get("evidence") or {}).get("pickup") or "") == code:
+                    return task, None
+            return None, (f"我这儿没记着取件码 {code} 这条。"
+                          f"现在有的是：{self._pool_hint(pool)}。")
+        hits: List[Dict[str, Any]] = []
+        for word in _CARRIER_WORDS:
+            if word not in norm:
+                continue
+            hits = [t for t in pool if word in json.dumps(t, ensure_ascii=False)]
+            if hits:
+                break
+        if len(hits) == 1:
+            return hits[0], None
+        if len(hits) > 1:
+            return None, (f"跟{norm}有关的我这儿有 {len(hits)} 条待办，"
+                          f"说个取件码吧：{self._pool_hint(pool)}。")
+        if len(pool) == 1:
+            return pool[0], None
+        return None, (f"现在有 {len(pool)} 条待办，你说的是哪个？"
+                      f"{self._pool_hint(pool)}。")
+
     def handle_text(self, text: str, now: Optional[float] = None,
                     by: str = "owner") -> Optional[str]:
-        """只认明确的整句回执：确认 / 已取 / 忽略 / 延后（可带任务编号）。
+        """回执：只认明确的意思，但用他自己的话说。
 
-        2026-12-14 移植自 fix/personality-tuning。旧实现用正则子串匹配，
-        “知道了/收到/可以/行”都算确认，鑫鑫随口一句“行”就被排成取件任务，
-        这是“回执误触发”的根。现在改成整句白名单，并且：
+    「取到了」「等会儿再去」这类人话；多条待办用取件码或承运商点名
+    （「圆通那个取吧」「3-4-2224 取了」），说不清就反问一句，不猜。
+    tk_ 编号仍兼容，只是不再出现在任何文案里。
 
-        - 只有一条待办时允许省略编号；
-        - 有多条待办时必须带 tk_xxxxxxxxxx，否则不猜、反问要编号；
-        - 消息里出现的其它内容一律不管，交回正常对话流程，不抢聊天。
-        """
-        parts = str(text or "").strip().rstrip("。！!？? ").split()
-        if not 1 <= len(parts) <= 2:
+"""
+        raw = str(text or "").strip()
+        if not raw:
             return None
-        action = TASK_REPLIES.get(parts[0])
-        if action is None:
+        # 问句不是在回报执："取了吗""什么时候取"不能被当成"已经取了"
+        if norm_end_q(raw):
+            return None
+        norm = _norm_text(raw)
+        tid = TASK_ID_RX.search(raw)
+        # 带编号的老写法更长，先认编号再卡长度；普通回执超过 14 字就是聊天，不抢
+        if not tid and (not norm or len(norm) > 14):
+            return None
+        if NEG_RX.search(norm):
+            action = "ignore"
+        elif DEFER_RX_NL.search(norm):
+            action = "defer"
+        elif DONE_RX_NL.search(norm):
+            action = "done"
+        elif OK_RX_NL.search(norm):
+            action = "confirm"
+        else:
             return None
         now = float(now or time.time())
         active = [t for t in self.store.tasks if t.get("status") in ACTIVE_STATUSES]
-        if len(parts) == 2:
-            if not TASK_ID_RX.fullmatch(parts[1]):
-                return None
-            task = self.store.find(parts[1])
+        if tid:
+            task = self.store.find(tid.group(0))
             if task is None:
-                return "找不到这个任务，请核对任务卡上的编号。"
+                return "没找到这条任务，可能已经清掉了。"
         else:
             if not active:
                 return None
-            if len(active) > 1:
-                return (f"现在有 {len(active)} 条待办，回复「{parts[0]} 任务编号」"
-                        f"指定哪一条，编号写在各自的任务卡上。")
-            task = active[0]
+            task, ask = self._pick_task(norm, active)
+            if task is None:
+                return ask
         status = task.get("status")
         if action == "confirm":
             if status in ("pending_confirm", "awaiting_confirm", "deferred", "expired"):
                 return self.plan(task, now, by)
             if status in ("planned", "reminded"):
-                return f"已经在计划里了：{task.get('title', '')}。到点我会提醒你。"
+                return f"已经在计划里了：{_title_plain(task)}。到点我叫你。"
             return f"这条现在是「{STATUS_LABELS.get(status, status)}」，不用再确认。"
         if status not in ACTIVE_STATUSES:
             return f"这条现在是「{STATUS_LABELS.get(status, status)}」，不用改了。"
@@ -739,9 +911,9 @@ class TaskEngine:
     def _resolve_tool_task(self, task_id: str) -> tuple:
         """LLM 工具用：优先按编号定位，只在"恰好一条待办"时才兜底猜最新一条。
 
-        2026-12-14：原来一律 latest_active()，多条待办时 LLM 说"取到了"会归档
-        错的那条。现在多条一律要求编号，不再替用户猜。
-        """
+    错的那条。现在多条一律要求编号，不再替用户猜。
+
+"""
         tid = str(task_id or "").strip()
         if tid:
             task = self.store.find(tid)

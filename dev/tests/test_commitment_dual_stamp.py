@@ -116,6 +116,7 @@ def test_pending_reminder_anchor_end(tmp_path):
 
 
 def test_render_due_text_keeps_range():
-    """due_text 的写法必须能把整段念出来（main._due_label 会原样用它）。"""
+    """due_text 的写法必须能把整段念出来（main._due_label 会原样用它）。
+"""
     txt = C.render_due_text(D29_14, D29_16, "minute")
     assert txt == "11-29 周日 14:00-16:00"

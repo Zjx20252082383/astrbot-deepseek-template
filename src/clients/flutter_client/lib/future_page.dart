@@ -144,16 +144,10 @@ class _FuturePageState extends State<FuturePage> {
   }
 
   Future<void> _saveCtx() async {
+    // 只留取件地点：下课时间按课表算、驿站开关门按短信里的原文算，
+    // 这些不再让人手填固定值（填了反而会排出编出来的出发时刻）。
     final body = <String, dynamic>{
-      'class_end': _ctxCtl['class_end']!.text.trim(),
-      'station_close': _ctxCtl['station_close']!.text.trim(),
-      'walk_minutes': _ctxCtl['walk_minutes']!.text.trim(),
       'pickup_location': _ctxCtl['pickup_location']!.text.trim(),
-      'remind_before_close_minutes': _ctxCtl['remind_before_close_minutes']!.text.trim(),
-      'quiet_hours': [
-        _ctxCtl['quiet_start']!.text.trim(),
-        _ctxCtl['quiet_end']!.text.trim(),
-      ],
     };
     setState(() => _savingCtx = true);
     try {
@@ -189,7 +183,7 @@ class _FuturePageState extends State<FuturePage> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
-      builder: (_) => _NewCronSheet(base: widget.base, session: session ?? ''),
+      builder: (_) => NewCronSheet(base: widget.base, session: session ?? ''),
     );
     if (created == true) {
       _snack('提醒已创建，到点她会主动发消息');
@@ -269,25 +263,14 @@ class _FuturePageState extends State<FuturePage> {
                   ],
                   trailing: '${_tasks.length} 条',
                 ),
-                sectionCard('调度配置  CONTEXT', [
-                  _ctxField('class_end', '下课时间 HH:MM'),
-                  _ctxField('station_close', '驿站关门 HH:MM'),
-                  _ctxField('walk_minutes', '步行分钟'),
+                sectionCard('取件地点  CONTEXT', [
                   _ctxField('pickup_location', '取件地点'),
-                  Row(
-                    children: [
-                      Expanded(child: _ctxField('quiet_start', '静默开始(时)')),
-                      const SizedBox(width: 10),
-                      Expanded(child: _ctxField('quiet_end', '静默结束(时)')),
-                    ],
-                  ),
-                  _ctxField('remind_before_close_minutes', '提前提醒(分)'),
                   const SizedBox(height: 4),
                   Row(
                     children: [
                       Expanded(
                         child: Text(
-                          '保存即写 task_context.json，运行中的任务引擎下一轮采用新值。',
+                          '出发时间不再手填：有课表按当天最后一节课下课算，没课就按关门时间往前推。',
                           style: TextStyle(fontSize: 11.5, height: 1.4, color: theme.hintColor),
                         ),
                       ),
@@ -387,16 +370,19 @@ class _FuturePageState extends State<FuturePage> {
 }
 
 /// 新建提醒：一次性给日期时间，周期给 cron 表达式。
-class _NewCronSheet extends StatefulWidget {
-  const _NewCronSheet({required this.base, required this.session});
+///
+/// 2026-12-18 起不挂在内部了：工具箱页复用它做「定时任务 → 新建提醒」，
+/// 所以类名去掉下划线，两个页面共用同一张表单，免得两套表单各自长歪。
+class NewCronSheet extends StatefulWidget {
+  const NewCronSheet({super.key, required this.base, required this.session});
   final String base;
   final String session;
 
   @override
-  State<_NewCronSheet> createState() => _NewCronSheetState();
+  State<NewCronSheet> createState() => NewCronSheetState();
 }
 
-class _NewCronSheetState extends State<_NewCronSheet> {
+class NewCronSheetState extends State<NewCronSheet> {
   final _name = TextEditingController();
   final _note = TextEditingController();
   final _cron = TextEditingController();

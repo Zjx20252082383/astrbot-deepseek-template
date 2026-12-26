@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """外部素材的落地规则（纯函数，不依赖 astrbot，可单独跑测试）。
 
-原来 titles 是整段上千字的文案（带 #话题、@、营销话术）直接落盘，答辩时
 等于把整条抖音原文存进了本地。现在的口径是"只取结构化特征与哈希"：
 
     1. 白名单字符：只留中文/字母/数字/基本标点，emoji、颜文字、URL、换行全砍；
@@ -27,7 +26,8 @@ _TITLE_BLACK = (
 
 
 def clean_title(raw: Any) -> str:
-    """把一条 DOM 标题洗成可判断的短句；洗不出来或命中黑名单返回空串。"""
+    """把一条 DOM 标题洗成可判断的短句；洗不出来或命中黑名单返回空串。
+"""
     s = str(raw or "")
     s = re.sub(r"https?://\S+", " ", s)
     s = re.sub(r"@\S+", " ", s)
@@ -43,7 +43,8 @@ def clean_title(raw: Any) -> str:
 
 
 def title_tags(*raws: Any) -> list:
-    """从原始文案里抽 #话题 词（也过白名单与黑名单），最多 5 个。"""
+    """从原始文案里抽 #话题 词（也过白名单与黑名单），最多 5 个。
+"""
     out, seen = [], set()
     for raw in raws:
         for m in _TAG_RAW.findall(str(raw or "")):
@@ -60,16 +61,17 @@ def title_tags(*raws: Any) -> list:
 
 
 def title_hash(text: str) -> str:
-    """标题指纹：sha1 前 12 位。同一条视频反复刷到，靠它去重。"""
+    """标题指纹：sha1 前 12 位。同一条视频反复刷到，靠它去重。
+"""
     return hashlib.sha1(str(text or "").encode("utf-8")).hexdigest()[:12]
 
 
 def item_tags(it: Any, limit: int = 5) -> list:
     """一条 material 里她能引用的语义线索。
 
-    新记录直接用 tags（已过白名单/黑名单）；12-11 之前的历史 items 存的是
     titles 原文，读的时候现场洗一遍——不为了兼容把原文再落地一次。
-    """
+
+"""
     if not isinstance(it, dict):
         return []
     tags = [str(x).strip() for x in (it.get("tags") or []) if str(x).strip()]
@@ -87,14 +89,30 @@ def item_tags(it: Any, limit: int = 5) -> list:
     return out
 
 
+def item_brief(it: Any, limit: int = 3) -> list:
+    """这一屏真正写在屏幕上的话（旧记录没有 briefs 就用 tags 顶）。
+
+    让她事后说得出"我看到的是《独处真好 作息自由…》"，而不是"我看到治愈"。
+
+"""
+    if not isinstance(it, dict):
+        return []
+    briefs = [str(x).strip() for x in (it.get("briefs") or []) if str(x).strip()]
+    if briefs:
+        return briefs[:limit]
+    return item_tags(it, limit)
+
+
 def item_hint(it: Any, limit: int = 5) -> str:
-    """把一条 material 压成一句能读的线索，如「模电、期末」；没有就空串。"""
-    tags = item_tags(it, limit)
+    """把一条 material 压成一句能读的线索，如「模电、期末」；没有就空串。
+"""
+    tags = item_brief(it, limit)
     return "、".join(tags) if tags else ""
 
 
 def screen_entry(sc: dict, now_ts: int) -> dict:
-    """把一次抓到的屏幕转成落盘结构：只留 id / hash / tags，不留原文。"""
+    """把一次抓到的屏幕转成落盘结构：只留 id / hash / tags，不留原文。
+"""
     look = (sc or {}).get("look") or {}
     raw_titles = [str(t) for t in ((sc or {}).get("titles") or [])][:12]
     hashes = []

@@ -1,27 +1,23 @@
-"""会话实例状态 z_s(s)（论文 6.9 第三分量；E 组的"近似分区"实现）。
+"""会话实例状态 z_s(s)。
 
 为什么用 sidecar 而不是改 mind_state.json：
-    6.14.3 明确 E 组优先以"按会话实例读写分片 + 检索门控"实现，不重建状态存储
-    格式。心智核 astrbot_plugin_shihai 的 MindState 是全局单份、被 guard /
-    dafeiyu / ai_cover 多方读取，改它的 schema 会连带改四个插件；因此在行为层
-    落一份 sidecar `session_state.json`，按会话实例分片，格式独立、可整文件回滚。
+    心智核 astrbot_plugin_shihai 的 MindState 是全局单份、被 guard / dafeiyu /
+    ai_cover 多方读取，改它的 schema 会连带改四个插件；因此在行为层落一份
+    sidecar `session_state.json`，按会话实例分片，格式独立、可整文件回滚。
 
 分片键：会话实例 s。私聊/群聊各自一条；owner 私聊按 origin 分（两个 umo 就是
-两个实例——这是现状，不是本模块要掩盖的东西）。
+两个实例）。
 
-更新规则（6.9 的 z_s ← π(z_p, z_r(o))，落到可执行形式）：
+更新规则（z_s ← π(z_p, z_r(o)) 的可执行形式）：
     每来一条该会话的消息：
-      1) 计数器：turns / v_sum / v_n / last_at / topic
-      2) e 取本体（mind_state.json）此刻的值作为投影，**不再在本模块积分**
-    会话空闲超过 IDLE_SEC 后，由 rollover() 交回关系层做一次 writeback（6.9 的
-    z_r ← writeback(z_s, session end)）。
+    1) 计数器：turns / v_sum / v_n / last_at / topic
+    2) e 取本体（mind_state.json）此刻的值作为投影，**本模块不积分**
+    会话空闲超过 IDLE_SEC 后，由 rollover 交回关系层做一次 writeback
+    （z_r ← writeback(z_s, session end)）。
 
-2026-11-20 收口说明（重要）：
-    原先这里自己跑一遍 τ 衰减 + 增益，与心智核的 ODE 各自积分、互不知情，
-    结果同一时刻 sad 一份 0.0054、一份 0.8205（差 150 倍）；过载判据读前者
-    判"平静"，工具读后者报"难过 82%"。根因不是公式错，是同一份公式被复制成
-    两份真相。现在本体唯一，本模块只负责"这个会话里发生过什么"。
-    GAIN_* 常量保留仅为兼容与文档，不再参与任何计算。
+    情绪数值只有本体一份。本模块若另跑一遍 τ 衰减与增益，就会与心智核的 ODE
+    各自积分、互不知情，同一时刻同一情绪出两个值：过载判据读一个判"平静"，
+    工具读另一个报"难过"。GAIN_* 常量仅为兼容与文档保留，不参与任何计算。
 """
 
 from __future__ import annotations
@@ -42,34 +38,30 @@ except Exception:  # noqa: BLE001 - 缺失时 fear/surprise 退化为不写入
     _aux_stimuli = None  # type: ignore
 
 DIMS = ("happy", "sad", "angry", "fear", "love", "surprise")
-# 与 astrbot_plugin_shihai/mind/emotion.py 的 DEFAULT_TAU 保持一致（论文 6.13.2 已引用）
+# 与 astrbot_plugin_shihai/mind/emotion.py 的 DEFAULT_TAU 保持一致
 TAU = {"happy": 6.0, "sad": 12.0, "angry": 2.0, "fear": 3.0,
        "love": 24.0, "surprise": 1.0}
 
-# 正向增益标定（2026-11-19 与负向同口径补齐）
 # 原值 0.35 / 0.15 是**未标定的工程先验**：一句 +0.8 的夸奖就推 happy += 0.28，
 # 而一句 -0.9 的推开只推 sad += 0.0158——正面单句量级是负面的 17 倍。后果是
 # 夸一句就满、骂一天才动，两个方向不可比。
 # 标定方法（与 GAIN_SAD 完全同构）：
-#   取人工标注 234 条里 v_gt>0 的 23 条，按 τ_happy=6h / τ_love=24h 衰减加权，
-#   得有效正向刺激 S_happy=5.7822、S_love=8.4745（原始总强度 +10.0）。
-#   令全天正向刺激把 happy 推到 0.45（"明显"档，可感但不饱和），
-#   则 GAIN_HAPPY = 0.45/5.7822 ≈ 0.0778；
-#   love 为长期底色，取其一次增量为 happy 的 0.4 倍：0.45/8.4745×0.4 ≈ 0.0212。
+# 取人工标注 234 条里 v_gt>0 的 23 条，按 τ_happy=6h / τ_love=24h 衰减加权，
+# 得有效正向刺激 S_happy=5.7822、S_love=8.4745（原始总强度 +10.0）。
+# 令全天正向刺激把 happy 推到 0.45（"明显"档，可感但不饱和），
+# 则 GAIN_HAPPY = 0.45/5.7822 ≈ 0.0778；
+# love 为长期底色，取其一次增量为 happy 的 0.4 倍：0.45/8.4745×0.4 ≈ 0.0212。
 # 校验：同口径回算负向，0.70/38.4285 = 0.01822，与在用 GAIN_SAD=0.0175 差 4%，
-#   说明两侧用的是同一条标定公式，可比。
+# 说明两侧用的是同一条标定公式，可比。
 GAIN_HAPPY = 0.0778
 GAIN_LOVE = 0.0212
 # fear / surprise 增益（工程先验，未标定）
-# 这两维的刺激量来自 relational.aux_stimuli()，与 valence 正交、不带正负号。
+# 这两维的刺激量来自 relational.aux_stimuli，与 valence 正交、不带正负号。
 # 现有标注集无独立 fear/surprise 标签，无法反推，故取"单句轻推、不主导"量级：
 # 一句明确的"万一你走了"只把 fear 推 0.7×0.06 ≈ 0.042，二十句才到"明显"档。
-# 论文中须标注为待标定项（与 GAIN_HAPPY/LOVE 已标定形成对照）。
+# 中须标注为待标定项（与 GAIN_HAPPY/LOVE 已标定形成对照）。
 GAIN_FEAR = 0.060
 GAIN_SURPRISE = 0.080
-# 负向增益标定（2026-11-19 白盒审计）
-# 原值 0.25：实测 2026-11-19 全天 234 条里词表只命中 9 条（漏检 87%），
-# 但 9 次命中就足以把 sad 顶到 0.9868（实测文件 0.9872），即"情绪二元化"：
 # 要么一动不动，要么瞬间饱和，中间没有可读的强度差异。
 # 标定方法：用人工标注的真值效价集（v_GT, 234 条）按 τ_sad=12h 衰减加权，
 # 得有效刺激总量 S_gt=38.4134；令全天真值刺激把 sad 推到 0.70 左右（不饱和），
@@ -79,11 +71,10 @@ GAIN_SAD = 0.0175
 GAIN_ANGRY = 0.0175
 IDLE_SEC = 2 * 3600      # 会话实例"结束"的判据（6.9 writeback 的触发条件）
 
-# 跨会话的"同一个我"（2026-11-13 补）：
 # 分片设计带来一个副作用——新会话的 e 从 0 起算，于是群里正高兴、私聊第一句却是
 # "情绪很平"。在外人看来就是换了个人，而她并没有演，是两个分片物理上不同。
 # 修法不是取消分片（那会让人跟 A 生气转头冲 B 发火），而是补一层全局底色：
-#   任何会话的刺激都同时写进 __global__，读分片时按 BLEND_GLOBAL 比例混合。
+# 任何会话的刺激都同时写进 __global__，读分片时按 BLEND_GLOBAL 比例混合。
 # 结果：跨会话有同一条情绪基线（行为一致），会话内仍保有自己的强度（不串场）。
 GLOBAL_KEY = "__global__"
 BLEND_GLOBAL = 0.55
@@ -97,7 +88,8 @@ def _clamp01(x: float) -> float:
 
 
 class SessionStore:
-    """按会话实例分片的 z_s；只保存情绪、轮次、效价与时间，不保存原文。"""
+    """按会话实例分片的 z_s；只保存情绪、轮次、效价与时间，不保存原文。
+"""
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -129,7 +121,7 @@ class SessionStore:
                     "first_at": float(v.get("first_at", 0.0) or 0.0),
                     "last_at": float(v.get("last_at", 0.0) or 0.0),
                     "topic": str(v.get("topic", "") or "")[:40],
-                    # e 的来源：core = 本体投影（2026-11-20 收口后），
+
                     # legacy = 旧口径（每轮独立积分的账本）。老文件读进来时
                     # 一律按 legacy，直到被下一次 touch 覆盖。
                     "e_source": str(v.get("e_source", "") or "legacy"),
@@ -148,29 +140,28 @@ class SessionStore:
         except OSError:
             pass
 
-    # ---------- 本体读取（2026-11-20 收口） ----------
-    #
-    # 为什么改：分片原先各算一条 e，用的是同一套 τ/GAIN，但两条曲线互相
-    # 不知道对方存在，结果 sad 一个是 0.0054、一个 0.8205（差 150 倍）。
-    # 同一天里，过载判据读本体判"平静"，工具读账本报"难过 82%"。
-    # 根因不是公式错，是同一份公式被复制成了两份真相。
-    # 收口后：本体唯一（mind/emotion.py 的 ODE），分片只记账
-    # （turns / v_sum / topic / last_at），e 由本体投影而来。
+
+    # 分片不自己积分情绪：同一份公式算两遍就会出两份真相，同一天里
+    # 过载判据读本体判"平静"、工具读账本报"难过"。
+    # 本体唯一（mind/emotion.py 的 ODE），分片只记账（turns / v_sum / topic /
+    # last_at），e 由本体投影而来。
 
     _CORE_CACHE: Dict[str, Any] = {"ts": 0.0, "e": {}}
 
     def _core_path(self) -> Optional[Path]:
         """推导 shihai/mind_state.json。当前路径是
-        <root>/data/plugin_data/<NAME>/memory_v2/session_state.json，
-        上溯三级得 plugin_data，再进 shihai。
-        """
+    <root>/data/plugin_data/<NAME>/memory_v2/session_state.json，
+    上溯三级得 plugin_data，再进 shihai。
+
+"""
         try:
             return self.path.parents[2] / "shihai" / "mind_state.json"
         except IndexError:
             return None
 
     def _read_core_e(self, ttl: float = 60.0) -> Dict[str, float]:
-        """读本体此刻的 e，带 60s 缓存（每轮都读盘没必要，本体按 tick 更新）。"""
+        """读本体此刻的 e，带 60s 缓存（每轮都读盘没必要，本体按 tick 更新）。
+"""
         now = time.time()
         if now - float(self._CORE_CACHE.get("ts") or 0.0) < ttl:
             cached = self._CORE_CACHE.get("e")
@@ -195,9 +186,10 @@ class SessionStore:
     def _project_e(self, now: Optional[float] = None) -> Dict[str, float]:
         """本体在此刻的投影。读不到本体就返回空，由调用方决定退路。
 
-        注意：mind_state 的 e 已经是"此刻"（心跳在推），这里**不再二次衰减**，
-        否则等于把同一条衰减乘两遍。
-        """
+    注意：mind_state 的 e 已经是"此刻"（心跳在推），这里**不再二次衰减**，
+    否则等于把同一条衰减乘两遍。
+
+"""
         return self._read_core_e()
 
     # ---------- 更新 ----------
@@ -216,9 +208,8 @@ class SessionStore:
                    "v_sum": 0.0, "v_n": 0, "first_at": now, "last_at": now,
                    "topic": ""}
             self.items[key] = row
-        # 1) 情绪：不再在分片里独立积分，取本体此刻的投影。
-        #    原先这里的 τ 衰减 + 四组增益是本体逻辑的副本，两份各自积分、
-        #    互不知情，才会出现 0.0054 与 0.8205 并存。收口后只认本体。
+        # 1) 情绪：分片不做独立积分，取本体此刻的投影；同一条衰减乘两遍就会
+        # 出现两个并存的情绪数值，判据与工具各读一个。
         proj = self._project_e(now)
         if proj:
             row["e"] = proj
@@ -243,13 +234,12 @@ class SessionStore:
         return row
 
     def _touch_global(self, now: Optional[float] = None) -> None:
-        """全局底色：从本体投影，不再单独积分。
+        """全局底色：从本体投影，不单独积分。
 
-        这一层存在的意义是"跨会话还是同一个人"——那个意义取决于 GLOBAL_KEY
-        在不在，而不取决于它的 e 独立演化。原先它自己又跑了一遍 τ/增益，
-        于是有了第三份情绪数值，也是两份真相里最隐蔽的一份。收口后它与各
-        分片同源，只留轮次与时间的记账。
-        """
+    这一层存在的意义是"跨会话还是同一个人"——它取决于 GLOBAL_KEY 在不在，
+    而不取决于它的 e 独立演化。与各分片同源，只留轮次与时间的记账。
+
+"""
         now = float(now or time.time())
         g = self.items.get(GLOBAL_KEY)
         if g is None:
@@ -267,11 +257,12 @@ class SessionStore:
     def effective(self, key: str, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
         """读侧视图：本体在读就用本体，读不到才退回旧口径。
 
-        旧口径是"0.55 全局底色 + 0.45 本会话强度"，两边各自再按 τ 衰减。
-        收口后 e 全部来自本体、且本体已经是"此刻"的值，再衰减一次就等于
-        把同一条衰减乘了两遍，所以 core 分支直接返回本体。
-        legacy 分支保留，是为了本体读不到时仍有话说，而不是让她突然失忆。
-        """
+    旧口径是"0.55 全局底色 + 0.45 本会话强度"，两边各自再按 τ 衰减。
+    收口后 e 全部来自本体、且本体已经是"此刻"的值，再衰减一次就等于
+    把同一条衰减乘了两遍，所以 core 分支直接返回本体。
+    legacy 分支保留，是为了本体读不到时仍有话说，而不是让她突然失忆。
+
+"""
         now = float(now or time.time())
         row = self.items.get(str(key or ""))
         g = self.items.get(GLOBAL_KEY)
@@ -313,7 +304,8 @@ class SessionStore:
     # ---------- 会话结束回写 ----------
     def rollover(self, now: Optional[float] = None,
                  idle: float = IDLE_SEC) -> List[Dict[str, Any]]:
-        """返回空闲超时的分片（供调用方 writeback 到关系层），并把它们归档。"""
+        """返回空闲超时的分片（供调用方 writeback 到关系层），并把它们归档。
+"""
         now = float(now or time.time())
         out: List[Dict[str, Any]] = []
         for key, row in list(self.items.items()):
@@ -340,14 +332,10 @@ class SessionStore:
                      ) -> List[Dict[str, Any]]:
         """其他会话最近发生过什么（记忆连贯性的最小载体）。
 
-        为什么要它：原话层按 origin 分桶，群里的原话在私聊里永远取不回来；
-        而"我 16:44 在群里跟他们聊过工程图学"这件事，本来就不该靠检索原话
-        才想起来。这里只交出场景层面的三要素——哪个会话、聊的什么、多久以前，
-        不含任何人际关系的原话。
+    使用边界：只应注入给鑫鑫自己的会话。鑫鑫是数据所有者；注入到别人的
+    会话里等于把别人群里的话泄露给第三人。
 
-        使用边界：只应注入给鑫鑫自己的会话。鑫鑫是数据所有者；注入到别人的
-        会话里等于把别人群里的话泄露给第三人。
-        """
+"""
         now = float(now or time.time())
         rows = []
         for key, row in self.items.items():
@@ -373,7 +361,8 @@ def _top_dim(row: Dict[str, Any]) -> tuple[str, float, float]:
     很低的——sad 常在 0.003、love 0.015 这个量级。旧的"强度 < 0.12 就算平"
     在这个量级下会把每一句都写成"情绪很平"。份额回答的是另一个问题：
     这几个都很小的时候，是谁在占主导。绝对值只用来挡"全接近 0 的噪声"。
-    """
+
+"""
     e = row.get("e") or {}
     if not e:
         return "calm", 0.0, 0.0
@@ -390,7 +379,8 @@ _DIM_WORD = {"happy": "轻快", "sad": "低落", "angry": "有点上火",
 
 
 def familiarity_word(r_o: Optional[float]) -> str:
-    """关系强度 → 定性词（6-21 的数值不进提示词，避免她报数字）。"""
+    """关系强度 → 定性词（6-21 的数值不进提示词，避免她报数字）。
+"""
     r = float(r_o or 0.0)
     if r < 0.30:
         return "基本不熟"
@@ -411,7 +401,8 @@ def session_block(row: Optional[Dict[str, Any]], r_o: Optional[float]) -> str:
     """非鑫鑫会话的自我状态块：只有"此刻的我"和"跟这个人多熟"，无鑫鑫任何内容。
 
     刻意不包含：z_p 的具体数值、G_active、fire_pending、last_decision、共享层记忆。
-    """
+
+"""
     if not row:
         return ""
     dim, strength, share = _top_dim(row)
@@ -430,12 +421,11 @@ def scene_recall_block(scenes: List[Dict[str, Any]]) -> str:
     """把你最近在别处经历过的场景补进上下文（记忆连贯性）。
 
     解决的是这一种断片：刚在群里聊完，切到私聊问"你记得吗"，
-    她说"没留下什么"。原话层按会话分桶取不回来，但"我玩过这件事"本身
-    应该记得——这里只给场景，不给别人的原话。
 
     措辞上刻意是"你刚在别的地方待过"，而不是"以下是检索结果"：
     前者是经历，后者是查库，两种提示词会让她的语气完全不同。
-    """
+
+"""
     if not scenes:
         return ""
     parts = []

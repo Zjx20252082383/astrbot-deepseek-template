@@ -66,7 +66,8 @@ END;
 
 
 def _bigrams(text: str) -> list[str]:
-    """字符二元组（含单字兜底），用于中文模糊匹配。"""
+    """字符二元组（含单字兜底），用于中文模糊匹配。
+"""
     t = "".join(str(text or "").split())
     if not t:
         return []
@@ -76,7 +77,8 @@ def _bigrams(text: str) -> list[str]:
 
 
 class TranscriptStore:
-    """逐字归档库的同步封装。"""
+    """逐字归档库的同步封装。
+"""
 
     def __init__(self, db_path: str | Path):
         self.db_path = str(db_path)
@@ -101,7 +103,8 @@ class TranscriptStore:
                sender_id: str | None = None, sender_name: str | None = None,
                group_id: str | None = None, kind: str = "text",
                msg_id: str | None = None, turn_id: str | None = None) -> int | None:
-        """插入一条逐字消息；带 msg_id 时按其去重，返回新行 id（重复返回 None）。"""
+        """插入一条逐字消息；带 msg_id 时按其去重，返回新行 id（重复返回 None）。
+"""
         body = str(content or "").strip()
         if not body:
             return None
@@ -162,10 +165,11 @@ class TranscriptStore:
                limit: int = 20) -> list[dict[str, Any]]:
         """取最近若干条原文（不按关键词），按时间正序返回。
 
-        用途是"刚才发生了什么"这一层背景：群里没 @ 我的时候，那些消息根本
-        不会进 LLM 上下文，等被叫到名字时前面的讨论已经断了。这里补的就是
-        那一段断层。
-        """
+    用途是"刚才发生了什么"这一层背景：群里没 @ 我的时候，那些消息根本
+    不会进 LLM 上下文，等被叫到名字时前面的讨论已经断了。这里补的就是
+    那一段断层。
+
+"""
         gids = [str(g) for g in (group_ids or []) if str(g)]
         sql = "SELECT * FROM transcript WHERE 1=1"
         args: list[Any] = []
@@ -192,10 +196,10 @@ class TranscriptStore:
     def group_ids_of_sender(self, sender_id: str) -> list[str]:
         """某个号在哪些群里发过言——直接读逐字归档，不看会话分片。
 
-        为什么不能只靠 session_state：分片只在这个会话"真的进过 LLM"时才建，
-        群里那些没被点名的成员根本没有分片键，按分片查会永远返回空
-        （11-13 Echo 私聊问"我们聊过什么"，就是因为这个整段空掉）。
-        """
+    为什么不能只靠 session_state：分片只在这个会话"真的进过 LLM"时才建，
+    群里那些没被点名的成员根本没有分片键，按分片查会永远返回空
+
+"""
         sid = str(sender_id or "").strip()
         if not sid:
             return []
@@ -224,14 +228,15 @@ class TranscriptStore:
                snippet: int = DEFAULT_SNIPPET) -> list[dict[str, Any]]:
         """按关键词检索逐字片段。
 
-        FTS5 与 LIKE 双通道合并去重：FTS5 负责分词命中，LIKE 负责中文整串
-        兜底；再按 origin / group_ids / since / role 过滤，按时间倒序返回。
+    FTS5 与 LIKE 双通道合并去重：FTS5 负责分词命中，LIKE 负责中文整串
+    兜底；再按 origin / group_ids / since / role 过滤，按时间倒序返回。
 
-        group_ids 是"同一个人待过的群"：群里每个发言人的 origin 都不同
-        （qq:GroupMessage:<发言人号>_<群号>），只按 origin 检索会把同一个群
-        里别人的话全部漏掉。传群号等于把范围放宽到"整个群"，但调用方要保证
-        命名空间不外泄（只对数据所有者开放）。
-        """
+    group_ids 是"同一个人待过的群"：群里每个发言人的 origin 都不同
+    （qq:GroupMessage:<发言人号>_<群号>），只按 origin 检索会把同一个群
+    里别人的话全部漏掉。传群号等于把范围放宽到"整个群"，但调用方要保证
+    命名空间不外泄（只对数据所有者开放）。
+
+"""
         kw = str(keyword or "").strip()
         if not kw:
             return []
@@ -254,8 +259,8 @@ class TranscriptStore:
             ids.update(int(r[0]) for r in rows)
             # 通道三：二元组兜底——整串零命中时才启用。
             # 起因：FTS5 默认的 unicode61 不切中文，MATCH 只能撞到整段 token
-            # （实测 LIKE '%自己%' 命中 117 条、MATCH '自己' 只命中 2 条），
-            # 于是长词少一个字就搜不到——她记错措辞时会得到"一句原话都没
+
+
             # 捞着"。这一步只在零命中时跑，避免短词把整个库都捞上来。
             if not ids:
                 terms = [t for t in _bigrams(kw) if len(t) >= 2][:3]
@@ -288,7 +293,7 @@ class TranscriptStore:
             elif origin:
                 # 会话定位按"类型 + 对方号"匹配，忽略平台前缀。
                 # 历史里同一段私聊的 origin 既有 napcat:… 又有 qq:…（换协议端后
-                # 前缀变了），精确匹配会让换端之前的所有原话都检索不到——
+
                 # 表现为"翻了一遍一句都没捞着"。
                 _o = str(origin)
                 _tail = _o.split(":", 1)[1] if ":" in _o else _o
@@ -318,7 +323,8 @@ class TranscriptStore:
     # -------------------- 迁移辅助 --------------------
 
     def append_many(self, items: Iterable[dict[str, Any]]) -> int:
-        """批量插入（迁移用），逐条复用 append 的去重逻辑，返回新增条数。"""
+        """批量插入（迁移用），逐条复用 append 的去重逻辑，返回新增条数。
+"""
         n = 0
         for it in items:
             if self.append(**it) is not None:

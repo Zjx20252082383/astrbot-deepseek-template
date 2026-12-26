@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
-"""识海审计看板生成器（2026-12-11）
-
-把 data/plugin_data/shihai 下的账本一次性摆成一张单页看板：
+"""把 data/plugin_data/shihai 下的账本一次性摆成一张单页看板：
 念头流（LLM 每次的输入与输出、全部结局）、开口漏斗、日常格栅、题材热力、
 SNF 双栏、三本账对账、Q 表归因。
 
 不联网、不依赖图表库：打开就是本地文件，数据一条都不出去。
 
 用法（仓库根目录）：
-  python ops\\audit_board.py                 # 生成 docs\\审计看板.html
-  python ops\\audit_board.py --open          # 生成并直接打开
-  python ops\\audit_board.py --out 别处.html
+    python ops\\audit_board.py # 生成 docs\\审计看板.html
+    python ops\\audit_board.py --open # 生成并直接打开
+    python ops\\audit_board.py --out 别处.html
 """
 from __future__ import annotations
 
@@ -22,7 +20,10 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 
-sys.stdout.reconfigure(encoding="utf-8")
+# 控制台用 pythonw 跑（server 无窗口），那时 sys.stdout 是 None，
+# 直接 .reconfigure 会抛 'NoneType' object has no attribute 'reconfigure'，
+if sys.stdout is not None:
+    sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data", "plugin_data", "shihai")
@@ -541,7 +542,8 @@ kpis();thoughts();funnel();grid();heat();snf();recon();qtab();
 
 
 def build_payload(compact: bool = False) -> dict:
-    """一次把所有账本聚成看板数据。compact=True 给手机端：砍条数、裁长文。"""
+    """一次把所有账本聚成看板数据。compact=True 给手机端：砍条数、裁长文。
+"""
     thoughts = build_thoughts()
     funnel_d = build_funnel()
     recon = build_recon()

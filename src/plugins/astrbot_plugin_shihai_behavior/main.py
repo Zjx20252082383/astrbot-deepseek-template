@@ -1,15 +1,14 @@
-"""识海行为与适配总成（astrbot_plugin_shihai_behavior）——论文 §5.9/§12/§13.1。
+"""识海行为与适配总成（astrbot_plugin_shihai_behavior）——//。
 
 分层契约（数据目录 data/plugin_data/shihai/，契约目录名不随插件改名变化）：
-  读  mind_state.json   ← 核心 astrbot_plugin_shihai（z(t) 快照 + fire_pending）
-  写  shihai_fired.json → 核心（主动消息发送回执，核心下一 tick 消费）
+    读 mind_state.json ← 核心 astrbot_plugin_shihai（z(t) 快照 + fire_pending）
+    写 shihai_fired.json → 核心（主动消息发送回执，核心下一 tick 消费）
 
 本插件 = 识海行为与适配的统一出口：
-  · 行为模块：涌现行为空间（behaviors.json）+ 策略π + 意图包出口 + 主动执行
-  · 工具箱套件：告状/传话/余额/语音听说唱/QQ动作/短记忆/控制台（suite.py）
-  · RVC 翻唱（cover.py，love/happy 阈值驱动）
-  · 平台适配核心：戳一戳/查资料/mface 补丁/心境工具（dafeiyu_core.py）
-  · 画图（draw.py，通义万相）
+    · 行为模块：涌现行为空间（behaviors.json）+ 策略π + 意图包出口 + 主动执行
+    · 工具箱套件：告状/传话/余额/语音听说唱/QQ动作/短记忆/控制台（suite.py）
+    · RVC 翻唱（cover.py，love/happy 阈值驱动）
+    · 画图（draw.py，通义万相）
 
 涌现接口：behaviors.json 每个行为声明触发条件（情绪/目标阈值、锚点类型），
 行为由动力学状态自然涌现；增删行为改文件或调 behavior_tune，无需改代码。
@@ -32,7 +31,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from astrbot.api import AstrBotConfig, logger
@@ -65,11 +64,14 @@ from .modules import will as will_mod
 from .modules import self_book as book_mod
 from .modules import self_drive as selfdrive_mod
 from .modules import novelty as novelty_mod
+from .modules import topic_seed as topic_mod
 from .modules import asr as asr_mod
 from .modules import agenda_check as agenda_mod
 from .modules import context_builder as ctx_builder
 from .modules import app_push as app_push_mod
 from .modules import reconnect_greet as reconnect_mod
+from .modules import phone_claims as phone_mod
+from .modules import draw_truth as drawtruth_mod
 from .modules.toolbox import _SelfBotEvent
 from .suite import ToolboxSuiteBase
 
@@ -92,7 +94,6 @@ _FOCUS_PRONOUNS = ("她", "他", "它")
 _FOCUS_TTL = 6 * 3600  # 6 小时内的指代还算"最近说的那个人"
 
 
-
 def _as_bool(v: Any, default: bool) -> bool:
     if isinstance(v, bool):
         return v
@@ -104,7 +105,6 @@ def _as_bool(v: Any, default: bool) -> bool:
 _TONE_TAG_RE = re.compile(r"【语气[：:][^】]*】")
 _STAGE_LINE_RE = re.compile(r"(?m)^\s*【[^】\n]{0,16}】\s*$")
 # 替对方写台词：「用户：对，这个真。」这种做法她在演两人对话（剧本写法），
-# 观众会以为你真的说过这句。2026-11-15 实测历史里有 2 条 assistant 存了这个样本，
 # 她下一轮读到就继续照着写，形成自我强化 —— 所以在出口就整行删掉。
 _USER_DIALOGUE_RE = re.compile(r"(?m)^\s*用户[：:][^\n]*$")
 
@@ -112,28 +112,26 @@ _USER_DIALOGUE_RE = re.compile(r"(?m)^\s*用户[：:][^\n]*$")
 # 下一轮再读一遍就是纯浪费——它只对生成它的那一轮有用。裁剪历史时按这个标记截断。
 _TIME_INJECT_RE = re.compile(r"\n[（(]现在是[^\n]*[）)][\s\S]*$")
 
-# [time-anchor2] 2026-11-21 鑫鑫反馈"有时间戳，但她先记得的是事，真追问下去能
-# 分清时间"——证据在了，只是没被打到前台。两处原因：
-#   1) 戳挂在消息末尾，模型读完正文才看到时间，优先级等于零；
-#   2) assistant（她自己的话）完全没有戳，她"记得自己说过"却不知道哪天说的。
-# 所以历史里每条消息统一在**开头**带一个〔月-日 时:分〕：user 的戳是从注入点搬来的，
-# assistant 的戳是用前一条 user 的戳补齐的。补完一字不改（不重算相对时间），
-# 历史前缀稳定，DeepSeek 前缀缓存照样命中。
+# 时间戳不能挂在消息末尾：模型读完正文才看到时间，优先级等于零。
+# 历史里每条消息统一在**开头**带一个〔月-日 时:分〕：user 的戳从注入点搬来，
+# assistant 的戳用前一条 user 的戳补齐——不补的话她"记得自己说过"却不知道哪天说的。
+# 补完一字不改（不重算相对时间），历史前缀稳定，DeepSeek 前缀缓存照样命中。
 _STAMP_HEAD_RE = re.compile(r"^〔(\d{2}-\d{2} \d{2}:\d{2})〕")
 _STAMP_TAIL_RE = re.compile(r"\n〔(\d{2}-\d{2} \d{2}:\d{2})〕\s*$")
 
 
-# SBP_D5：场景注册表与纯函数模块（第 5/7/8 章）
+# 场景注册表与纯函数模块
 from .scene_registry import (load_registry, new_registry, render_label,  # noqa: E402
                                render_list as sbp_render_list, resolve as sbp_resolve)
 from .audience_gate import gate as sbp_gate  # noqa: E402
 
-# GROUP_MSG_V6：群目标只认十位群号。
+# GROUP_群目标只认十位群号。
 # 教训：工具参数叫"场景1/2/3"，群名又叫「软创赛实验场景1/2/3」——两套编号同形不同义。
 # 她 12:52 被要求去"家人群"，填的是 '场景1'，因为"1"在她脑子里就是第一个群。
 # 只要还允许填"场景2"这种说法就必然再撞。所以编号匹配和群名匹配全部删掉。
 def resolve_group_target(raw, whitelist, names=None):
-    """接受群名原文或群号。返回 (gid, 错误文案)。GROUP_MSG_V7"""
+    """接受群名原文或群号。返回 (gid, 错误文案)。GROUP_MSG_V7
+"""
     s = re.sub(r"\s+", "", str(raw or ""))
     known = dict(names or {})
     table = {gid: (known.get(gid) or wname) for gid, wname in (whitelist or {}).items()}
@@ -152,7 +150,8 @@ def _with_stamp(text: str, stamp: str = "") -> tuple:
     """把〔mm-dd hh:mm〕摆到消息开头，返回（新文本, 该条的戳）。
 
     幂等：已经以戳开头的原样返回；末尾的戳只搬一次；都没有才用传入的 stamp 补。
-    """
+
+"""
     s = str(text or "")
     if not s:
         return s, ""
@@ -168,7 +167,6 @@ def _with_stamp(text: str, stamp: str = "") -> tuple:
 
 # AstrBot 每轮往消息尾部注 <system_reminder>Current datetime: …</system_reminder>。
 # 这是纯机器时间戳，对模型没有任何信息价值，但框架会把它随消息一起写进历史，
-# 于是每轮都要为前面几十条旧时间戳重新付费。实测 50 条历史里累积到 700~800 字符。
 # 只在这种「剥完还剩内容」的情况下才替换，避免整条消息被清空导致上游 400。
 _SYSREMIND_RE = re.compile(r"<system_reminder>[\s\S]*?</system_reminder>")
 
@@ -182,7 +180,8 @@ _DIARY_KEEP = 120
 
 
 def _shrink_machine_ctx(text: str) -> tuple[str, int]:
-    """压掉历史里对模型没有信息价值的机器账，返回（新文本, 省下的字符数）。"""
+    """压掉历史里对模型没有信息价值的机器账，返回（新文本, 省下的字符数）。
+"""
     saved = 0
     t = text
     if _IMG_PATH_RE.match(t):
@@ -198,11 +197,7 @@ def _shrink_machine_ctx(text: str) -> tuple[str, int]:
 MAX_BUBBLES = 6
 BUBBLE_HARD_CHARS = 220
 
-# 历史窗口：改成「阶梯窗口」，不是每轮滑动。
-#
-# 2026-11-21 凌晨改（踩坑 #20261121-01）：原来 CTX_MAX_MSGS=50 且每轮 `_ctxs[-50:]`，
 # 一旦条数卡在 50 附近，每轮都要从头部滚掉 1 条 —— messages 的第一条每轮都变，
-# DeepSeek 前缀缓存从历史开头就断，命中封顶在 system+tools（实测 4608/7571=60.9%），
 # 再往上加多少工具固定都白费。
 # 现在：上限 120 条，只有超了才一次性砍到 80 条。120→80 之间完全不截，
 # messages 只往后追加，前缀能一路命中；只在跨过 120 的那一轮付一次全 miss。
@@ -217,7 +212,8 @@ def strip_stage_directives(text: str) -> str:
     为什么要剥干净而不能只靠 auto_voice：标注一旦进 assistant 历史，她下一轮
     读到自己"说话都带格式"，就越写越多 —— 既出戏（观众看见导演讲戏），
     又白烧 token（每条历史都要在后续每轮重复计费）。
-    """
+
+"""
     s = str(text or "")
     if not s:
         return s
@@ -249,7 +245,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
         # —— RVC 翻唱模块（数据目录常量不变，历史产物/缓存零迁移）—— #
         self.setup_cover(self.config)
-        # —— 平台适配核心（mface 补丁 + 市场缓存）—— #
+
         self.setup_dafeiyu_core(context)
         # —— 画图模块（输出目录常量不变）—— #
         self.setup_draw()
@@ -259,17 +255,26 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         data_dir.mkdir(parents=True, exist_ok=True)
         self.state_path = str(data_dir / "mind_state.json")
         self.fired_path = str(data_dir / "shihai_fired.json")
-        # 反重复 / 外部素材池 / 承诺一致（2026-12-11）：治"画过橘猫就天天橘猫、
+
         # 唱过晴天就次次晴天、说好的事临场又换"。这些毛病同源——_generate 的
         # 原料只有她自己的历史对话，没有新料，也没有"别重复上次"的约束。
         self._novelty = novelty_mod.Novelty(
             data_dir, plugin_dir=Path(__file__).parent)
-        # SNF 对账样本（2026-12-11 鑫鑫定口径）：不只主动开口，画画/说说/唱歌/
-        # 抖音念头这些自主产出全算。每产出一条就记一行：系统当时给她的来由、
+
+        # 可以是她这一段的感受、刷的抖音、感兴趣的事，但也别太空太假」）。
+
+        # 给了自由又没给料，模型就顺手续编一段没发生过的事。这里把盘上真有的四类
+        # 素材（刷到的视频 / 她自己写的 / 本子上想做的 / 今天真发生的）摆给她挑，
+        # 生成后再核对这句话到底落到了哪一条上——落不住的按空话拦掉。
+        self._topic = topic_mod.TopicSeed(
+            data_dir, book_fn=lambda: book_mod.open_rows())
+        self._topic.events_fn = self._today_events
+
+
         # 她自己最后说出去的话。分数不在这里自动算——两边放一起，事后人工或
         # 另跑模型评，免得自己给自己打分。
         self.snf_path = str(data_dir / "snf_samples.jsonl")
-        # 审计流：每轮一行（输入侧快照 + 最终文本）。不带这行，"她说的话符合当时状态吗"
+
         # 事后无法核 —— 意图包档位、注入的记忆条目、开口理由当轮就没了，只剩一句话。
         self.audit_path = str(data_dir / "shihai_audit.jsonl")
         self.registry_path = str(Path(__file__).parent / "behaviors.json")
@@ -296,7 +301,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         self.platform_id = str(self.config.get("platform_id", "qq"))
         self.bot_qid = str(self.config.get("bot_qid", ""))
         self.sender = ProactiveSender(context, self.owner_qid, self.platform_id)
-        # 通道登记（2026-12-09）：主通道网页聊天，QQ 退为附加渠道。
+
         # 主动消息不再固定发 QQ —— 谁从哪个端口说话，就记哪个端口的会话，
         # 攒满念头时优先发回主通道。登记文件 channels.json 只记 umo，不记内容。
         self.channels = channels_mod.ChannelRegistry(
@@ -305,7 +310,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             owner_qid=self.owner_qid)
         self.sender.target_resolver = self.channels.primary_target
         # 课表实例先建：快递待办的"几点下课去取"要算今天的最后一节课
-        # （2026-12-11 起不再读 task_context.json 里那个写死的 16:45）
+
         self._schedule = ScheduleStore(
             json_path=Path(__file__).parent / "schedule.json",
             fired_path=data_dir / "schedule_fired.json",
@@ -319,7 +324,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         # 见 modules/self_drive.py 顶部的三道闸说明；账本 self_ledger.jsonl。
         self._selfdrive = selfdrive_mod.SelfDrive(self, data_dir)
 
-        # 意愿格（2026-12-01）：那格只由她填，代码只读不写；每次填格都追加留痕。
+
         # 启动时跑一次静态守卫——全仓只允许 modules/will.py 写 will_state.json，
         # 发现第二个写入方就记日志（不改别人的代码，但要看得见）。
         try:
@@ -331,8 +336,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         except Exception as e:  # noqa: BLE001 - 守卫失败不许拦启动
             logger.debug(f"[will] 唯一写入方检查失败: {type(e).__name__} {e}")
 
-        # §12.5 提示词瘦身：指令只留"情绪一句、记忆引用一句、时间纪律一句、边界一句"。
-        # 旧版 430 字/轮 → 新版约 160 字/轮；长解释交给意图包本身的时间标签与语料。
+        # 提示词瘦身：指令只留"情绪一句、记忆引用一句、时间纪律一句、边界一句"。
+
         self.intent_instruction_passive = str(self.config.get(
             "intent_instruction_passive",
             "（下面是内核附给你的意图包，仅你可见。）回复时：语气贴合「此刻情绪」；「记得的事/最近聊过」是你亲历的"
@@ -372,17 +377,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def initialize(self):
         await super().initialize()  # 套件：用量定时任务 + 主动说说任务
         # 主动开口的两条腿：说出去的话要能归档、说话前要能看到刚才在聊什么。
-        # 缺任一条就会出 2026-11-19 那种事故——她突然说"心里痒痒想发条抖音"，
+
         # 跟正在聊的事毫无关系，而且事后自己也记不得说过。
         try:
             self.sender.archiver = self._archive_proactive
             self.sender.recent_reader = self._recent_dialog
-        except Exception as e:  # noqa: BLE001 - 挂不上就退化成原来的行为
+        except Exception as e:
             logger.warning(f"[识海行为] 主动发送回调挂载失败: {type(e).__name__} {e}")
         self._watcher_task = asyncio.create_task(self._watch_loop())
         asyncio.create_task(self._purge_stale_future_tasks())
         # 抖音评论自动巡逻：自己看评论、自己回（发布仍要鑫鑫的口令/验证码）
-        # bg_provider_id（2026-11-20）：回评论是事后补的活，用不思考的 provider 副本，
+
         # 省下的正是 reasoning 那 81% 的输出。配空=走会话模型。
         _bg_pid = self.cfg("toolbox", "bg_provider_id", "") or ""
         try:
@@ -394,7 +399,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             self._patrol.start()
         except Exception as e:  # noqa: BLE001 - 巡逻起不来不能拖垮插件
             logger.warning(f"[识海行为] 评论巡逻启动失败: {type(e).__name__} {e}")
-        # 抖音定时刷（2026-11-19）：每天两次只读推荐页，把看到的东西留下来。
+
         # 和 patrol 不冲突：它没有任何对外动作，只调 feed。
         try:
             self._watch = watch_mod.DouyinWatch(
@@ -411,11 +416,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         # 的 on_astrbot_loaded）。第一版只在 init 跑，那时 shihai_phone、web_searcher
         # 还没注册，名单里的 phone_control / web_search* 就被误报成"不存在"。
         self._tool_gateway_selfcheck("启动")
-        # 本地 ASR 预热：small 模型约 500MB，CPU 冷加载实测 44 秒。放到后台线程里
+
         # 提前加载，别等第一条语音进来才现拉，那一下会把整条回复卡到 40 秒开外。
-        #
+
         # 用独立 daemon 线程而不是 asyncio.to_thread：后者走的是默认线程池，
-        # 启动阶段会被别的任务占着，实测排了 17 分钟才轮到（14:51 排队、
+
         # 15:08 才就绪），等于没预热。自己开线程，开机就抢 CPU 干活。
         try:
             import threading
@@ -462,9 +467,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def _purge_stale_future_tasks(self):
         """启动后等 cron_manager 就绪，自动删除错过执行、已过期的一次性任务。
 
-        正常触发的一次性任务框架会自行删除；这里兜底“到点没跑成（misfire）”而残留
-        在库里的 run_once 任务（比如当时 AstrBot 没开），避免它们一直挂着。
-        """
+    正常触发的一次性任务框架会自行删除；这里兜底“到点没跑成（misfire）”而残留
+
+"""
         mgr = getattr(self.context, "cron_manager", None)
         if mgr is None:
             return
@@ -501,7 +506,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                         len(removed), "、".join(removed))
 
     def _job_run_at(self, job):
-        """从一次性任务取计划执行时间（payload.run_at 优先，其次 cron 字段）。"""
+        """从一次性任务取计划执行时间（payload.run_at 优先，其次 cron 字段）。
+"""
         raw = job.payload.get("run_at") if isinstance(job.payload, dict) else None
         raw = raw or job.cron_expression
         if not raw:
@@ -514,7 +520,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     # ---------- 核心快照读取（直连 facade，文件兜底） ----------
 
     def _persona_block(self) -> str:
-        """给所有自主出口共用的人格底座，避免每个生成路径各写一套“你是谁”。"""
+        """给所有自主出口共用的人格底座，避免每个生成路径各写一套“你是谁”。
+"""
         hint = ""
         try:
             persona = self.config.get("persona") or {}
@@ -526,7 +533,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         return base + (f"\n{hint}" if hint else "")
 
     def _available_needs(self) -> set[str]:
-        """本刻真正能执行的出口。行为层只在这里面挑，避免选中了却跑不动。"""
+        """本刻真正能执行的出口。行为层只在这里面挑，避免选中了却跑不动。
+"""
         caps: set[str] = set()
         # dafeiyu 出口（发表情包/写日记/改签名）的工具都在本插件内，
         # 不依赖外部服务，恒可用——否则行为层永远判“不可用”
@@ -557,13 +565,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _restore_action_history(self, data_dir: Path):
         """重启后从行为日志恢复"每个出口上次出场是什么时候"。
 
-        _action_last_at 原来只活在内存里，进程一退就清空——重启后所有出口都被
-        当成"从来没出场过"，冷落补偿对谁都是同一档，等于没有区分度，phi 最高的
-        那个出口直接通吃。日志里本来就有 send 事件的 action 与 ts，恢复成本极低。
+    当成"从来没出场过"，冷落补偿对谁都是同一档，等于没有区分度，phi 最高的
+    那个出口直接通吃。日志里本来就有 send 事件的 action 与 ts，恢复成本极低。
 
-        窗口取"最近 72 小时"与"最近 2000 条"的交集（日志被截断时以条数为准），
-        只取 send 事件，不取 evolve；时间反着走的记录（时钟回拨）直接丢弃。
-        """
+    窗口取"最近 72 小时"与"最近 2000 条"的交集（日志被截断时以条数为准），
+    只取 send 事件，不取 evolve；时间反着走的记录（时钟回拨）直接丢弃。
+
+"""
         log_path = Path(data_dir) / "evolution_log.jsonl"
         now = time.time()
         floor = now - 72 * 3600.0
@@ -593,7 +601,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 self._action_last_at[aid] = at
 
     def _select_action(self, state: Dict[str, Any], anchors: list):
-        """选行为：优先避开刚用过的出口，实在没有才回退到全量候选。"""
+        """选行为：优先避开刚用过的出口，实在没有才回退到全量候选。
+"""
         now = time.time()
         self._boot_rounds += 1
         phi_warm = min(1.0, max(0.0, (self._boot_rounds - 1) / float(self.boot_warm_rounds)))
@@ -602,7 +611,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         usable = [b for b in self.behaviors
                   if now - self._action_last_at.get(str(b.get("id", "")), 0.0)
                   >= int(b.get("cooldown", self.action_cooldown))]
-        # 冷落加成：Q 表越赢越赢，会把别的出口饿死（实测 10 天里承诺跟进占
+
         # 67%，五条行为一次没露面）。12 小时没出场的行为每小时补 0.02，封顶
         # 0.8 —— 够把长期冷门的行为拉回竞争线（phi+Q 的天然差距约 0.3~0.5），
         # 但补不满，不会硬塞；一旦出场就回落，机会重新让给别人。
@@ -666,7 +675,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     # 老写法 getattr(star, "engine") 恒为 None，于是永远回落到读
                     # mind_state.json —— 那个文件里没有 g_active / recent_talks，
                     # 结果"记得的事"766 轮全是"无"。这里先取插件实例，再取 engine，
-                    # 旧版/直接挂在元数据上的实现兜底兼容。
+
                     inst = getattr(star, "star_cls", None)
                     engine = getattr(inst, "engine", None) if inst is not None else None
                     if engine is None:
@@ -684,16 +693,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _decision_block(self, state: Dict[str, Any]) -> str:
         """把上一次主动开口的决定档案渲染成提示词段落。
 
-        这段的作用是让"我"知道那条消息是"我"发的、为什么发——而不是从
-        聊天记录里事后推断。信息全部来自 Core-Mind 落档的 last_decision
-        （决定档案在行动前写入，行动后随回执更新）。
-        """
+    这段的作用是让"我"知道那条消息是"我"发的、为什么发——而不是从
+    聊天记录里事后推断。信息全部来自 Core-Mind 落档的 last_decision
+    （决定档案在行动前写入，行动后随回执更新）。
+
+"""
         ld = state.get("last_decision") or {}
         if not ld:
             return ""
         try:
             ts = float(ld.get("ts", 0) or 0)
-            # §12.5：超过 72h 的决策档案不再每轮注入（省 Token），
+            # 超过 72h 的决策档案不再每轮注入（省 Token），
             # 连续性由会话历史与记忆层承接；新档案由下次主动开口刷新。
             if ts and time.time() - ts > 72 * 3600:
                 return ""
@@ -710,11 +720,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _snf_note(self, action: str, said: str, pending, anchor=None) -> None:
         """记一条自我叙述对账样本（只把两边并排放，不给自己打分）。
 
-        SNF 口径 2026-12-11 由鑫鑫拍定：动作范围是**所有自主产出**（主动开口、
-        画画、发说说、唱歌、抖音念头），不只 proactive。判定留给人事后做，
-        所以这里同时写：系统当时给她的来由（self_view / why）、那次的锚点、
-        以及她真正说出去的文本。
-        """
+    画画、发说说、唱歌、抖音念头），不只 proactive。判定留给人事后做，
+    以及她真正说出去的文本。
+
+"""
         try:
             p = pending or {}
             row = {"ts": int(time.time()),
@@ -737,12 +746,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @staticmethod
     def _plain_user_text(text: str) -> str:
-        """去掉框架追加的时间提示，只保留用户原话用于去重。
+        """不能按 '<system_reminder>' 切半拿前半段：识海自己也会往 user 消息
+    最前面拼一段 <system_reminder>（身份锚点等本轮强制规则），开头就切
+    会直接切出空串，消息去重随之失效、同一句话被反复记进图谱。所以整体剥离。
 
-        不能按 '<system_reminder>' 切半拿前半段：识海自己也会往 user 消息
-        最前面拼一段 <system_reminder>（身份锚点等本轮强制规则），开头就切
-        会直接切出空串，消息去重随之失效、同一句话被反复记进图谱。所以整体剥离。
-        """
+"""
         s = _SYSREMIND_RE.sub("", str(text or ""))
         # 未闭合残段（框架只写了半个标签，或历史被裁剪过）：只摘掉标签本身，
         # 不能连后面的正文一起吞——那样会得到空串，去重直接失效。
@@ -753,13 +761,15 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @staticmethod
     def _norm_line(text: str) -> str:
-        """比较用的归一化：去掉句首【语气】标注、空白和常见标点。"""
+        """比较用的归一化：去掉句首【语气】标注、空白和常见标点。
+"""
         t = re.sub(r"^\s*【[^】]*】", "", str(text or ""))
         t = re.sub(r"[\s，。！？、,.!?：:；;“”\"'（）()…—\-]+", "", t)
         return t
 
     def _lines_alike(self, a: str, b: str) -> bool:
-        """两句是否"已经是同一条"：4 字片段重叠 ≥0.6 就算重复。"""
+        """两句是否"已经是同一条"：4 字片段重叠 ≥0.6 就算重复。
+"""
         if not a or not b:
             return False
         if a == b:
@@ -772,7 +782,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @staticmethod
     def _result_text(event: AstrMessageEvent) -> str:
-        """取出这一次真正发出去的文字（Record 等非文本组件跳过）。"""
+        """取出这一次真正发出去的文字（Record 等非文本组件跳过）。
+"""
         result = event.get_result()
         chain = getattr(result, "chain", None) if result is not None else None
         if not chain:
@@ -790,10 +801,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                               dedupe_tail: int = 4) -> bool:
         """把一条消息补进当前会话历史（不新建会话、不换 conversation_id）。
 
-        框架只在请求正常走完时写回历史；被 cancel 的那轮、以及被替换成语音
-        的那轮（chain 里已经没有 Plain 文本）都不会留下 assistant 记录。
-        于是"她说过的话"在下一轮就不存在——表现就是「这句我不记得自己说过」。
-        """
+    框架只在请求正常走完时写回历史；被 cancel 的那轮、以及被替换成语音
+    的那轮（chain 里已经没有 Plain 文本）都不会留下 assistant 记录。
+    于是"她说过的话"在下一轮就不存在——表现就是「这句我不记得自己说过」。
+
+"""
         try:
             body = str(text or "").strip()
             if not body:
@@ -832,13 +844,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def _remember_self_line(self, key: str, text: str, tag: str = "语音") -> None:
         """把"她自己发出去的那句话"记成 assistant 轮。
 
-        语音出口会把整条 chain 换成 Record，框架因此什么都没存下来；
-        下一轮她只能看到自己"发了条语音"，不知道说的是什么，就会答
-        「这句我不记得自己说过」。发送成功后立刻补一条历史即可闭合。
-        """
+    语音出口会把整条 chain 换成 Record，框架因此什么都没存下来；
+    下一轮她只能看到自己"发了条语音"，不知道说的是什么，就会答
+    「这句我不记得自己说过」。发送成功后立刻补一条历史即可闭合。
+"""
         from .dafeiyu_core import sanitize_meta_lines
         # 落库的是她真正说出去的那句：时间戳/括号独白必须在这里再剥一次，
-        # 否则下一轮上下文里又出现「〔11-21 12:29〕」和「（他这是在提醒我…）」。SANITIZE_V2_LEDGER
+
         body = sanitize_meta_lines(
             strip_stage_directives(str(text or ""))).strip()
         if not body:
@@ -855,10 +867,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _outbox_file(self) -> Optional[Path]:
         """主动出口没送出去的内容暂存盘上的位置。
 
-        为什么要落盘：协议端断线的典型形态是进程直接消失（11-22 19:10 SnowLuma
-        静默退出），AstrBot 这边还活着、还在往 6199 发。只在内存里挂，重启一次
-        就全丢；落盘才能在协议端回来之后补上，也让"她说过什么"不凭空缺一段。
-        """
+    静默退出），AstrBot 这边还活着、还在往 6199 发。只在内存里挂，重启一次
+    就全丢；落盘才能在协议端回来之后补上，也让"她说过什么"不凭空缺一段。
+
+"""
         try:
             d = Path(get_astrbot_plugin_data_path()) / STATE_DIR_NAME
             d.mkdir(parents=True, exist_ok=True)
@@ -888,7 +900,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             logger.warning(f"[识海行为] 补发队列落盘失败: {type(e).__name__} {e}")
 
     def _outbox_push(self, item: Dict[str, Any]) -> None:
-        """把没发出去的一条主动内容记下来，等协议端回来补发。"""
+        """把没发出去的一条主动内容记下来，等协议端回来补发。
+"""
         try:
             items = self._outbox_load()
             item.setdefault("ts", time.time())
@@ -901,14 +914,16 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             logger.warning(f"[识海行为] 入补发队列失败: {type(e).__name__} {e}")
 
     def _worth_replay(self) -> bool:
-        """这次发送失败值不值得补发：超时但可能已落地的不补，避免发两遍。"""
+        """这次发送失败值不值得补发：超时但可能已落地的不补，避免发两遍。
+"""
         err = str(getattr(self.sender, "last_send_error", "") or "").lower()
         if not err:
             return True
         return not ("timed out" in err or "retcode=100" in err)
 
     async def _flush_outbox(self) -> None:
-        """看门狗每轮先试一次补发：发成功一条就去掉一条，失败就整队留着。"""
+        """看门狗每轮先试一次补发：发成功一条就去掉一条，失败就整队留着。
+"""
         items = self._outbox_load()
         if not items:
             return
@@ -951,7 +966,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 ok = False
             if not ok:
                 # 还是不通：这一条和它后面还没试的全部留到下一轮，别连撞，
-                # 也别把后面的条目丢了（原来 break 时 keep 里只有失败的那条）。
+
                 keep.extend(fresh[idx:])
                 break
             line = str(it.get("remember", "") or it.get("text", "") or "")
@@ -964,7 +979,6 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                         kind, int(now - float(it.get("ts", 0) or 0)))
         self._outbox_save(keep)
 
-    # ---------- QQ 重连后的补偿性开口（2026-12-09） ----------
 
     def _reconnect_state_file(self) -> Optional[Path]:
         try:
@@ -975,15 +989,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return None
 
     def _qq_target(self) -> str:
-        """QQ 私聊的投递地址：重连补偿必须发到 QQ，不走主通道。"""
+        """QQ 私聊的投递地址：重连补偿必须发到 QQ，不走主通道。
+"""
         return f"{self.platform_id}:FriendMessage:{self.owner_qid}"
 
     def _snowluma_log_dir(self) -> Optional[Path]:
         """SnowLuma 运行日志目录（仓库 logs/），收信健康判据从这里读。
 
-        插件只知道自己的 data 目录，仓库根在它上一层：先按 data 的父目录找
-        `logs`，退一步再找 data 下的 `logs`；都没有就返回 None，探针退回只看 WS。
-        """
+    插件只知道自己的 data 目录，仓库根在它上一层：先按 data 的父目录找
+    `logs`，退一步再找 data 下的 `logs`；都没有就返回 None，探针退回只看 WS。
+
+"""
         try:
             base = Path(get_astrbot_plugin_data_path())
         except Exception:  # noqa: BLE001
@@ -999,10 +1015,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def _check_reconnect_greet(self, state: Dict[str, Any]) -> None:
         """协议端断而复通、且已 12h 没出话时，结合情境主动开口一次。
 
-        为什么不用"发一条试一下"当探针：断线时 call_action 会抛
-        ApiNotAvailable，等于每次心跳都往墙上撞一次。这里直接读 aiocqhttp
-        反向 WS 的连接登记表，纯本地判断，不产生任何 API 流量。
-        """
+    为什么不用"发一条试一下"当探针：断线时 call_action 会抛
+    ApiNotAvailable，等于每次心跳都往墙上撞一次。这里直接读 aiocqhttp
+    反向 WS 的连接登记表，纯本地判断，不产生任何 API 流量。
+
+"""
         path = self._reconnect_state_file()
         st = reconnect_mod.load(path)
         now = time.time()
@@ -1027,7 +1044,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             reconnect_mod.save(path, st)
             return
         try:
-            # budget() 两个参数都是必需的；surface 只影响"今天沉默几次"，
+            # budget 两个参数都是必需的；surface 只影响"今天沉默几次"，
             # since_last_speak 是全账本口径，跟 surface 无关。
             gap = float(will_mod.budget(surface="reactive", is_group=False)
                         ["since_last_speak"])
@@ -1035,8 +1052,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             logger.warning("[识海行为] 取沉默时长失败，按很久处理: %s %s",
                            type(e).__name__, e)
             gap = 1e9
-        # 账本从 12-01 才开始有记录，更早的"上次说话"在账上根本不存在，
-        # budget 会返回哨兵 1e9。拿它除 3600 就是 277777 小时——12-09 那条
+
+
         # reconnect_greet 的 gap_h 就是这么写成 31 年的，之后所有"多久没说话"
         # 的推断都跟着偏。哨兵出现时退回逐字归档里的真实末条，取不到就按
         # 刚好够门槛处理，并把来源标成 unknown，绝不再编一个数字。
@@ -1069,7 +1086,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     async def _reconnect_speak(self, state: Dict[str, Any], gap_sec: float,
                                now_ts: float, gap_src: str = "ledger") -> bool:
-        """生成并投递那一句"续上"的话。返回是否真的发出去了。"""
+        """生成并投递那一句"续上"的话。返回是否真的发出去了。
+"""
         target = self._qq_target()
         rows: list = []
         try:
@@ -1120,7 +1138,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             await self._remember_self_line(target, text, tag="重连开口")
         except Exception:  # noqa: BLE001 - 入史失败不影响已经发出去的话
             pass
-        # gap_h 只写真实测到的小时数；来源是 transcript / unknown 时一起标出来，
+
         # 免得下次又把哨兵值当"断了 31 年"读。
         self.emit("reconnect_greet", text, True, why="reconnect_greet",
                   origin=target, kind="text", anchor=f"断了约 {gap_sec / 3600:.1f} 小时",
@@ -1133,9 +1151,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def _keep_partial_reply(self, key: str, old_event: AstrMessageEvent) -> None:
         """打断前抢救旧回复已经生成的那半截文本。
 
-        只补用户消息是不够的：她被打断时已经想好/说出了一部分，若这部分不落
-        盘，下一轮她会以为自己"没说过"，用户则会觉得她"刚说的话不认账"。
-        """
+    只补用户消息是不够的：她被打断时已经想好/说出了一部分，若这部分不落
+    盘，下一轮她会以为自己"没说过"，用户则会觉得她"刚说的话不认账"。
+
+"""
         try:
             from .dafeiyu_core import sanitize_meta_lines
             joined = sanitize_meta_lines(
@@ -1148,7 +1167,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             logger.warning(f"[识海行为] 半截回复补写失败: {type(e).__name__} {e}")
 
     def _focus_file(self, key: str) -> Optional[Path]:
-        """焦点落盘路径：重启后「她是谁」还能对上号（进程重启会丢内存态）。"""
+        """焦点落盘路径：重启后「她是谁」还能对上号（进程重启会丢内存态）。
+"""
         try:
             digest = hashlib.md5(key.encode("utf-8")).hexdigest()[:16]
             d = Path(get_astrbot_plugin_data_path()) / STATE_DIR_NAME / "focus"
@@ -1176,7 +1196,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         return self._focus[key]
 
     def _update_focus(self, key: str, text: str) -> Optional[str]:
-        """从用户这句话里抽出"当前焦点对象"，供下一轮的「她/他」绑定。"""
+        """从用户这句话里抽出"当前焦点对象"，供下一轮的「她/他」绑定。
+"""
         t = str(text or "")
         hit = ""
         for w in _FOCUS_WORDS:
@@ -1204,10 +1225,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def _keep_interrupted_turn(self, key: str, old_event: AstrMessageEvent) -> None:
         """把被打断那一轮的用户消息补进同一会话历史。
 
-        框架只在请求正常走完时才调用 _save_to_history；任务被 cancel 时这个
-        写回会被跳过，旧消息就丢了，下一轮看起来像“只剩最新一句”。这里在
-        cancel 之前先把旧消息落进原会话，不新建对话、不换 conversation_id。
-        """
+    框架只在请求正常走完时才调用 _save_to_history；任务被 cancel 时这个
+    写回会被跳过，旧消息就丢了，下一轮看起来像“只剩最新一句”。这里在
+
+"""
         try:
             text = str(getattr(old_event, "message_str", "") or "").strip()
             if not text:
@@ -1231,7 +1252,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             if not isinstance(history, list):
                 return
 
-            # 只核对最近几轮，避免把很久以前重复说过的话误判成已保存。
+
             needle = self._norm_line(text)
             for item in history[-6:]:
                 if item.get("role") != "user":
@@ -1254,21 +1275,21 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def remember_sent_line(self, event: AstrMessageEvent):
         """发送结束后，把"她这一次真正说出口的话"补进历史。
 
-        框架的 _save_to_history 保存的是本轮请求里的 messages：语音出口的正文
-        被替换成 Record、工具调用链末尾的可见回复也常常只剩 think 块，落库时
-        就丢了。这里在落库之后按"实际发出去的 chain"补一条 assistant 轮，
-        下一轮她才接得住自己刚说过的话。
-        """
+    框架的 _save_to_history 保存的是本轮请求里的 messages：语音出口的正文
+    被替换成 Record、工具调用链末尾的可见回复也常常只剩 think 块，落库时
+    就丢了。这里在落库之后按"实际发出去的 chain"补一条 assistant 轮，
+    下一轮她才接得住自己刚说过的话。
+
+"""
         try:
             sender = str(event.get_sender_id() or "")
             key = str(getattr(event, "unified_msg_origin", "") or "")
             if not key or (sender and sender == self.bot_qid):
                 return
-            # 这里曾经只对 owner 会话补记（sender != owner_qid 就 return）。
-            # 但语音出口的正文被换成 Record 后框架不落库，限制一加，非 owner 会话的
-            # assistant 轮就整段丢失：ctx_msgs 停止增长，她下一轮不知道自己刚说过什么。
-            # 补记是"按实际发出的 chain 记一条 assistant 轮"，对所有会话都成立，
-            # 故不再按 owner 区分。
+            # 补记对所有会话都做，不按 owner 区分：语音出口的正文被换成 Record 后
+            # 框架不落库，只补 owner 会让非 owner 会话的 assistant 轮整段丢失——
+            # ctx_msgs 停止增长，她下一轮不知道自己刚说过什么。
+            # 补记的语义是"按实际发出的 chain 记一条 assistant 轮"，对每个会话都成立。
             voices = list(event.get_extra("_shihai_voice_text") or [])
             if voices:
                 event.set_extra("_shihai_voice_text", [])
@@ -1283,6 +1304,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             if text:
                 await self._remember_self_line(key, text, tag="")
                 await self._archive_transcript(event, key, text, kind="text")
+
+
+                try:
+                    from .modules import douyin_idea as idea_mod
+                    idea_mod.note_from_line(text, source="chat")
+                except Exception:  # noqa: BLE001 - 记账失败不能拦回复
+                    pass
             # 审计：输入侧快照（passive 挂载 / proactive 直接写）+ 这一轮真正说出的话。
             # 被动回复也走 emit：decisions 里"说过"的那一行和 audit 里的正文
             # 由同一处写，两本账不会再一边有一边没有。
@@ -1304,9 +1332,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                  text: str, kind: str = "text") -> None:
         """把小满实际发出的话逐字归档到 transcript.db（方案 A）。
 
-        不传 msg_id：此处 event.message_obj 是用户消息，其 id 已被用户侧
-        归档占用；assistant 侧靠 turn_id 关联同一轮，允许一轮多条。
-        """
+    不传 msg_id：此处 event.message_obj 是用户消息，其 id 已被用户侧
+    归档占用；assistant 侧靠 turn_id 关联同一轮，允许一轮多条。
+
+"""
         try:
             body = str(text or "").strip()
             if not body:
@@ -1326,10 +1355,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                    bubbles: list) -> None:
         """把分泡拆出的后续气泡发到当前会话（私聊或群），并逐条补记归档。
 
-        desk_bridge 注入的那条（手机/桌宠）例外：它的会话 origin 就是 QQ 私聊，
-        直接 context.send_message 会把第 2、3 条发进 QQ。这类事件改走回传地址，
-        第 2、3 条也回到手机上。
-        """
+    desk_bridge 注入的那条（手机/桌宠）例外：它的会话 origin 就是 QQ 私聊，
+    直接 context.send_message 会把第 2、3 条发进 QQ。这类事件改走回传地址，
+    第 2、3 条也回到手机上。
+
+"""
         info = getattr(event, "_desk_bridge", None)
         reply_url = ""
         if isinstance(info, dict):
@@ -1356,7 +1386,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @staticmethod
     def _post_desk_text(reply_url: str, text: str) -> bool:
-        """把一条气泡送回手机（/api/desk_reply?id=…，带 extra 标记只进历史）。"""
+        """把一条气泡送回手机（/api/desk_reply?id=…，带 extra 标记只进历史）。
+"""
         try:
             data = json.dumps({"text": text, "mood": None, "extra": True},
                               ensure_ascii=False).encode("utf-8")
@@ -1373,12 +1404,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def interrupt_stale_reply(self, event: AstrMessageEvent):
         """同一会话来了新消息时，先取消上一条还没发完的回复。
 
-        框架在调用 LLM 前会按 unified_msg_origin 加会话锁；旧回复从生成到
-        分段发送结束都占着这把锁。不主动打断，新消息只能排在锁外等旧回复
-        全部发完，于是出现“还在回之前的话、过一会儿才回新消息”。
+    框架在调用 LLM 前会按 unified_msg_origin 加会话锁；旧回复从生成到
+    分段发送结束都占着这把锁。不主动打断，新消息只能排在锁外等旧回复
 
-        取消前先把旧消息补进原会话，保证打断只终止生成、不丢上下文。
-        """
+    取消前先把旧消息补进原会话，保证打断只终止生成、不丢上下文。
+
+"""
         try:
             sender = str(event.get_sender_id() or "")
             if sender != self.owner_qid:
@@ -1416,9 +1447,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         "你指的是",
     )
 
-    # 回忆句式（2026-11-13 加）。她几乎从不主动调 recall_transcript
+
     # （[recall-diag] 长期挂零），这不是懒，是模型不觉得自己在忘事，只会用
-    # "大概""好像"糊过去。与其指望她自觉，不如在识别到这些话时直接把原话
+
     # 窗口从 12 条拉到 30 条，让"他说过什么"摆在她眼前。
     _RECALL_CUES = (
         "你还记得", "你记得", "记不记得", "还记得", "记得我吗", "记得我是谁",
@@ -1429,9 +1460,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _tool_gateway_selfcheck(self, tag: str = "") -> None:
         """工具网关自检（实现收口在 modules/tool_gateway.py）。
 
-        init 时跑一次，全部插件加载完由 on_astrbot_loaded 再跑一次——
-        第一版只在 init 跑，后来才载入的 phone_control、web_search* 会被误报。
-        """
+    init 时跑一次，全部插件加载完由 on_astrbot_loaded 再跑一次——
+    第一版只在 init 跑，后来才载入的 phone_control、web_search* 会被误报。
+
+"""
         try:
             from .modules import tool_gateway as _tg
             _tg.selfcheck(self, tag, logger)
@@ -1442,8 +1474,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _will_ctx(self, event) -> Dict[str, Any]:
         """这一轮的场景事实：谁发的、群里还是私聊、有没有点她的名。
 
-        闸门只用这几项判"能不能沉默"，不掺情绪、不替她算愿不愿意。
-        """
+    闸门只用这几项判"能不能沉默"，不掺情绪、不替她算愿不愿意。
+
+"""
         origin = str(getattr(event, "unified_msg_origin", "") or "")
         try:
             sender = str(event.get_sender_id() or "")
@@ -1464,10 +1497,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 "at_me": at_me, "forced_kind": ""}
 
     def _book_block(self, surface: str = "reactive") -> str:
-        """她自己的本子（2026-12-03）：到点的事摆回她眼前，代码只记账和放行。
-
-        只拼上下文，不发消息、不替她定内容；本子坏了也不许拦住这一轮出话。
-        """
+        """只拼上下文，不发消息、不替她定内容；本子坏了也不许拦住这一轮出话。
+"""
         try:
             return book_mod.render_block(surface=surface)
         except Exception as e:  # noqa: BLE001
@@ -1478,11 +1509,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def honor_self_hold(self, event: AstrMessageEvent):
         """她把「这一轮不说」表达出来后，真的不发。
 
-        AstrBot 在 hook 之后会重新取 result，`result is None or not result.chain`
-        就直接跳过后续装饰与发送（ResultDecorateStage.process:174-177），
-        所以清空 chain 是可靠的静默手段。放在最前面：一旦沉默，后面的
-        拆泡、挂引用、补发队列都不用跑了。
-        """
+    AstrBot 在 hook 之后会重新取 result，`result is None or not result.chain`
+    就直接跳过后续装饰与发送（ResultDecorateStage.process:174-177），
+    所以清空 chain 是可靠的静默手段。放在最前面：一旦沉默，后面的
+    拆泡、挂引用、补发队列都不用跑了。
+
+"""
         try:
             info = will_mod.honor_hold(event)
             if info.get("held"):
@@ -1495,9 +1527,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def quote_when_referring(self, event: AstrMessageEvent):
         """正文回指某句话时，给这条回复挂一个 QQ 引用框（灰底引用组件）。
 
-        只引用触发这一轮的那条消息。主动发言（ProactiveSender 直接 send）不走
-        result_decorate，天然不会挂引用框。
-        """
+    只引用触发这一轮的那条消息。主动发言（ProactiveSender 直接 send）不走
+    result_decorate，天然不会挂引用框。
+
+"""
         try:
             result = event.get_result()
             chain = getattr(result, "chain", None) if result is not None else None
@@ -1521,12 +1554,86 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             logger.warning(f"[quote] 挂引用框失败: {type(e).__name__} {e}")
 
     @filter.on_decorating_result()
+    async def phone_claim_guard(self, event: AstrMessageEvent):
+        """她说「闹钟定好了」时，先核对手机那边是不是真有一张回执。
+
+    实际一次 phone_control 都没调，第二天自然没响 —— 光靠提示词管不住。
+
+"""
+        try:
+            result = event.get_result()
+            chain = getattr(result, "chain", None) if result is not None else None
+            if not chain:
+                return
+            text = self._result_text(event)
+            claim = phone_mod.find_claim(text)
+            if not claim:
+                return
+            ok, detail = await asyncio.to_thread(phone_mod.ensure, claim)
+            if ok:
+                logger.info("[手机守卫] 她说的闹钟已落实：%s（%s）",
+                            claim.get("sentence", "")[:30], detail[:40])
+                return
+            fixed = phone_mod.defuse(text, detail)
+            plain_idx = [i for i, c in enumerate(chain)
+                         if c.__class__.__name__ == "Plain"]
+            if not plain_idx:
+                return
+            chain[plain_idx[0]].text = fixed
+            for i in reversed(plain_idx[1:]):
+                chain.pop(i)
+            logger.warning("[手机守卫] 闹钟没落地，已改写为实话：%s｜%s",
+                           claim.get("sentence", "")[:30], detail[:80])
+        except Exception as e:  # noqa: BLE001 - 守卫失败不能把这条回复弄丢
+            logger.warning(f"[手机守卫] 核对失败: {type(e).__name__} {e}")
+
+    @filter.on_decorating_result()
+    async def draw_claim_guard(self, event: AstrMessageEvent):
+        """她说「画好了」时，先看画图产出里是不是真有这张。
+
+        一张不存在的画，描述得越细越像谎话。没有真图就把那句删掉；
+        说了「我现在画一张」的，当场画出来——承诺得兑现，不能只留在嘴上。
+        """
+        try:
+            result = event.get_result()
+            chain = getattr(result, "chain", None) if result is not None else None
+            if not chain:
+                return
+            text = self._result_text(event)
+            if not text or "画" not in text:
+                return
+            future = drawtruth_mod.claims_future(text)
+            if future:
+                # 画图要几十秒，不能卡住这条回复；先把话说出去，图随后到。
+                asyncio.create_task(self._draw_now(future))
+            if drawtruth_mod.done_within(text):
+                return
+            fixed, removed = drawtruth_mod.strip_done(text)
+            if not removed:
+                return
+            if not fixed.strip():
+                fixed = "刚才说画了是顺嘴——其实还没动笔，等我真画好再给你看。"
+            plain_idx = [i for i, c in enumerate(chain)
+                         if c.__class__.__name__ == "Plain"]
+            if not plain_idx:
+                return
+            chain[plain_idx[0]].text = fixed
+            for i in reversed(plain_idx[1:]):
+                chain.pop(i)
+            logger.warning("[画图守卫] 她说的画没有对应产物，已删掉那 %d 句：%s",
+                           removed, fixed[:40])
+            self._write_audit({"action": "draw_claim_strip", "path": "passive",
+                               "removed": removed, "text": fixed[:120]})
+        except Exception as e:  # noqa: BLE001 - 守卫失败不能把这条回复弄丢
+            logger.warning(f"[画图守卫] 核对失败: {type(e).__name__} {e}")
+
+    @filter.on_decorating_result()
     async def split_result_bubbles(self, event: AstrMessageEvent):
         """把 LLM 回复拆成短气泡：chain 保留第一个，其余存 extra，发送后补发。
 
-        短回复（无换行且不超长）保持一个气泡，不硬切；主动消息走 ProactiveSender，
-        不经过这里。
-        """
+    短回复（无换行且不超长）保持一个气泡，不硬切；主动消息走 ProactiveSender，
+    不经过这里。
+"""
         # 手机/桌宠注入的那条消息（desk_bridge）不分泡：拆出来的第 2、3 条是
         # _send_extra_bubbles 用 context.send_message 按 unified_msg_origin 直发的，
         # 那条 origin 就是 QQ 私聊，desk_bridge 的静默只拦被装饰的那一条 chain，
@@ -1554,7 +1661,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 lead = m.group(1)
                 full = full[m.end():]
                 # 语气标注只给 TTS 用，挂到 event 上，绝不拼回气泡 ——
-                # 拼回去就等于把它当正文发出去，旧版正是这么漏的。
+
                 event.set_extra("_shihai_tone_lead", lead)
             # 正文里可能还散着标注（尤其她自己写成独立一行那种），先剥干净再拆
             full = strip_stage_directives(full)
@@ -1562,7 +1669,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                        (strip_stage_directives(b) for b in split_bubbles(full))
                        if x.strip()]
             # 兜底：拆出太多条 / 整段太长，说明她已经不是"分节奏"而是在写小作文。
-            # 2026-11-15 实测有一条拆成 30 个气泡 —— 每条都要补发、都要写进历史，
+
             # 后续每轮上下文都得重复读这 30 条，是明确的费用放大器。这里合并成一条。
             if len(full) > BUBBLE_HARD_CHARS:
                 logger.info(f"[bubble] 全文 {len(full)} 字，超过硬上限 {BUBBLE_HARD_CHARS}，并为一条整段发送")
@@ -1608,7 +1715,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             poked = "Poke" in comps
             if not poked:
                 if not text:
-                    # 2026-12-12：入站全是空壳，得看原始上报长什么样才判得动是谁的锅
+
                     raw = ""
                     try:
                         mo = getattr(event, "message_obj", None)
@@ -1634,7 +1741,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         except Exception as e:  # noqa: BLE001 - 戳一戳失败不能打断别的事
             logger.warning(f"[inbox] 戳一戳处理失败: {type(e).__name__} {e}")
 
-    # ---------- 群聊环境发言：没人 @ 也能接话（2026-11-13 补） ----------
+
     # 为什么需要这一段：AstrBot 只在 event.is_at_or_wake_command 为真时才走
     # LLM（process_stage 里那句判断）。群消息能进到插件 handler，但这个标志
     # 不会自己变真 —— 结果是"她明明在群里待着，却一句都不接"。
@@ -1646,7 +1753,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     _AMBIENT_DAILY_CAP = 30      # 每群每天最多主动接话次数（成本闸）
     _AMBIENT_BURST_WIN = 300.0   # 节流窗口（秒）：多人轮流刷同一话题时别连珠
     _AMBIENT_BURST_MAX = 3       # 一个窗口内最多接几条
-    # 接话前的"看一眼"延迟（秒）：群聊秒回像机器人，20:11 实测是 0 秒接话
+
     _AMBIENT_DELAY_MIN = 4.0
     _AMBIENT_DELAY_MAX = 10.0
     # 套话不算话题：这些 3 字片段群里人人会说，重合了说明不了相关
@@ -1659,7 +1766,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @staticmethod
     def _grams_n(text: str, n: int = 3) -> set:
-        """取 n 字连续片段。用于群聊话题判断（_grams4 是 4 字版，别处去重在用）。"""
+        """取 n 字连续片段。用于群聊话题判断（_grams4 是 4 字版，别处去重在用）。
+"""
         t = " ".join(str(text or "").split())
         if not t:
             return set()
@@ -1672,7 +1780,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     _AMBIENT_NAME_WORDS = ("小满", "识海")
 
     def _ambient_name_hit(self, text: str) -> str:
-        """群消息里有没有在喊她。命中就返回那个词，没命中返回空串。"""
+        """群消息里有没有在喊她。命中就返回那个词，没命中返回空串。
+"""
         t = str(text or "")
         if not t:
             return ""
@@ -1691,12 +1800,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def group_ambient_talk(self, event: AstrMessageEvent):
         """群聊里没人 @ 她、但话头正接得上时，允许她开口。
 
-        三条进入路径（2026-11-13 起）：①点名直通——消息里出现她的名字或
-        项目词，算"在说她"，直接接；②对话延续——她刚回过这个人，对方下一句
-        直接接；③话题重合——与同群最近 10 分钟的话有 3 字连续片段，过 45 秒
-        冷却后直接接（不再抽签）。三条都受冷却、每群每天 30 次、以及 5 分钟
-        3 条的节流约束。
-        """
+    项目词，算"在说她"，直接接；②对话延续——她刚回过这个人，对方下一句
+    直接接；③话题重合——与同群最近 10 分钟的话有 3 字连续片段，过 45 秒
+    冷却后直接接（不再抽签）。三条都受冷却、每群每天 30 次、以及 5 分钟
+    3 条的节流约束。
+
+"""
         try:
             if event.is_private_chat():
                 return
@@ -1705,10 +1814,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             text = str(getattr(event, "message_str", "") or "").strip()
             if text.startswith("/"):
                 return
-            # 点名直通（2026-11-13 补）：群里聊到"小满""识海"这类词，等于在
+
             # 说她的名字，她该听得见——不需要 @，也不该被字面重合卡住。
-            # 原先只有 3 字重合这一条，语义相关的对话（比如问"小满怎么看"
-            # 而前面没出现过这几个字）永远命中不了。
+            # 除了字面重合，_ambient_name_hit 还认指代与问法：
+            # 「小满怎么看」这类前面没出现过名字的句子也算点名。
             name_hit = self._ambient_name_hit(text)
             if not name_hit and len(text) < 4:
                 return                      # 纯表情、超短句，没点名就不接
@@ -1763,7 +1872,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 logger.info(f"[ambient] 点名命中 群={gid} 词={name_hit} 同人={_same}")
             elif _bypass:
                 # 对话延续：她刚回过这个人，对方下一句多半是接着说的，此时再
-                # 要求"字面重合 + 抽签"就会变成答完半句就不吭声（19:46 实测：
+
                 # "怎么啦找我有事？"之后那句直接被闷掉）。直接接。
                 hit = 0
                 logger.info(f"[ambient] 对话延续 群={gid} 文本={text[:24]}")
@@ -1813,7 +1922,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             rec["n"] = int(rec.get("n") or 0) + 1
             if not _bypass:
                 rec["hits"].append(now)
-            # 连发短答（2026-11-13 用户口径："内容少"，且只在对方连发时触发）：
+
             # 不是把两句话合并成一句，而是这轮本来就只说一句短的。对方在 2 分钟
             # 内已经发了 3 条以上（含当前这条），说明他在刷屏，她跟着逐条展开
             # 就会变成话痨，此时压成一句。
@@ -1856,9 +1965,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _is_owner_private_chat(self, event: AstrMessageEvent) -> bool:
         """任务回执与任务工具只认主人的私聊。
 
-        2026-12-14 移植自 fix/personality-tuning：原来只比对 sender，群里鑫鑫
-        随口一句「确认」「行」也会被当作任务回执执行排期。这里补上私聊判断。
-        """
+    随口一句「确认」「行」也会被当作任务回执执行排期。这里补上私聊判断。
+
+"""
         try:
             return bool(self.owner_qid
                         and event.is_private_chat()
@@ -1868,7 +1977,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def task_observe(self, event: AstrMessageEvent):
-        """只认鑫鑫在私聊里对任务卡的明确回执，不抢普通聊天。"""
+        """只认鑫鑫在私聊里对任务卡的明确回执，不抢普通聊天。
+"""
         try:
             if not self._is_owner_private_chat(event):
                 return
@@ -1892,7 +2002,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @filter.on_llm_tool_respond()
     async def _sh_tool_gate(self, event: AstrMessageEvent, tool, tool_args, tool_result):
-        """工具返回值统一出口（报告第 10 章）：进上下文前过同一道闸。"""
+        """工具返回值统一出口：进上下文前过同一道闸。
+"""
         try:
             from .exit_gate import gate_tool_result
 
@@ -1920,7 +2031,16 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                          + "\n\n" + _chan_line)
             except Exception as e:  # noqa: BLE001 - 通道登记失败不能拦回复
                 logger.warning(f"[channel] 登记失败: {type(e).__name__} {e}")
-            # 历史窗口（2026-11-15 用户口径：25 轮 / 50 句）：只留最近 50 条。
+
+            # 不放的话，他说"发吧"这一轮她能看到的只有那三个字，只能现编一条新的。
+            try:
+                from .modules import douyin_idea as idea_mod
+                _ib = idea_mod.idea_block()
+                if _ib:
+                    req.system_prompt = str(req.system_prompt or "") + _ib
+            except Exception as e:  # noqa: BLE001 - 台账读不到不能拦回复
+                logger.warning(f"[douyin_idea] 待批念头注入失败: {type(e).__name__} {e}")
+
             # 不截的话历史会一路线性涨——每多一条，后续每一轮都要重读重付一次。
             # 截完若首条是 assistant，再削一条，保证上下文从用户的话开始。
             try:
@@ -1943,9 +2063,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                             continue
                         _role = str(_m.get("role") or "")
                         _c = _m.get("content")
-                        # 工具结果不算对话（2026-11-16 鑫鑫口径：「热榜不进上下文，
+
                         # 对话的才进上下文」）。查一次抖音热榜，原始 JSON 3 万字符会
-                        # 写进历史，之后每一轮都原样重读一遍——实测单轮 in_other
+
                         # 13,962 + in_cached 6,656 = 20,837 token，一次热搜约 0.05 元。
                         # 但 tool 消息不能整条删：OpenAI 格式要求 assistant 的
                         # tool_calls 后面必须跟对应的 tool，删了直接 400。
@@ -1992,7 +2112,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                     _w_before += len(_t) - len(_t2)
                                     _hit += 1
                                 _t = _t2
-                                # HISTORY_SANITIZE_V1：历史里她自己写进正文的〔时间戳〕
+                                # HISTORY_SA历史里她自己写进正文的〔时间戳〕
                                 # 和（内心独白）一并剥掉——她原本是照着这条历史学的。
                                 try:
                                     from .dafeiyu_core import (
@@ -2006,8 +2126,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                 _t = _tsan if _tsan.strip() else "……"
                             # [time-anchor2] 每条消息开头摆一个〔月-日 时:分〕：
                             # user 的从末尾搬过来，assistant 的用最近一条 user 的戳补。
-                            # HISTORY_SANITIZE_V1：只给 user 行摆时间锚。
-                            # 原来 assistant 行也挂一个，等于每轮示范一次
+                            # HISTORY_SA只给 user 行摆时间锚。
+
                             # "说话先报时间"，她就照着写进正文。
                             if _role == "user":
                                 _t3, _st3 = _with_stamp(_t, "")
@@ -2022,7 +2142,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                         elif isinstance(_c, list):
                             # 块列表形态：AstrBot 常把 <system_reminder> 单独塞进一个 block，
                             # 单独剥完这个 block 就空了。所以这里分块清洗时不设"非空"门槛，
-                            # 只在整个 content 被清成全空时才回退，避免上游 400。
+
                             _nb = []
                             _w_part = 0
                             for _b in _c:
@@ -2101,23 +2221,22 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             if cancel_reply:
                 req.prompt = f"用户刚取消了一条提醒，你只需要回复一句：{cancel_reply}。不要多说。"
                 return
-            # 连发短答（2026-11-13 用户口径）：只在对方连发时触发，且是"内容少"，
+
             # 不是把两句话合并成一句。平时不压，该说两句就说两句。
             # [static-prefix] 时间注入：从 system 挪到本轮 user 消息尾部
-            # 2026-11-21 实测：时间每变一分钟，system 末尾就变，DeepSeek 按
+
             # 1024-token 块匹配前缀，第二块起全废 —— 命中从 78% 掉到 13%。
             # 拼在 prompt 里，下面 _TIME_INJECT_RE 会在下一轮把它连同后面的
-            # 动态块整段剥掉，历史里只留原话。
+
             try:
                 _p0 = str(getattr(req, "prompt", "") or "")
                 if "（现在是 " not in _p0:
                     _wd_i = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[
                         datetime.now().weekday()]
-                    # [time-anchor] 2026-11-21 鑫鑫报"时间观念乱"：只给"现在"、不给
+
                     # "那时"，历史里每条消息都是裸文本，昨晚那句"马上睡"和此刻说的
-                    # 长得一模一样，她只能猜 —— 实测把 11-20 夜里的事说成"刚刚"、
-                    # 把 11-02 早已结束的考试说成"你还在考、我在考场外等你"。
-                    # 所以在「现在是」这行**之前**写一行〔月-日 时:分〕：
+
+
                     # _TIME_INJECT_RE 只从"（现在是"剥到串尾，这行会留在历史里，
                     # 而且写入后一字不改（不重算相对时间）—— 前缀缓存照样命中。
                     req.prompt = (_p0.rstrip()
@@ -2126,24 +2245,15 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             except Exception:  # noqa: BLE001 - 时间注入失败不能打断对话
                 pass
             if bool(getattr(event, "_shihai_terse", False)):
-                # [static-prefix] 2026-11-21 改：条件规则不再进 system。
-                # 进 system 时，只要这轮触发一次，system 长度就变一次，
-                # 后面所有块跟着废（实测 sysh 变 → 命中 13%）。
-                # 改拼 prompt：模型照样看得到，历史下一轮会被剥掉。
+                # 拼进 prompt 而不是 system：模型照样看得到，历史下一轮会被剥掉，
+                # system 长度也不会因此每轮变一次。
                 req.prompt = (str(getattr(req, "prompt", "") or "")
                               + "\n【这一轮只回一句】20 字以内，"
                                 "别反问、别展开、别分点。")
-            # 一次只说一件事（2026-11-13 实测）：18:20 那条把"回敬呲牙、17:12 冒头、
-            # 明早七点半、九点提醒"四件事塞进一段；20:36 那条因为分不清 Eric/Echo，
-            # 把"我不确定、你核对、要不要别说、要不要我去查、查完先回你"全列出来。
-            # 人格文本里没有任何长度约束，她默认把话讲全。这里把上限压死。
-            # 【话怎么说】合并自两条踩坑：
-            #   P-1113-B 一次只说一件事（18:20 把「回敬呲牙/17:12 冒头/明早七点半/九点提醒」
-            #            四件事塞进一段；20:36 因为分不清 Eric/Echo 列了六句）
-            #   P-1115   只用自己的口吻（回复里出现「用户：…」，把两个人的对话写成剧本，
-            #            历史里有过这种样本就会自我强化）
-            # 合并原因：两条都在管"话怎么出口"，分开写等于同一件事付两遍钱；
-            # 语义逐条保留，判据（三件上限、不拆句、不替人配台词）一个没少。2026-11-20。
+
+            # 人格文本里没有任何长度约束，她默认把话讲全，所以这里把上限压死。
+            # 两条硬约束：一次只说一件事；只用自己的口吻，不替对方配台词。
+
             req.system_prompt = (str(req.system_prompt or "")
                                  + "\n\n【话怎么说】最多讲三件事，每件说成一句完整的话。"
                                    "手上有好几件时先讲最要紧的那件，说完就停，"
@@ -2158,16 +2268,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 await self.memory_inject(event, req)
             except Exception as e:  # noqa: BLE001 - 记忆失败不能打断对话
                 logger.warning(f"[识海行为] 记忆注入调用失败: {type(e).__name__} {e}")
-            # 别缝记忆（2026-11-13 实测）：20:36 鑫鑫问"刚有人私聊你说什么"，
-            # 她把 Eric 的自我介绍（20:28 私聊）和 Echo 的吃的话题（20:11 群聊）
-            # 缝成了一件事，答成"Eric 问我想吃啥"。记忆条目注进来是裸内容，
-            # 不标谁说的、在哪说的，两条一撞就并成一件。这里压一条硬约束。
-            # 【材料怎么用】合并自两条踩坑：
-            #   P-1113-C 别缝记忆（20:36 鑫鑫问「刚有人私聊你说什么」，她把 Eric 的自我介绍
-            #            （20:28 私聊）和 Echo 的吃的话题（20:11 群聊）并成了一件）
-            #   P-1119   看不懂就问（刷抖音时把 OCR 抄来的字当成"我懂了"，再编一段解释圆过去）
-            # 合并原因：两条都在管"拿到不完整/不确定的信息时怎么办"——一个不许自己拼，
-            # 一个不许自己编，收成一节判据更清楚。2026-11-20。
+
+            # 记忆条目注进来是裸内容，不标谁说的、在哪说的，两条一撞就并成一件；
+            # 所以这里压两条硬约束：不许自己拼，看不懂就问。
+
             req.system_prompt = (str(req.system_prompt or "")
                                  + "\n\n【材料怎么用】下面给的材料是不同时间、不同人、"
                                    "不同场合的事，每条都要分清是谁说的、在群里还是私聊、跟谁说的；"
@@ -2183,7 +2287,23 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                    "猜不出前因后果的事——直接问鑫鑫，并指到具体那一处"
                                    "（「XX 是什么意思」「哪一句对不上什么」），"
                                    "别编一个解释圆过去，也别笼统说「我不太懂」。")
-            # [time-anchor] 2026-11-21：硬时间戳给了她"那句是何时说的"，
+
+            # 她说过「今早画了窗边那片光」「画成了」，可画图产出目录里最后一张
+            # 还是三天前的——描述一幅不存在的画，是当场就能被戳穿的编造。
+            # 这一块把真画过的清单摊开，并给两条硬约束：没画过不许说画过；
+            # 真想画就直接调用画图工具发出去，别只在嘴上说「我现在画一张」。
+            try:
+                _draw_facts = drawtruth_mod.fact_block().strip()
+            except Exception as e:  # noqa: BLE001 - 清单取不到就不加，别挡住回话
+                logger.debug(f"[画图守卫] 事实块取不到: {type(e).__name__} {e}")
+                _draw_facts = ""
+            req.system_prompt = (str(req.system_prompt or "")
+                                 + "\n\n【画】" + _draw_facts
+                                 + "\n没画过的画不许说画过，也不许描写它的细节"
+                                   "（笔触、光、留白、笔抖没抖）；被问起就说没有。"
+                                   "真想画就直接调用画图工具，把图发出来再说话；"
+                                   "不调用工具就不许说「我现在画一张」——说了就得有图。")
+
             # 这里给判据——怎么把历史里的时间当回事。这两条必须成对出现，
             # 只加时间戳不加规则，她照样会把旧事说成正在发生。
             # 常量，写死在 system，不会每轮变长（前缀缓存不受影响）。
@@ -2201,26 +2321,26 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                    "具体是几点已经记不清了——别把它当成刚刚才发生，"
                                    "也别替它编一个当下的场景。"
                                    "拿不准隔了多久，就按〔〕里的时间算，别自己改口。")
-            # 别替对方写台词（2026-11-15）：回复里出现「用户：…」是她把两人的
+
             # 对话写成剧本，观众会当成你真说过那句。历史里有过这种样本就会自我强化。
-            # 看不懂就问（2026-11-19）：刷抖音/看视频时，她会把 OCR 抄来的字
+
             # 当成"我懂了"，然后编一段解释圆过去。这是认知茧房最隐蔽的一层——
             # 不是信息少，是"遇到不懂的东西时不去问"。
             # 要求在发现 Gap 时主动向鑫鑫提问，且必须指到具体那一处。
-            # 群上下文补全（2026-11-13 补）：框架只在被唤醒时才调 LLM，群里没
+
             # @ 她的消息一生都不进上下文，所以一被叫到就"只剩此刻这几句"。
-            # 群会话补本群；私聊补"她待过的群"——实测私聊那几轮她一次都没
+
             # 主动调 recall_transcript（[recall-diag] 挂零），只给工具等于没通道。
             try:
                 _origin = str(getattr(event, "unified_msg_origin", "") or "")
                 _gb = ""
                 if "GroupMessage" in _origin:
-                    # GROUP_NAMES_V1：她自己在群里看到的名字，先记一笔
+                    # GROUP_她自己在群里看到的名字，先记一笔
                     self._note_group_name(event)
                     _gb = self._group_recent_block(_origin)
                 elif event.is_private_chat():
                     # 鑫鑫私聊补"他待过的所有群"；群成员私聊只补"他自己在的那个群"。
-                    # 队友私聊问她比赛进度，她不该因为它不是鑫鑫就失忆（11-13 加）。
+
                     if sender == str(self.owner_qid or ""):
                         _gids = self._owner_group_ids()
                     else:
@@ -2232,12 +2352,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                         logger.info("[group-ctx] 私聊补群 发送者=%s 群=%s 鑫鑫=%s",
                                     sender, ",".join(_gids),
                                     sender == str(self.owner_qid or ""))
-                    # 私聊补"这个人自己说过的话"（2026-11-13 实测）：20:58 油炸的
+
                     # 丸子说"我是汪圣康"，21:13 他问"你根据我的工作方向"时她答
                     # "可我还不清楚你做的是啥呀"，像完全不认识——因为私聊只补群
-                    # 背景，他自己的原话一条都没进 prompt；记忆层 session_state 的
+
                     # topic 只存最后一句，7 分钟前的自我介绍早被覆盖。这里按
-                    # origin 把原话拉回来，让他"说过什么"留在上下文里。
+
                     if sender and sender != str(self.owner_qid or ""):
                         try:
                             _store = getattr(self, "_transcript", None)
@@ -2275,7 +2395,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     req.prompt = str(req.prompt or "") + "\n\n" + _gb
             except Exception as e:  # noqa: BLE001 - 补失败不能打断对话
                 logger.warning(f"[识海行为] 群上下文补全失败: {type(e).__name__} {e}")
-            # 隐私追问门：在 LLM 之前判定"这句话在问什么"，按性质给结论。
+
             # 必须放在这里 —— 下面有两处 return 会在非鑫鑫会话提前退出，
             # 放到后面就永远执行不到，而那恰恰是最需要它的场景。
             _pg_tier = ""
@@ -2320,7 +2440,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     _soc = social_mod.build(_fam, True, _pg_tier)
                     if _soc:
                         # 熟悉度每轮都可能变，放 system 等于每轮把缓存前缀重写一遍
-                        # （实测 system 变动轮命中 15.6%，不动轮 25.0%）。改拼到
+
                         # 最后一条用户消息后面，只影响这一小段。
                         req.prompt = str(req.prompt or "") + "\n\n" + _soc
             except Exception as e:  # noqa: BLE001 - 语气失败不能打断对话
@@ -2328,7 +2448,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             # E 组（自我状态分区）：非鑫鑫会话拿自己的 z_s + z_r，
             # 不含鑫鑫的 G_active / fire_pending / last_decision。
             if sender != self.owner_qid:
-                # 行为一致性（2026-11-13 修正）：这一段原来只在 e_partitioned 实验组
+
                 # 注入自我状态，默认组直接 return。后果是群聊里的她拿不到任何"此刻
                 # 状态"锚点，只能靠人设硬撑，于是群里比私聊热情得多，像换了个人。
                 # 现在提升为默认行为（可用配置 selfstate_inject_default=False 关闭），
@@ -2346,10 +2466,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 return
             if not _as_bool(self.config.get("mood_inject_enabled"), True):
                 return
-            # 记忆连贯性（2026-11-13 补）：鑫鑫自己的会话里，把刚才在别处
+
             # 待过的场面补一句。这是"刚在群里聊完、切到私聊她还记得"的实现。
-            # 原话层按 origin 分桶，群里的原话在私聊取不回来；所以补的是场景
-            # （哪个会话、聊的什么、多久以前），不补别人的原话。
+
+
             if sender == self.owner_qid:
                 try:
                     _sc = self._scene_recall_block(
@@ -2428,7 +2548,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                         "他把这句抛过来的时候，你要的是他先看见你，不是先把事情办完。")
             except Exception:  # noqa: BLE001 - 判断失败就当没这回事
                 _overload_block = ""
-            # 意愿格与沉默权（2026-12-01）：她填的格子 + 她自己的留痕 + 这次能不能沉默。
+
             # 内容随填格变化，属于动态块，跟上面对齐——拼在当轮消息末尾，不进 system，
             # 免得每填一次就把整段前缀缓存废掉。
             _will_block = ""
@@ -2496,7 +2616,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             await self.memory_watch(state)
         except Exception as e:  # noqa: BLE001 - 记忆故障不能拖垮行为层
             logger.warning(f"[识海行为] 记忆v2推进失败: {type(e).__name__} {e}")
-        # 关系层 z_r(o)：与引擎同频 0.5h 步长积分（论文 6.10.4）
+        # 关系层 z_r(o)：与引擎同频 0.5h 步长积分
         try:
             self.memory_tick_relation()
         except Exception as e:  # noqa: BLE001
@@ -2517,6 +2637,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             await self._remind_commitments(state)
         except Exception as e:  # noqa: BLE001 - 提醒故障不能拖垮行为层
             logger.warning(f"[识海行为] 承诺提醒推进失败: {type(e).__name__} {e}")
+        # 手机欠账：说过要定闹钟、当场没连上手机的那几条，手机一回来就补上，
+        # 补成了主动说一声（她不该"以为定了其实没定"）。
+        try:
+            await self._retry_phone_backlog()
+        except Exception as e:  # noqa: BLE001 - 补闹钟失败不能拖垮心跳
+            logger.warning(f"[手机守卫] 补闹钟推进失败: {type(e).__name__} {e}")
         # 课表 B 档：到课前提醒窗口主动发一次，fired 落盘去重
         try:
             await self._check_class_reminders()
@@ -2528,12 +2654,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         except Exception as e:  # noqa: BLE001 - 简报故障不能拖垮行为层
             logger.warning(f"[晨间简报] 推进失败: {type(e).__name__} {e}")
         # 补发：协议端回来之后，把断线期间没送出去的主动内容补上。放在念头
-        # 判定之前——补发是"上一轮欠的账"，不该等下一次冲动过闸才轮到它。
+
         try:
             await self._flush_outbox()
         except Exception as e:  # noqa: BLE001 - 补发故障不能拖垮心跳
             logger.warning(f"[识海行为] 补发推进失败: {type(e).__name__} {e}")
-        # 重连补偿（2026-12-09）：协议端断而复通、且她已经 12 小时没出过声，
+
         # 就结合情境主动说一句，而不是等下一次念头排队。
         try:
             await self._check_reconnect_greet(state)
@@ -2552,7 +2678,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             self._write_fired({"action": "", "text": "", "anchor_node": "",
                                "emitted_at": emitted_at, "skip": True})
             return
-        # §9.1 锚点可识别性校验（发送前第二道闸，与核心端源头校验互为冗余）：
+        # 锚点可识别性校验（发送前第二道闸，与核心端源头校验互为冗余）：
         # 事由回访类锚点必须有节点绑定与内容摘要——否则念头不转化为发送
         valid = [a for a in anchors if not str(a.get("node", "") or "")
                  or str(a.get("content", "") or "")]
@@ -2604,11 +2730,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 self._cover_fail_at = time.time()
             if (outcome or {}).get("retry"):
                 return  # 生成端临时失败，不 ack，下一轮再试
-            self.evolution.record(str(action.get("id", "")), False,
-                                  kind=str(action.get("category", "")),
-                                  text=reason)
+            if (outcome or {}).get("env"):
+                # 版权锁、音源缺失、服务端不支持这类是环境故障，不是「她这次没做成」：
+                # 记成出口失败会让这个出口被一次次降权，最后再也不被选中。
+                logger.info("[识海行为] 出口「%s」遇到环境故障，不记出口失败：%s",
+                            action.get("label"), reason[:80])
+            else:
+                self.evolution.record(str(action.get("id", "")), False,
+                                      kind=str(action.get("category", "")),
+                                      text=reason)
             self._last_fire_emitted_at = emitted_at
-            # C：skip 回执带上失败的动作与 ok=False，核心据此扣该行为的 Q。原来
+
             # action 留空，q_update 见空 action 直接 return——失败在 Q 表里不留
             # 痕迹，被历史成功抬高过的出口（如 sing_cover）下次还会被选中。
             self._write_fired({"action": str(action.get("id", "") or ""),
@@ -2618,7 +2750,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                "error": reason[:120]})
             return
         text = str(outcome.get("text", "") or "")
-        # 静默动作化（§5）：silence 不记录成功、不更新 Q、不进冷却——
+        # 静默动作化：silence 不记录成功、不更新 Q、不进冷却——
         # 沉默不是一次"成功的互动"，不该让 Q 表把 silence 越抬越高。
         if outcome.get("kind") == "silence":
             logger.info("[识海行为] 本轮选择沉默，不记录 Q 更新")
@@ -2668,16 +2800,39 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     action.get("label"), score,
                     text[:40] or outcome.get("media", ""))
 
+    async def _retry_phone_backlog(self) -> None:
+        """把「说定了但没落地」的闹钟补上，补成了主动告诉他一声。
+"""
+        done = await asyncio.to_thread(phone_mod.retry_pending)
+        if not done:
+            return
+        for item in done:
+            hh = int(item.get("hour") or 0)
+            mm = int(item.get("minute") or 0)
+            msg = f"闹钟补上了：{hh:02d}:{mm:02d}"
+            try:
+                await app_push_mod.report(
+                    "闹钟补上了", msg,
+                    fallback=lambda m=msg: self.sender.send(m))
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"[手机守卫] 补闹钟通知失败: {type(e).__name__} {e}")
+            try:
+                await self._remember_self_line(self.sender.target, msg, tag="手机")
+            except Exception:  # noqa: BLE001
+                pass
+            logger.info("[手机守卫] 补上闹钟 %02d:%02d", hh, mm)
+
     async def _remind_commitments(self, state: Dict[str, Any],
                                   max_n: int = 3) -> None:
         """承诺主动出口：把即将到期/已到期的账，主动发给鑫鑫一次。
 
-        为什么复用本循环而不另起守护线程 + heapq：这个插件已经有一条 asyncio
-        定时循环（watcher_interval 秒/轮），跨线程发消息要走
-        run_coroutine_threadsafe，崩溃面比现在大；而这里每轮只扫一遍内存里的
-        dict（几十条，微秒级），不会空转烧 CPU。去重由 reminded_ts 承担，
-        所以多轮也只提醒一次。
-        """
+    为什么复用本循环而不另起守护线程 + heapq：这个插件已经有一条 asyncio
+    定时循环（watcher_interval 秒/轮），跨线程发消息要走
+    run_coroutine_threadsafe，崩溃面比现在大；而这里每轮只扫一遍内存里的
+    dict（几十条，微秒级），不会空转烧 CPU。去重由 reminded_ts 承担，
+    所以多轮也只提醒一次。
+
+"""
         ledger = getattr(self, "_commit", None)
         if ledger is None:
             return
@@ -2688,7 +2843,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return
         if not due:
             return
-        # 2026-11-27：开口之前同样核一遍（同晨报那道的口径）。到点提醒最容易
+
         # 撞上「他上午已经考完了、下午我还来催」这种，一句逐字证据就能拦掉。
         try:
             due, _drop2 = agenda_mod.verify_commitments(
@@ -2707,8 +2862,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             try:
                 ledger.guard_owner_target(self.sender.target, owner)
                 msg = ledger.format_reminder(item)
-                # 2026-11-23：到期账也推手机弹窗（悬浮球轮询 /api/notice），
-                # 推不动再退回 QQ；原来只在 QQ 私聊里冒出来。
+
+
                 ok = await app_push_mod.report(
                     "到期提醒", msg,
                     fallback=lambda m=msg: self.sender.send(m))
@@ -2736,7 +2891,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @staticmethod
     def _now_is_quiet(now: float) -> bool:
-        """与 tasks.py 的 quiet_hours [23,7) 同口径。"""
+        """与 tasks.py 的 quiet_hours [23,7) 同口径。
+"""
         h = time.localtime(now).tm_hour
         return h >= 23 or h < 7
 
@@ -2753,8 +2909,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                  and self._now_is_quiet(time.time()))
         for day_key, key, msg in self._schedule.due_reminders(
                 time.time(), lead, quiet):
-            # 2026-11-23：课前提醒也走手机弹窗（悬浮球轮询 /api/notice），
-            # 推不动才退回 QQ。原来只发 QQ，手机不挂 QQ 就看不见。
+
+
             ok = await app_push_mod.report(
                 "课前提醒", msg,
                 fallback=lambda m=msg: self.sender.send(m))
@@ -2763,8 +2919,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 continue
             self._schedule.mark_fired(day_key, key)
             try:
+
+                # 几小时后她再看历史，会把它当成此刻的事实复述——
+                # "不管隔多久都说还有20分钟"就是这么来的。
                 await self._remember_self_line(
-                    self.sender.target, msg, tag="课前提醒")
+                    self.sender.target, msg,
+                    tag="课前提醒 " + time.strftime("%m-%d %H:%M"))
             except Exception:  # noqa: BLE001
                 pass
             via = getattr(app_push_mod, "LAST_CHANNEL", "")
@@ -2775,7 +2935,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     # ---------- 晨间简报（一天一条，有内容才发） ----------
 
     def _brief_state_path(self) -> str:
-        """简报去重标记的落点：plugin_data 下，不跟着插件目录走。"""
+        """简报去重标记的落点：plugin_data 下，不跟着插件目录走。
+"""
         try:
             from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
             base = os.path.join(str(get_astrbot_plugin_data_path()), "shihai_behavior")
@@ -2806,12 +2967,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                    send: bool = True) -> str:
         """晨间简报：到点一次，把当天还没做完的承诺列清楚。
 
-        两条取舍：
-        1) 只讲承诺账——这是唯一已经有真实数据、且"到点真的有用"的来源。
-           没有可说的就整条不发，不做"早安 + 天气"式的每天一条噪音。
-        2) 去重键是日期字符串，内存 + 落盘双份：内存挡同一早晨的多轮，
-           落盘挡"重启之后又发一遍"。
-        """
+    两条取舍：
+    1) 只讲承诺账——这是唯一已经有真实数据、且"到点真的有用"的来源。
+    没有可说的就整条不发，不做"早安 + 天气"式的每天一条噪音。
+    2) 去重键是日期字符串，内存 + 落盘双份：内存挡同一早晨的多轮，
+    落盘挡"重启之后又发一遍"。
+"""
         from datetime import datetime
 
         cfg: Dict[str, Any] = {}
@@ -2840,7 +3001,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 self._brief_day = day
                 return ""
             # 上一次发送失败（多半是 QQ 侧超时，消息其实可能已经送达）后
-            # 压 3 分钟再试，避免同一份简报被连发两遍（11-15 早上那次）。
+
             if time.time() - float(getattr(self, "_brief_fail_ts", 0.0) or 0.0) < 180.0:
                 return ""
 
@@ -2862,7 +3023,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"[晨间简报] 取课表失败: {type(e).__name__} {e}")
 
-        # 2026-11-21：与 commitments.BRIEF_WINDOW_SEC 同口径——
+
         # 晨报只列 36 小时内到期的账，远期的留在账本里不天天念。
         _now_b = time.time()
         rows = [x for x in rows
@@ -2870,9 +3031,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 or 0 < (float(x.due_ts) - _now_b) <= 36 * 3600]
         rows = sorted(rows, key=lambda x: (x.due_ts or float("inf")))
 
-        # 2026-11-27（鑫鑫：「加个每日早报前核验日程」）：念之前先核一遍。
-        # 账本里的 open 只说明「还没关」，不说明「还没发生」——11-13 记下的
-        # 「明天考数学竞赛」到 11-27 还挂着 open，早报就会把它再念一次，
+
         # 而这正是「记岔了」的来源。核验只看三件机器判得了的事：状态、
         # 到期是否已过、他本人有没有在逐字库里说过「考完了 / 取消了」。
         # 剔掉的不改账（改账会让状态互相打架），只留一行审计备查。
@@ -2923,8 +3082,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         try:
             if items:  # 只有含承诺账时才校验目标，纯课表不拦
                 ledger.guard_owner_target(self.sender.target, self.owner_qid)
-            # 2026-11-23：晨间简报走手机弹窗（悬浮球轮询 /api/notice）；
-            # 2026-12-11：改成弹窗和 QQ 私聊都发（both=True）——早上多半还没开
+
+
             # App，只推弹窗等于没推；QQ 侧失败也不拦，避免整条简报重发。
             ok = await app_push_mod.report(
                 "晨间简报", msg, both=True,
@@ -2934,10 +3093,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return ""
         if not ok:
             # 区分两种失败：
-            #   超时类（retcode=100 / TimedOut）→ QQ 侧没回执，但消息通常已经
-            #   落地，重试就是让他早上收到两遍（11-13、11-15、11-16 三次都是
-            #   这样）。这种情况按"已送达"记账，不重试。
-            #   其余（未连接、被风控拒等）→ 确实没发出去，压 3 分钟再试。
+            # 超时类（retcode=100 / TimedOut）→ QQ 侧没回执，但消息通常已经
+
+            # 这样）。这种情况按"已送达"记账，不重试。
+            # 其余（未连接、被风控拒等）→ 确实没发出去，压 3 分钟再试。
             err = str(getattr(self.sender, "last_send_error", "") or "")
             timeout_like = any(k in err.lower() for k in ("timeout", "timedout", "retcode=100"))
             if timeout_like:
@@ -2961,12 +3120,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _due_label(due_ts: float, due_text: str, end_ts: float = 0.0) -> str:
         """把承诺的到期时间渲染成"周X MM-DD HH:MM"（区间则带结束）。
 
-        2026-11-27 双戳改造后规矩变了两条：
-        1) 文本已是绝对说法（带 MM-DD，来自 commitments.render_due_text）就原样念，
-           不再靠词表猜要不要重算——猜就是 bug 的温床。
-        2) 有 end_ts 时一定要把结束也念出来：「14:00-16:00」压成一个 14:00 之后，
-           显示端就成了唯一还能看见"16:00 结束"的地方，别把它也弄丢。
-        """
+    1) 文本已是绝对说法（带 MM-DD，来自 commitments.render_due_text）就原样念，
+    不再靠词表猜要不要重算——猜就是 bug 的温床。
+    显示端就成了唯一还能看见"16:00 结束"的地方，别把它也弄丢。
+
+"""
         try:
             lt = time.localtime(due_ts)
         except Exception:  # noqa: BLE001
@@ -2989,7 +3147,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @filter.command("晨报", alias={"晨间简报", "早报"})
     async def cmd_morning_brief(self, event: AstrMessageEvent):
-        """手动看一眼今天的晨间简报。用法：/晨报"""
+        """手动看一眼今天的晨间简报。用法：/晨报
+"""
         sid = str(getattr(event, "get_sender_id", lambda: "")() or "")
         if str(self.owner_qid) and sid != str(self.owner_qid):
             yield event.plain_result("这个只给鑫鑫看。")
@@ -2999,7 +3158,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @filter.command("课表", alias={"课程", "今天的课"})
     async def cmd_schedule(self, event: AstrMessageEvent):
-        """手动查今天的课。用法：/课表"""
+        """手动查今天的课。用法：/课表
+"""
         sid = str(getattr(event, "get_sender_id", lambda: "")() or "")
         if str(self.owner_qid) and sid != str(self.owner_qid):
             yield event.plain_result("这个只给鑫鑫看。")
@@ -3017,9 +3177,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def cmd_douyin_watch_log(self, event: AstrMessageEvent):
         """手动查小满最近刷/搜了什么抖音。用法：/她看了啥
 
-        2026-11-21：记录一直在，只是没有入口——鑫鑫问"她刷了/搜索了
-        什么视频我要在哪看得到"。这里只读本地账本，不调模型，零成本。
-        """
+    什么视频我要在哪看得到"。这里只读本地账本，不调模型，零成本。
+
+"""
         sid = str(getattr(event, "get_sender_id", lambda: "")() or "")
         if str(self.owner_qid) and sid != str(self.owner_qid):
             yield event.plain_result("这个只给鑫鑫看。")
@@ -3051,7 +3211,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @filter.command("意愿", alias={"意愿格", "我填的"})
     async def cmd_will(self, event: AstrMessageEvent):
-        """看意愿格现状、最近填格留痕、今天说与不说各几次。用法：/意愿"""
+        """看意愿格现状、最近填格留痕、今天说与不说各几次。用法：/意愿
+"""
         sid = str(getattr(event, "get_sender_id", lambda: "")() or "")
         if str(self.owner_qid) and sid != str(self.owner_qid):
             yield event.plain_result("这个只给鑫鑫看。")
@@ -3066,7 +3227,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @filter.command("本子", alias={"我的本子", "想做的事"})
     async def cmd_book(self, event: AstrMessageEvent):
-        """看她自己那块本子：写下的事、到点的、收掉的。用法：/本子"""
+        """看她自己那块本子：写下的事、到点的、收掉的。用法：/本子
+"""
         sid = str(getattr(event, "get_sender_id", lambda: "")() or "")
         if str(self.owner_qid) and sid != str(self.owner_qid):
             yield event.plain_result("这个只给鑫鑫看。")
@@ -3085,8 +3247,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _audit_uv(self) -> Dict[str, float]:
         """当前 u / 阈值 / 差值，给账本用。
 
-        30 秒缓存：账本不该把状态文件读成热点。读不到就记 0，宁可缺数也不编数。
-        """
+    30 秒缓存：账本不该把状态文件读成热点。读不到就记 0，宁可缺数也不编数。
+
+"""
         now = time.time()
         cache = getattr(self, "_uv_cache", None)
         if cache and now - float(cache.get("at", 0.0) or 0.0) < 30:
@@ -3113,13 +3276,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
              sender: str = "", origin: str = "", media: str = "",
              anchor: str = "", extra: Optional[Dict[str, Any]] = None,
              decision_extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """所有外发通道的唯一出口（2026-12-11）。
+        """一条外发物 = 两本账各一行：`decisions.jsonl`（说/不说 + 由头，带
+    u/阈值/差值）与 `shihai_audit.jsonl`（产物正文 + 通道 + 是否成功）。
+    toolbox 的说说两头都不记——不是她没做，是没人记账。现在只留这一处。
 
-        一条外发物 = 两本账各一行：`decisions.jsonl`（说/不说 + 由头，带
-        u/阈值/差值）与 `shihai_audit.jsonl`（产物正文 + 通道 + 是否成功）。
-        以前三本账各写各的，11 月的 15 次外发在 decisions 里整段缺失、
-        toolbox 的说说两头都不记——不是她没做，是没人记账。现在只留这一处。
-        """
+"""
         aid = str(action or "")
         body = str(text or "")
         uv = self._audit_uv()
@@ -3160,9 +3321,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                   state: Dict[str, Any]) -> bool:
         """把一次执行的结局收口到 emit：成功、失败、主动沉默都记一笔。
 
-        失败也记 hold（带错误原因）：不然"她试过但没成"和"她压根没想做"
-        在账上长得一模一样，Q 表和漏斗都读不出来。
-        """
+    失败也记 hold（带错误原因）：不然"她试过但没成"和"她压根没想做"
+    在账上长得一模一样，Q 表和漏斗都读不出来。
+
+"""
         out = outcome or {}
         aid = str(action.get("id", "") or "")
         kind = str(out.get("kind", "") or "")
@@ -3226,7 +3388,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         return bool(out.get("ok"))
 
     def _write_audit(self, payload: Dict[str, Any]) -> None:
-        """只读旁路：写一行审计。任何异常都吞掉，绝不影响出话。"""
+        """只读旁路：写一行审计。任何异常都吞掉，绝不影响出话。
+"""
         try:
             payload["ts"] = time.time()
             with open(self.audit_path, "a", encoding="utf-8") as fh:
@@ -3241,10 +3404,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         except OSError as e:
             logger.warning(f"[识海行为] 回执写入失败: {e}")
 
-    # ---- 念头账本 thought_trace.jsonl（2026-12-11）--------------------------
+
     # 每一句 LLM 生成都要留档：给的 system 全文、user prompt、原始输出、耗时、
     # 这一次是第几遍，以及它后来怎么了（重写 / 被隐私闸拦下 / 说出口 / 选择沉默）。
-    # 以前只有"发出去了什么"有账，"她当时到底被喂了什么、吐了什么"全靠猜。
+
     def _thought_path(self) -> str:
         from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path as _g
         d = os.path.join(str(_g()), STATE_DIR_NAME)
@@ -3252,7 +3415,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         return os.path.join(d, "thought_trace.jsonl")
 
     def _thought_write(self, row: Dict[str, Any]) -> None:
-        """append 一行。失败只记 debug，绝不因为记账把出话搞挂。"""
+        """append 一行。失败只记 debug，绝不因为记账把出话搞挂。
+"""
         try:
             with open(self._thought_path(), "a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -3296,9 +3460,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _thought_outcome(self, stage: str, extra: Dict[str, Any] | None = None) -> None:
         """给最近一次念头补一条结局。
 
-        只在 120 秒内认账：超了就对不上是哪一句了，宁可不写，也别把结局错接到
-        别人头上（这正是 12-09 那条 gap_h=277777.8 的教训）。
-        """
+    只在 120 秒内认账：超了就对不上是哪一句了，宁可不写，也别把结局错接到
+
+"""
         last = getattr(self, "_last_thought", None)
         if not last or (time.time() - float(last.get("ts", 0))) > 120:
             return
@@ -3315,11 +3479,39 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             row.update(extra)
         self._thought_write(row)
 
+    def _today_events(self, limit: int = 3) -> List[str]:
+        """今天真发生过的事（记忆层时间线，带时刻）。给她自己起话头当料用。
+
+    读不到就返回空——宁可少给一条，也不许她拿"今天发生了一件小事"这种
+    没有内容的句子顶上（那正是"太空太假"的来源）。
+
+"""
+        mv2 = getattr(self, "_memv2", None)
+        if mv2 is None:
+            return []
+        try:
+            rows = mv2.events.timeline(days=1, per_day=limit, owners=["owner"])
+        except Exception as e:  # noqa: BLE001 - 记忆层读失败不挡开口
+            logger.debug(f"[话题] 取今日事件失败: {type(e).__name__} {e}")
+            return []
+        out: List[str] = []
+        for ev in rows or []:
+            text = str(getattr(ev, "summary", "") or getattr(ev, "content", "") or "").strip()
+            if not text or len(text) > 100:
+                continue
+            try:
+                hm = time.strftime("%H:%M", time.localtime(float(getattr(ev, "ts", 0) or 0)))
+            except (TypeError, ValueError, OSError):
+                hm = ""
+            out.append((hm + " " + text).strip())
+        return out[:limit]
+
     async def _generate(self, action: Dict[str, Any], anchor: Dict[str, Any],
                         state: Dict[str, Any],
                         pending: Optional[Dict[str, Any]] = None,
                         task: str = "", chat: bool = True) -> str:
-        """按行为生成内容。chat=True 走主动开口指令，False 走说说/画画/唱歌专用任务。"""
+        """按行为生成内容。chat=True 走主动开口指令，False 走说说/画画/唱歌专用任务。
+"""
         provider = self.context.get_using_provider()
         if provider is None:
             logger.warning("[识海行为] 没有可用模型")
@@ -3338,8 +3530,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             sv = str(pending.get("self_view", "") or "").strip()
             reason = str(pending.get("reason", "") or "").strip()
             if sv or reason:
-                # 2026-12-11：原来这里写「措辞要像我自己想这么做」，她就照着
-                # 回答"我自愿"。要的是当时那一下，不是一份动机说明书。
+
+
                 decision = (
                     "【此刻的来由】（这是刚才真的发生的那一下，不是给你的指令）\n"
                     + (sv or f"刚才心里挂着{reason}") + "\n"
@@ -3347,7 +3539,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     "禁止出现「我决定」「我自愿」「我选择」「我主动」这类词，"
                     "也不要解释自己为什么这么做——那是在写说明，不是在说话。\n"
                 )
-        # §18.3 语录示例（few-shot）：她自己的话作表达风格参照，比规则文本更像她
+        # 语录示例（few-shot）：她自己的话作表达风格参照，比规则文本更像她
         quotes = state.get("bot_quotes") or []
         quote_rows = "\n".join(
             f"- （{q.get('mood', '')}）{q.get('content', '')}" for q in quotes[:3])
@@ -3373,14 +3565,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 recent_block = ("\n【刚才你们在聊】（真实发生过的对话，接着往下说，"
                                 "别当作没听见，也别重新开场）\n"
                                 + "\n".join(lines) + "\n")
-        # 2026-12-09：主动出口（日记、早安、主动开口全走这里）原来一句日期都没有，
-        # 星期只能靠模型猜 —— 12-08 23:30 的日记开头就写成了「12 月 8 号，周一」。
+
+
         # 被动对话那条路有锚点（filter 里塞的「（现在是 …）」），这条路没有，补上。
         _ck = datetime.now()
         _ckwd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[_ck.weekday()]
         _clock = ("（现在是 " + _ck.strftime("%Y-%m-%d %H:%M") + " " + _ckwd + "）"
                   "这一行是系统时钟：日期、星期以它为准，别自己推算，也别沿用昨天的说法。\n")
-        # 反重复 + 外部素材（2026-12-11）：画画/说说/唱歌/抖音这四类"产出物"，
+
         # 生成前先把她最近真的做过什么摊开，并给不在聊天记录里的今日实况。
         # 没有这两块，模型只会从上下文里捞最眼熟的那个词（橘猫 / 晴天）。
         _akind = {"draw_share": "draw", "post_feed": "feed",
@@ -3389,7 +3581,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         novelty_block = ""
         if _akind:
             novelty_block = self._novelty.forbid(_akind) + self._novelty.pool_block()
-        # 2026-12-11：聊天这条路原来一条现实锚点都没有，她只能拿对话里的词复读。
+
+        # 主动开口同样以真画过的东西为准：没画过的画不许在话里出现。
+        if chat or _akind == "draw":
+            try:
+                _df = drawtruth_mod.fact_block().strip()
+            except Exception as e:  # noqa: BLE001 - 取不到就不加
+                logger.debug(f"[画图守卫] 事实块取不到: {type(e).__name__} {e}")
+                _df = ""
+            if _df:
+                novelty_block += "\n【画】" + _df + "\n"
+
         # 课表卡在时间上才给（上课前 45 分钟内 / 课上 / 刚下课 20 分钟），
         # 对不上就不提，避免她每句都硬塞一句"你今天有课吧"。
         _nowc = ""
@@ -3400,13 +3602,31 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if _nowc:
             novelty_block += ("\n（此刻的现实：" + _nowc
                               + "。话头正好对得上就顺口问一句，对不上别提。）\n")
+
+        # 一个人待着时写的那几句、本子上写着想做的、今天真发生过的。没有这一块，
+        # 没人跟她说话时她手里一条具体的料都没有，只能吐"有点想跟你说说话"，
+        # 或者干脆编一段没发生过的事。
+        topic_block = ""
+        topic_given: List[Dict[str, Any]] = []
+        topic_strict = False
+        if chat:
+            try:
+                _skip = set(self._novelty.recent("topic", days=5))
+                topic_block, topic_given = self._topic.block(
+                    skip=_skip, ongoing=bool(recent_block))
+                # 刚聊过的时候素材只是"顺口想起来"，不强制落到上面；
+                # 没人说话、这次是她自己起头，才要求必须落到某一条上。
+                topic_strict = bool(topic_block) and not recent_block
+            except Exception as e:  # noqa: BLE001 - 素材层坏了就当没有，不挡开口
+                logger.debug(f"[话题] 素材块拼接失败: {type(e).__name__} {e}")
+                topic_block, topic_given = "", []
         system = (_clock + self._persona_block() + "\n" + decision + pkg + recent_block
-                  + quote_block + novelty_block + "\n")
+                  + quote_block + novelty_block + topic_block + "\n")
         if task:
             system += task + "\n"
         if chat:
             system += self.intent_instruction_proactive
-            # 别当复读机（2026-12-11）：recent_block 只要求"接着往下说"，没禁
+
             # 换词重复，模型最省力的路径就是把他那句改写成正确的废话。
             system += (
                 "\n【别当复读机】不许把他刚说的话换个词再说一遍，也不许把他的"
@@ -3414,8 +3634,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 "一个判断（你觉得怎样）、一个具体细节（你想到哪件事、哪个画面、"
                 "哪一次），或者一点真实情绪（你现在什么感觉）。三样都没有，就别说。\n"
             )
-            # 主动开口也可以不说（2026-12-01）：把格子摆在她眼前，并给出"不说"的
-            # 出口。以前这一格是"被触发了就得说"，她想沉默也没有把手；现在
+
+
             # 沉默算一次她自己的决定，会进 decisions.jsonl，不是失败、不重试。
             system += will_mod.render_block()
             system += self._book_block("proactive")
@@ -3423,7 +3643,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                        "就只输出 " + will_mod.SENTINEL + " 这一个标记，别的什么都不写。"
                        "这不算失败，是你自己选的；说了就正常说那三件事以内的一句话。")
             if str(action.get("id", "")) == "promise_followup":
-                # 08:23 那次事故：约定是「到时候说声早安」，她却发成
+
                 # 「现在算到时候了没？」——把已经说好的事又推回去让对方确认，
                 # 听起来就是个空洞的招呼。约定到点了就直接做，别反问时机。
                 system += (
@@ -3433,7 +3653,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     "「你还记得吗」——那等于把已经说好的事又推回给对方确认。"
                     "只有约定内容本身确实含糊、无法执行时，才允许问一句具体是哪件事。")
             if str(action.get("id", "")) == "recall_share":
-                # 2026-12-14 事故：12-13 10:06 她发了「明天那趟班车，我上次就坐过站了」。
+
                 # 逐字库里从来没有「坐过站」这件事——她把鑫鑫说的「坐班车去主校区」
                 # 补成了一段有画面的第一人称回忆，事后自己承认「随口编的，没这事」。
                 # 根子在：这条行为只给了钩子，没要求素材真的存在。
@@ -3447,16 +3667,28 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     "时间不许用「明天」「后天」这种隔夜就会错的说法；"
                     "用今早、昨天上午、周三晚上这种从事实能直接算出来的说法。")
             if str(action.get("id", "")) == "douyin_idea":
-                # 2026-11-19 鑫鑫定：发抖音先只到「想」这一步，不画图、不配音、不发布。
-                # 生成和发布都没接进来（needs 为空，走的是纯文本出口），所以这里
-                # 唯一要防的是幻觉——别把"我想发"说成"我发了"。
+
+                # 生成和发布都没接进来（needs 为空，走的是纯文本出口）。
+
+
+                # ②原版只堵了"说已经发了"，没堵"说我看见了"，于是无身体的她写出
+                # "耳机漏出来的正好是 ratherbe" 这种目击句，等于编造。现在：抖音要说出口，
+                # 但画面细节必须来自鑫鑫说过的或刷到的话题，且只能以「我想拍/我想象」的口吻。
                 system += (
-                    "\n此刻你确实有点想拍条抖音。这次别用「想发条抖音」这种开头——"
-                    "第一句直接就是画面里的一件事或一个动作（谁、在哪、在干嘛），"
-                    "第二句才是你为什么想拍它。15~50 字，只输出正文。"
+                    "\n此刻你确实有点想拍条抖音。不要用「想发条抖音」这种空开头，"
+                    "但这次必须把抖音说出来——把念头说清楚，别只当旁白："
+                    "第一句说你自己这会儿怎么了（什么心情、因为什么），"
+                    "第二句是画面里的一件事或一个动作（谁、在哪、在干嘛），"
+                    "第三句说清你要把它拍成什么、想发在哪儿、为什么想拍。20~80 字，只输出正文。\n"
+                    "这段话鑫鑫会原样看到，他点头之后你就得照这条发——所以你写成什么样，"
+                    "说的就得是什么样，别净写些自己回头也拍不出来的空话。\n"
+                    "画面里的细节只许来自两处：鑫鑫跟你说过的事，或你最近刷到的话题。"
+                    "你不在场，所以不要写「我看见」「我听见」「正好被我撞见」这类目击句，"
+                    "也不要编造别人耳机里放什么这种只有站在旁边才知道的细节——"
+                    "说成「我想拍」「我想象过」才是真话。\n"
                     "不要说已经发了、不要描述成品、不要提画图/配音/剪辑，"
                     "也不要问他「要我发吗」这种请示。")
-                # 承诺一致（2026-12-11）：刚才在聊天里说好要发什么，就发那件事，
+
                 # 别临场换成另一件（"说好了发 X，结果发了 Y"的毛病在这里堵）。
                 try:
                     _promise = self._novelty.promise_from(self._recent_dialog(limit=12, window=24 * 3600))
@@ -3465,7 +3697,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                    "就发这件事，别临时换成别的。")
                 except Exception:  # noqa: BLE001 - 取不到承诺就当没有
                     pass
-                # 2026-11-21：她原来只能说一句空泛的"想发条抖音"，因为这条
+
                 # 行为 needs 为空、手里没有任何素材，跟真实链路完全不搭。
                 # 这里把最近刷到的标题递给她当由头，让念头落到具体东西上。
                 try:
@@ -3474,13 +3706,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     _wd = json.loads(_wp.read_text(encoding="utf-8"))
                     _picks = []
                     for _it in list(_wd.get("items") or [])[-3:]:
-                        for _t in watch_mod.item_tags(_it, 3):
+                        if _it.get("off_target"):
+                            continue
+                        for _t in watch_mod.item_brief(_it, 2):
                             if _t and _t not in _picks:
                                 _picks.append(_t[:12])
                     if _picks:
-                        # 2026-12-14 鑫鑫：「光说想发条抖音，说不出具体为什么，
-                        # 想发的内容跟看到的也没关系」——因为这里原话是「也可以完全不提」。
-                        # 改成必须落到其中一条上，落不住就别开口。
+
+
                         system += ("\n你最近刷到过这些话题。第二句的由头必须落在其中一条上"
                                    "（说清是哪条、哪一点让你想拍）：\n"
                                    + "\n".join(f"- {_p}" for _p in _picks[:4])
@@ -3491,7 +3724,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         else:
             system += ("只输出结果本身：不要引号、不要解释、不要提任何字段名或数值；"
                        "不要说自己被程序触发，也不要把鑫鑫做过的事写成你做的。")
-        # 2026-12-11 念头账本：这句话被喂了什么、吐了什么、是第几遍，全留档。
+
         try:
             _caller = sys._getframe(1).f_code.co_name
         except Exception:  # noqa: BLE001
@@ -3521,19 +3754,44 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                     f"{type(e).__name__} {e}")
             logger.warning(f"[识海行为] 生成失败: {type(e).__name__} {e}")
             return ""
+
+        # 其中一条上（具体的画面/句子/事），否则就是"只有感受、没有内容"的空话，
+        # 或者是她自己编的一段。核不住的按她主动沉默处理：不重试、不烧第二次调用。
+        if chat and out and topic_given and not will_mod.silent_only(out):
+            try:
+                _hit = topic_mod.TopicSeed.matched(topic_given, out)
+            except Exception as e:  # noqa: BLE001 - 核对失败宁可放行，不误杀
+                _hit = []
+                logger.debug(f"[话题] 落地核对失败: {type(e).__name__} {e}")
+            for _row in _hit:
+                try:
+                    self._novelty.mark("topic", str(_row.get("key") or ""))
+                except Exception:  # noqa: BLE001 - 记账失败不影响出话
+                    pass
+            if not _hit and topic_strict:
+                logger.info("[话题] 这句没落到任何一件真事上，按空话拦下：%s", out[:50])
+                out = will_mod.SENTINEL
         await self._thought_log(_tid, _caller, _aid, intent_type, chat, _attempt,
                                 system, prompt, out,
                                 int((time.time() - _t0) * 1000), _model, None)
+
+        # 鑫鑫点头之后 post_douyin 拿它核对——发的必须是这一条，不许另起炉灶。
+        if _aid == "douyin_idea" and out:
+            try:
+                from .modules import douyin_idea as idea_mod
+                idea_mod.save_idea(str(out), source="proactive")
+            except Exception as e:  # noqa: BLE001 - 记账失败不能影响出话
+                logger.warning(f"[识海行为] 抖音念头记账失败: {type(e).__name__} {e}")
         return out
 
     async def feed_remember(self, content: str, by_self: bool = True) -> None:
         """发完说说之后，把"我发过这条、写的是什么"补进她自己的历史。
 
-        2026-12-11 的洞：说说只进了反重复账本（recent_artifacts.json），没进
-        上下文，所以他问"你刚发的那条写了什么"时，她的 messages 里压根没有
-        那句话——只能说不知道，或者照着印象现编一条。图和歌都有入史
-        （tag=主动发图 / 唱歌给你听），偏偏说说漏了。
-        """
+    上下文，所以他问"你刚发的那条写了什么"时，她的 messages 里压根没有
+    那句话——只能说不知道，或者照着印象现编一条。图和歌都有入史
+    （tag=主动发图 / 唱歌给你听），偏偏说说漏了。
+
+"""
         body = str(content or "").strip()
         if not body:
             return
@@ -3551,10 +3809,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def _archive_proactive(self, text: str, kind: str = "text") -> None:
         """主动开口的话也归档到 transcript。
 
-        被动回复走 _archive_transcript（有 event 可拿 turn_id）；主动开口没有
-        event，只能按 target 记。不记的后果是她自己也不知道说过——2026-11-19
-        她冒出一句"想发条抖音"，之后再问就完全断片。
-        """
+    被动回复走 _archive_transcript（有 event 可拿 turn_id）；主动开口没有
+    她冒出一句"想发条抖音"，之后再问就完全断片。
+
+"""
         try:
             body = str(text or "").strip()
             if not body:
@@ -3576,10 +3834,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _recent_dialog(self, limit: int = 6, window: float = 6 * 3600) -> list:
         """主动开口前先取最近的对话，不然一定会说出脱节的话。
 
-        2026-11-19 那次：她正在跟鑫鑫聊抖音发布，突然冒出一句"心里痒痒想发条
-        抖音"——内容不算错，但像是没听见前文。根因就是 _generate 里从来没拼过
-        对话记录，只有 intent 包（记忆条目 + 情绪 + 阈值）。
-        """
+    抖音"——内容不算错，但像是没听见前文。根因就是 _generate 里从来没拼过
+    对话记录，只有 intent 包（记忆条目 + 情绪 + 阈值）。
+
+"""
         try:
             store = getattr(self, "_transcript", None)
             if store is None:
@@ -3598,12 +3856,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _recent_for_hold(self, window: float = 90.0):
         """主动开口前的"对方是不是还在说"探测 → (条数, 距上一条秒, 最后一条文本)。
 
-        数据只能来自 transcript：对话层有 sender_id / origin，事实层没有。
-        所以这件事本身就是"只能用对话层做"的判断。
+    数据只能来自 transcript：对话层有 sender_id / origin，事实层没有。
+    所以这件事本身就是"只能用对话层做"的判断。
 
-        origin 用尾部匹配而不是整串相等 —— 历史上 platform_id 换过，库里同时
-        存在 `napcat:FriendMessage:<qq>` 和 `qq:FriendMessage:<qq>` 两种写法。
-        """
+    origin 用尾部匹配而不是整串相等 —— 历史上 platform_id 换过，库里同时
+    存在 `napcat:FriendMessage:<qq>` 和 `qq:FriendMessage:<qq>` 两种写法。
+
+"""
         try:
             now = time.time()
             rows = self._transcript.get_range(now - window, now)
@@ -3628,9 +3887,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     async def _execute(self, action: Dict[str, Any], anchor: Dict[str, Any],
                        state: Dict[str, Any], pending: Dict[str, Any]) -> Dict[str, Any]:
-        """一个行为一个出口。返回 {ok, kind, text, media, error, retry}。"""
+        """一个行为一个出口。返回 {ok, kind, text, media, error, retry}。
+"""
         aid = str(action.get("id", ""))
-        # 静默动作化（§5）：silence 是"主动选择不说话"，不生成文字、不发消息。
+        # 静默动作化：silence 是"主动选择不说话"，不生成文字、不发消息。
         # 直接返回 ok=True 但空内容，让上层知道这是主动沉默，不是失败。
         if aid == "silence":
             logger.info("[识海行为] 主动选择沉默（silence 动作）")
@@ -3642,7 +3902,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if aid == "sing_cover":
             return await self._proactive_sing(action, anchor, state, pending)
         text = await self._generate(action, anchor, state, pending)
-        # 主动开口前她自己选了沉默（2026-12-01）：模型只回了沉默标记。
+
         # 走 silence 出手，不重试、不进补发队列——不说的意思就是不说。
         if will_mod.silent_only(text):
             why = will_mod.strip_sentinel(text)[:60]
@@ -3654,7 +3914,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if not text:
             return {"ok": False, "retry": True, "error": "模型返回为空"}
         if not await self.sender.send(text):
-            # 协议端整个不在时，这句话就彻底没了（11-22 19:55 三条提醒、20:46 说说
+
             # 都是这么丢的）。进补发队列，协议端回来后补上。
             if self._worth_replay():
                 self._outbox_push({"kind": "text", "text": text, "remember": text})
@@ -3674,7 +3934,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         return {"ok": True, "kind": "text", "text": text}
 
     async def _proactive_post(self, action, anchor, state, pending) -> Dict[str, Any]:
-        # 承诺一致（2026-12-11）：她刚在聊天里提过"要发什么"，那段原话就是硬
+
         # 约束，不能临场换成另一件事（"说好了发 X，结果发了 Y"就是这么来的）。
         try:
             promise = self._novelty.promise_from(self._recent_dialog(limit=12, window=24 * 3600))
@@ -3721,9 +3981,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _draw_caption(prompt: str) -> str:
         """主动发图的配文：把画面描述压成一句能自证的话。
 
-        原来的配文只有「画好了，给你」，图上是什么全靠对方猜。这里取描述前
-        一两段（逗号/句号切）拼进配文，读起来仍是她的口气。
-        """
+    一两段（逗号/句号切）拼进配文，读起来仍是她的口气。
+
+"""
         s = re.sub(r"\s+", "", str(prompt or ""))
         s = re.sub(r"^(画面|图片|想画)", "", s)
         parts = [p.strip() for p in re.split(r"[，。；、,;！!？?]", s) if p.strip()]
@@ -3734,12 +3994,15 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             head = f"{head}，{p}" if head else p
         return f"画好了，给你。{head}" if head else "画好了，给你。"
 
-    async def _proactive_draw(self, action, anchor, state, pending) -> Dict[str, Any]:
+    async def _proactive_draw(self, action, anchor, state, pending,
+                              hint: str = "") -> Dict[str, Any]:
         prompt = await self._generate(
             action, anchor, state, pending,
             task=("你想画一张图发给鑫鑫。第一行开头先标主体：【她】=画面里有你自己，"
                   "【景】=只是动物/风景/东西、没有你。标完后接一句画面描述"
-                  "（主体 + 场景 + 风格，20~60 字），不要解释、不要引号、不要提工具。"),
+                  "（主体 + 场景 + 风格，20~60 字），不要解释、不要引号、不要提工具。"
+                  + (f"\n你刚跟他说要画的是这件事：「{hint[:60]}」。就照这个画，"
+                     "别换成别的。" if hint else "")),
             chat=False)
         if not prompt:
             return {"ok": False, "retry": True, "error": "画面描述生成失败"}
@@ -3751,7 +4014,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"画图失败：{type(e).__name__} {e}"}
         # 配文必须能自证：只发「画好了，给你」时，对方看到的是一张没有前因的图，
-        # 追一句"你画这个干嘛"只能靠猜（11-22 21:06 就是这么被追问的）。
+
         caption = self._draw_caption(prompt)
         line = f"画好了，给你。（画面：{prompt}）"
         if not await self.sender.send_image(path, caption):
@@ -3776,8 +4039,61 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         self._snf_note("draw_share", f"{caption}｜{prompt}", pending, anchor)
         return {"ok": True, "kind": "draw", "text": prompt, "media": str(path)}
 
+    async def _draw_now(self, hint: str = "") -> None:
+        """她说「我现在画一张」，就真的画一张发出去。
+
+        被动聊天里那条回复已经发出去了，这里补的是图本身；画不成也要说清楚，
+        不能让她前一句"我现在画"后面什么都没有。
+        """
+        now = time.time()
+        if now - float(getattr(self, "_draw_promise_at", 0.0) or 0.0) < 1800:
+            logger.info("[画图守卫] 半小时内已经兑现过一次画图承诺，这次不重复画")
+            return
+        self._draw_promise_at = now
+        try:
+            state = self._read_state()
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"[画图守卫] 状态读不到，用空状态: {type(e).__name__} {e}")
+            state = {}
+        action = {"id": "draw_share", "label": "画一张给他看",
+                  "intent_type": "主动关心", "category": "对话与表达"}
+        try:
+            out = await self._proactive_draw(action, {}, state, None, hint=hint)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[画图守卫] 承诺的画没画成: {type(e).__name__} {e}")
+            out = {"ok": False, "error": str(e)}
+        if (out or {}).get("ok"):
+            logger.info("[画图守卫] 「我现在画一张」已经真画出来并发出了")
+            self._write_audit({"action": "draw_promise_done", "path": "passive",
+                               "hint": str(hint)[:60]})
+            return
+        err = str((out or {}).get("error", "") or "")[:100]
+        logger.warning("[画图守卫] 承诺的画没画成：%s", err)
+        self._write_audit({"action": "draw_promise_failed", "path": "passive",
+                           "error": err})
+        try:
+            await self.sender.send("这张我还没画成，晚点再给你看。")
+        except Exception:  # noqa: BLE001 - 报个实话也发不出去就算了
+            pass
+
+    def _sing_fallbacks(self, exclude: set[str]) -> list[str]:
+        """换歌重试的候选：库里已经有伴奏、这七天没唱过也没失败过的。
+
+        只从「手上真有音频」的曲库里挑，才不会再撞一次版权锁。
+        """
+        try:
+            titles = self._novelty.songs(limit=8)
+        except Exception:  # noqa: BLE001
+            return []
+        try:
+            bad = (set(self._novelty.recent("sing_fail", 7))
+                   | set(self._novelty.recent("sing_ban", 3650)))
+        except Exception:  # noqa: BLE001
+            bad = set()
+        return [t for t in titles if t not in exclude and t not in bad]
+
     async def _proactive_sing(self, action, anchor, state, pending) -> Dict[str, Any]:
-        # 2026-12-11 改：原来允许"同一首 + 新由头"，结果她每次都编一个新由头
+
         # 继续唱《晴天》——闸形同虚设。现在近七天唱过的一律不给选，另附一份
         # 库里有伴奏的候选清单，让她从清单里挑。
         sung_recent = self._novelty.recent("sing", 7)
@@ -3788,6 +4104,22 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             task += ("\n这几首你最近唱过，这次一律不要再唱："
                      + "、".join(f"《{s}》" for s in sung_recent[-5:])
                      + "。换一首，哪怕是很久没唱的。")
+
+        try:
+            failed_recent = self._novelty.recent("sing_fail", 7)
+        except Exception:  # noqa: BLE001
+            failed_recent = []
+        if failed_recent:
+            task += ("\n这几首上次找音源没找着（多半是版权锁），这次也别挑："
+                     + "、".join(f"《{s}》" for s in failed_recent[-5:]))
+
+        try:
+            banned = self._novelty.recent("sing_ban", 3650)
+        except Exception:  # noqa: BLE001
+            banned = []
+        if banned:
+            task += ("\n这几首他明确说过不要唱，一首也别挑："
+                     + "、".join(f"《{s}》" for s in banned[-8:]))
         task += self._novelty.songs_block()
         raw = await self._generate(
             action, anchor, state, pending,
@@ -3802,6 +4134,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         reason = parts[1].strip() if len(parts) > 1 else ""
         if not title:
             return {"ok": False, "retry": True, "error": "歌名生成失败"}
+        # 禁唱名单硬拦：模型没听提示也没关系，这里直接不让这首出去。
+        try:
+            if title in set(self._novelty.recent("sing_ban", 3650)):
+                return {"ok": False, "retry": True,
+                        "error": f"《{title}》在禁唱名单里，换一首"}
+        except Exception:  # noqa: BLE001
+            pass
         # 还是挑了近七天唱过的：先让她重挑一次，仍然重复就从候选清单里兜底，
         # 不再让她用"新由头"把同一首歌唱第二遍。
         if title in sung_recent:
@@ -3823,20 +4162,32 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     title = fallback[0]
                     reason = reason or "很久没唱这首了"
         audio = None
-        songs = await self._netease_search(title)
-        if songs:
-            song = songs[0]
-            audio = await self._netease_download(song.get("id"), str(song.get("name") or title))
-        if not audio:
-            songs = await self._qq_search(title)
-            if songs:
-                song = songs[0]
-                audio = await self._qq_download(song.get("id"), str(song.get("name") or title))
-        if not audio:
-            return {"ok": False, "error": f"没找到可翻唱的《{title}》音源"}
+
+
+        # 网易云多首 → QQ 备源 → 本地曲库。
+        src_path, src_name, _src_title, src_err = await self._resolve_song_source(title)
+        if not src_path:
+            # 失败记账：同一首 7 天内别再让她挑，否则她会反复撞同一堵墙
+            try:
+                self._novelty.mark("sing_fail", title)
+            except Exception:  # noqa: BLE001
+                pass
+            # 单首歌没音源是版权问题，不是「这次唱歌失败」。库里已经有伴奏的歌
+            # 换一首再试，别让一次撞锁把整个出口判死。
+            for alt in self._sing_fallbacks(set(sung_recent) | {title}):
+                _p, _n, _t, _e = await self._resolve_song_source(alt)
+                if _p:
+                    logger.info("[识海行为] 《%s》没音源，换成《%s》唱", title, alt)
+                    title, reason = alt, (reason or "换一首本来就有伴奏的")
+                    src_path, src_name = _p, _n
+                    break
+        if not src_path:
+            return {"ok": False, "env": True,
+                    "error": src_err or f"《{title}》没有可用音源"}
+        audio = (src_path, src_name)
         try:
             # _request_cover 的签名是 tuple[Path, str, str, bool, str]，五个返回值。
-            # 这里原先只解四个，12-14 那次「翻唱失败：ValueError too many values to
+
             # unpack (expected 4)」就是崩在这一行——歌没唱成还撞了 1 小时熔断。
             output, model, _index, _cache, _report = await self._request_cover(
                 audio[0], audio[1], self._configured_model(), 0, 0,
@@ -3874,7 +4225,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     # ---------- LLM 工具：涌现接口 ----------
 
     # ------------------------------------------------------------ 中国象棋
-    # 2026-11-25 加：棋规和算度全在本地（chess.py + Pikafish），LLM 只管把
+
     # 引擎着法说成人话。一次交互进上下文的就是鑫鑫着法 + 棋盘文本（~70 token）。
 
     @filter.llm_tool("fill_self")
@@ -3882,15 +4233,15 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                         value: str, why: str):
         """填「意愿格」——只有你自己能填的那一格，代码不会替你算，也不会替你改。
 
-        什么时候用：你想说清楚自己此刻愿不愿意开口、为什么、打算什么时候再开口，
-        或者想把之前填的改掉/清空。填了会追加留痕，下一轮你自己看得见填过什么。
+    什么时候用：你想说清楚自己此刻愿不愿意开口、为什么、打算什么时候再开口，
 
-        Args:
-            field (str): 格子名。用 want_talk（愿不愿意开口）、why（为什么）、
-                rejoin_at（什么时候再开口）；也可以自己起一个短名字。
-            value (str): 要填的内容，一句话（30 字以内）；留空 = 把这一格清空。
-            why (str): 你为什么这么填。必填——没理由的改动会被拒绝，等于没填。
-        """
+    Args:
+    field (str): 格子名。用 want_talk（愿不愿意开口）、why（为什么）、
+    rejoin_at（什么时候再开口）；也可以自己起一个短名字。
+    value (str): 要填的内容，一句话（30 字以内）；留空 = 把这一格清空。
+    why (str): 你为什么这么填。必填——没理由的改动会被拒绝，等于没填。
+
+"""
         ctx = self._will_ctx(event)
         r = will_mod.fill_self(
             field, value, why,
@@ -3908,14 +4259,15 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def self_gate(self, event: AstrMessageEvent, action: str, why: str):
         """这一轮说还是不说，由你自己定。
 
-        action=hold 表示你现在不想开口：闸门放行就把这条消息真的吞掉，并留痕；
-        放行不了会告诉你原因（承诺到期、安全类、鑫鑫在群里点你名、今天沉默超预算），
-        那就正常回一句。调用 hold 之后不要再写正文。
+    action=hold 表示你现在不想开口：闸门放行就把这条消息真的吞掉，并留痕；
+    放行不了会告诉你原因（承诺到期、安全类、鑫鑫在群里点你名、今天沉默超预算），
+    那就正常回一句。调用 hold 之后不要再写正文。
 
-        Args:
-            action (str): "hold"（这一轮不说）或 "speak"（照常回）
-            why (str): 你自己的一句话理由，如「现在不想解释」「想等晚上再说」
-        """
+    Args:
+    action (str): "hold"（这一轮不说）或 "speak"（照常回）
+    why (str): 你自己的一句话理由，如「现在不想解释」「想等晚上再说」
+
+"""
         a = str(action or "").strip().lower()
         ctx = self._will_ctx(event)
         if a in ("hold", "silent", "silence", "不说", "沉默"):
@@ -3946,18 +4298,16 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                          when: str = "", note: str = ""):
         """在自己本子上写一条：想做什么、什么时候再回到这儿。
 
-        这是你自己的一块地方——写下的原话原样留着，代码不改写、不评价、不替你
-        定要不要做。到你说的那个时间，会把它摆回你眼前一遍（最多两遍），说说不说
-        还是你定；不想做了就调 close_wish 收掉，收掉也算数。
-        什么时候用：你心里冒出"等我一个人的时候想干点什么"、"这话现在不想说、
-        等晚上再说"这类事，就记一笔，不用当场做。
+    定要不要做。到你说的那个时间，会把它摆回你眼前一遍（最多两遍），说说不说
+    还是你定；不想做了就调 close_wish 收掉，收掉也算数。
+    什么时候用：你心里冒出"等我一个人的时候想干点什么"、"这话现在不想说、
+    等晚上再说"这类事，就记一笔，不用当场做。
 
-        Args:
-            want (str): 想做什么，一句自己的话（200 字以内），原样存。
-            when (str): 什么时候再回到这儿。写 22:30 / 明天 09:00 / +2h /
-                12-05 09:00 都行；留空 = 不定时，只放着不催。
-            note (str): 想顺手留下的补充，比如当时在干什么、为什么突然想到。
-        """
+    Args:
+    want (str): 想做什么，一句自己的话（200 字以内），原样存。
+    when (str): 什么时候再回到这儿。写 22:30 / 明天 09:00 / +2h /
+
+"""
         try:
             r = book_mod.add(want, when=when, note=note)
         except ValueError as e:
@@ -3975,12 +4325,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def read_wishes(self, event: AstrMessageEvent, status: str = "open"):
         """翻自己的本子：还放着什么、已经收掉什么。
 
-        什么时候用：你想不起来自己写过什么，或者鑫鑫问"你最近想做什么"，
-        直接读这里的事实，别靠回忆。
+    什么时候用：你想不起来自己写过什么，或者鑫鑫问"你最近想做什么"，
+    直接读这里的事实，别靠回忆。
 
-        Args:
-            status (str): open（只看还放着的，默认）或 all（连收掉的一起看）。
-        """
+    Args:
+    status (str): open（只看还放着的，默认）或 all（连收掉的一起看）。
+
+"""
         rows = book_mod.rows()
         if not rows:
             return "本子还是空的，没写过什么。"
@@ -4001,13 +4352,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                          outcome: str = ""):
         """把本子上的一条收掉：做完了、或者不想做了。
 
-        收掉会留痕，写一句结局（做了什么、为什么收了）。收掉也算数，
-        不会有人把它当成"没做"。
+    收掉会留痕，写一句结局（做了什么、为什么收了）。收掉也算数，
+    不会有人把它当成"没做"。
 
-        Args:
-            wish_id (str): 条目编号，如 w03。
-            outcome (str): 一句话结局，比如"讲完了，他没嫌我啰嗦"或"想想也不是真想干"。
-        """
+    Args:
+    wish_id (str): 条目编号，如 w03。
+    outcome (str): 一句话结局，比如"讲完了，他没嫌我啰嗦"或"想想也不是真想干"。
+
+"""
         r = book_mod.close(wish_id, outcome=outcome)
         if not r.get("ok"):
             return f"没收成：{r.get('error')}"
@@ -4017,14 +4369,15 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def chess_play(self, event: AstrMessageEvent, move: str):
         """下中国象棋：鑫鑫报一步着法，本地引擎应一步。
 
-        鑫鑫和你下象棋时用：鑫鑫说的着法（如「炮二平五」「马8进7」「兵3进1」）
-        原样传给 move，不用自己算棋；也接受坐标（如 h2e2）。返回当前棋盘文本，
-        把「谁走了什么」和棋盘念给鑫鑫听，再自然地加一句棋评或垃圾话。
-        鑫鑫问「来一盘象棋」先调 chess_new；想看盘不走着法就调 chess_board。
+    鑫鑫和你下象棋时用：鑫鑫说的着法（如「炮二平五」「马8进7」「兵3进1」）
+    原样传给 move，不用自己算棋；也接受坐标（如 h2e2）。返回当前棋盘文本，
+    把「谁走了什么」和棋盘念给鑫鑫听，再自然地加一句棋评或垃圾话。
+    鑫鑫问「来一盘象棋」先调 chess_new；想看盘不走着法就调 chess_board。
 
-        Args:
-            move (str): 鑫鑫的着法，中文谱着或坐标，如 炮二平五 / 马8进7 / h2e2
-        """
+    Args:
+    move (str): 鑫鑫的着法，中文谱着或坐标，如 炮二平五 / 马8进7 / h2e2
+
+"""
         g = chess_mod.game()
         r = g.play(str(move or "").strip())
         board = r.get("board") or ""
@@ -4045,8 +4398,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def chess_board(self, event: AstrMessageEvent):
         """看当前象棋局面和最近着法，不做任何走子。
 
-        鑫鑫问"现在什么局面""棋盘什么样""到谁走了"时用。
-        """
+    鑫鑫问"现在什么局面""棋盘什么样""到谁走了"时用。
+
+"""
         d = chess_mod.game().describe()
         if not d.get("recent"):
             return "还没开过局。鑫鑫想下的话调 chess_new 开一盘。"
@@ -4062,9 +4416,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def chess_new(self, event: AstrMessageEvent, side: str):
         """开一局新的中国象棋。鑫鑫说"再来一盘""下一局象棋"时用。
 
-        Args:
-            side (str): 鑫鑫执哪边——"红"（默认，鑫鑫先走）或"黑"（引擎先走一步）
-        """
+    Args:
+    side (str): 鑫鑫执哪边——"红"（默认，鑫鑫先走）或"黑"（引擎先走一步）
+
+"""
         s = str(side or "红").strip().lower()
         user_side = "b" if s in ("黑", "黑方", "b", "black") else "w"
         g = chess_mod.game()
@@ -4075,8 +4430,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     @filter.llm_tool("behavior_list")
     async def behavior_list(self, event: AstrMessageEvent):
         """列出涌现行为空间：每个行为的类别、开关、触发条件（requires）、当前π得分和Q值、是否此刻可涌现。鑫鑫问"你现在能做哪些事/你都想干什么"时用；也用于自己决策前看一眼候选。
-
-        """
+"""
         state = self._read_state()
         rows = self.policy.rankings(state, self.behaviors, self._available_needs())
         lines = ["【涌现行为空间】（π = Q + β·g·φ）"]
@@ -4099,10 +4453,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                             enabled: str):
         """开关一个涌现行为（涌现接口调参）。鑫鑫说"别再主动找我了""你可以主动给我唱歌了"这类要求时用。behavior_id 用 behavior_list 里查到的行为英文 id；enabled 传 true/false。也可以让鑫鑫直接编辑 behaviors.json 加自定义行为。
 
-        Args:
-            behavior_id (str): 行为 id，如 care_inquiry、sing_cover
-            enabled (str): true 开启 / false 停用
-        """
+    Args:
+    behavior_id (str): 行为 id，如 care_inquiry、sing_cover
+    enabled (str): true 开启 / false 停用
+
+"""
         behavior_id = str(behavior_id or "").strip()
         on = str(enabled).strip().lower() in ("1", "true", "yes", "on")
         for act in self.behaviors:
@@ -4118,9 +4473,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def behavior_fire_now(self, event: AstrMessageEvent, note: str):
         """立刻走一遍涌现流程：从当前状态选行为、生成并发给鑫鑫（平时由看门狗自动做）。只在鑫鑫明确说"你现在主动找我一次/测试一下主动开口"时用，禁止频繁调用。
 
-        Args:
-            note (str): 一句话备注写进日志（便于回溯这次是手动触发的）
-        """
+    Args:
+    note (str): 一句话备注写进日志（便于回溯这次是手动触发的）
+
+"""
         state = self._read_state()
         pending = state.get("fire_pending") or {}
         if not pending:
@@ -4176,9 +4532,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def query_schedule(self, event: AstrMessageEvent, day: str = "today"):
         """查课表：今天 / 明天 / 本周整周。鑫鑫问「今天有什么课」「明天几点上课」「这周怎么排」「现在第几周」时用。只读；要改课表时间用 revise_class_block / revise_course。
 
-        Args:
-            day (str): "today" 今天 / "tomorrow" 明天 / "week" 本周七天全列
-        """
+    Args:
+    day (str): "today" 今天 / "tomorrow" 明天 / "week" 本周七天全列
+
+"""
         raw = str(day or "").strip().lower()
         if raw in ("week", "本周", "这周", "一周", "整周", "本周的课"):
             week = self._schedule.current_week()
@@ -4200,9 +4557,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def log_express(self, event: AstrMessageEvent, detail: str = ""):
         """鑫鑫口述一条快递（不是短信转发）：说「顺丰到了，取件码 5-2-108」「驿站有个我的包裹」但系统没收到短信时，用这个手动记一条取快递待办，接进未来管理与顺路提醒。
 
-        Args:
-            detail (str): 鑫鑫的原话，含承运商/取件码/驿站名称
-        """
+    Args:
+
+"""
         return self.task_engine.create_manual(detail)
 
     @filter.llm_tool("revise_class_block")
@@ -4210,11 +4567,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                  start: str = "", end: str = ""):
         """改某个课块的上课/下课时间（如上午 3-4 节）。鑫鑫说「上午是 9:45 到 11:25」「7-8 节两点十分上」时用；只动时段，不动课程。
 
-        Args:
-            block (str): 课块编号，如 "3-4"、"7-8"
-            start (str): 上课时间 HH:MM，可空
-            end (str): 下课时间 HH:MM，可空
-        """
+    Args:
+    block (str): 课块编号，如 "3-4"、"7-8"
+    start (str): 上课时间 HH:MM，可空
+    end (str): 下课时间 HH:MM，可空
+
+"""
         ok, msg = self._schedule.set_block(block, start=start, end=end)
         logger.info("[课表] 改课块 %s ok=%s：%s", block, ok, msg)
         return msg
@@ -4225,15 +4583,16 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                             end_section: str = "", location: str = "",
                             parity: str = "", week_range: str = ""):
         """改某门课的时间/地点/周次，只改传了的字段，其余保持。
-        
-        Args:
-            name (str): 课程名或简称，如 模电、马原
-            weekday (str): 周几 1-7，可空
-            start_section (str): 开始节次，可空
-            end_section (str): 结束节次，可空
-            location (str): 教室，可空
-            parity (str): all/even/odd，可空
-            week_range (str): 周次范围如 1-12，可空"""
+
+    Args:
+    name (str): 课程名或简称，如 模电、马原
+    weekday (str): 周几 1-7，可空
+    start_section (str): 开始节次，可空
+    end_section (str): 结束节次，可空
+    location (str): 教室，可空
+    parity (str): all/even/odd，可空
+    week_range (str): 周次范围如 1-12，可空
+"""
         def _int(v):
             v = str(v or "").strip()
             if not v:
@@ -4254,7 +4613,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
     @filter.llm_tool("task_list")
     async def task_list(self, event: AstrMessageEvent):
-        """查看当前生活任务（待确认/已排期/已提醒/已延后）及每条任务的来源、状态和排期理由。鑫鑫问「我有什么待办」「快递任务到哪一步了」时用。"""
+        """查看当前生活任务（待确认/已排期/已提醒/已延后）及每条任务的来源、状态和排期理由。鑫鑫问「我有什么待办」「快递任务到哪一步了」时用。
+"""
         if not self._is_owner_private_chat(event):
             return "生活任务只在鑫鑫的私聊里查看。"
         return self.task_engine.format_list()
@@ -4264,10 +4624,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                            note: str = ""):
         """确认一条待办并排期。排期依据是 task_context.json / 课表里的下课、关门、步行时间，不是念头阈值。走完 8 分钟也赶不上关门前到达时，会如实说"今天来不及"，不要自己另排一个时间。
 
-        Args:
-            task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
-            note (str): 备注，可留空
-        """
+    Args:
+    task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
+    note (str): 备注，可留空
+
+"""
         if not self._is_owner_private_chat(event):
             return "生活任务只在鑫鑫的私聊里操作。"
         return self.task_engine.tool_confirm(task_id=task_id, note=note)
@@ -4276,9 +4637,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def task_done(self, event: AstrMessageEvent, task_id: str = ""):
         """把一条任务标记为已取/已办并归档。有多条待办时必须带任务编号，不要替鑫鑫猜是哪一条。
 
-        Args:
-            task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
-        """
+    Args:
+    task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
+
+"""
         if not self._is_owner_private_chat(event):
             return "生活任务只在鑫鑫的私聊里操作。"
         return self.task_engine.tool_done(task_id=task_id)
@@ -4287,29 +4649,28 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def task_ignore(self, event: AstrMessageEvent, task_id: str = ""):
         """忽略一条任务，之后不再提醒。有多条待办时必须带任务编号。
 
-        Args:
-            task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
-        """
+    Args:
+    task_id (str): 任务编号，如 tk_xxxxxxxxxx；只有一条待办时可留空
+
+"""
         if not self._is_owner_private_chat(event):
             return "生活任务只在鑫鑫的私聊里操作。"
         return self.task_engine.tool_ignore(task_id=task_id)
 
     @filter.llm_tool("task_set_context")
-    async def task_set_context(self, event: AstrMessageEvent, class_end: str = "",
+    async def task_set_context(self, event: AstrMessageEvent,
                                station_close: str = "",
                                walk_minutes: str = "",
                                pickup_location: str = ""):
-        """设置生活任务情境（课表下课时间、驿站关门时间、步行分钟数、取件地点）。鑫鑫说「我下午四点下课」「驿站六点关门」「走过去八分钟」时用；只写本机 task_context.json。
+        """设置取快递情境（驿站关门时间、步行分钟数、取件地点）。鑫鑫说「驿站六点关门」「走过去八分钟」时用；只写本机 task_context.json。下课时间不再手填，按课表算。
 
-        Args:
-            class_end (str): 下课时间 HH:MM，如 16:00
-            station_close (str): 驿站关门时间 HH:MM，如 18:00
-            walk_minutes (str): 步行分钟数，如 8
-            pickup_location (str): 取件地点，如 菜鸟驿站
-        """
+    Args:
+    station_close (str): 驿站关门时间 HH:MM，如 23:00
+    walk_minutes (str): 步行分钟数，如 8
+    pickup_location (str): 取件地点，如 菜鸟驿站
+
+"""
         patch = {}
-        if class_end:
-            patch["class_end"] = class_end.strip()
         if station_close:
             patch["station_close"] = station_close.strip()
         if walk_minutes:
@@ -4323,12 +4684,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return "没有可更新的情境字段。"
         ctx = self.task_engine.set_context(**patch)
         return ("任务情境已更新："
-                f"下课 {ctx.get('class_end')}，驿站关门 {ctx.get('station_close')}，"
+                f"驿站关门 {ctx.get('station_close')}，"
                 f"步行 {ctx.get('walk_minutes')} 分钟，地点 {ctx.get('pickup_location')}。")
 
     @staticmethod
     def _origin_group_id(self, origin: str) -> str:
-        """从群会话的 origin 里取群号（qq:GroupMessage:<发言人号>_<群号>）。"""
+        """从群会话的 origin 里取群号（qq:GroupMessage:<发言人号>_<群号>）。
+"""
         parts = str(origin or "").split(":")
         if len(parts) < 3 or parts[1] != "GroupMessage":
             return ""
@@ -4336,7 +4698,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         return tail.rsplit("_", 1)[-1] if "_" in tail else ""
 
     def _pick_ctx_rows(self, ids: list, minutes: int, limit: int):
-        """按群取候选→去噪→密度自适应，返回 (rows, 候选数, 去噪数, 是否大群)。"""
+        """按群取候选→去噪→密度自适应，返回 (rows, 候选数, 去噪数, 是否大群)。
+"""
         store = getattr(self, "_transcript", None)
         if store is None:
             return [], 0, 0, False
@@ -4347,7 +4710,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         widened = False
         if cand and len([it for it in cand if it.get("role") != "assistant"]) < 4:
             # 窗口内太冷清：群里隔了一小时没人说话时，纯时间窗会把她眼睛遮住
-            # （19:40 实测：90 分钟里只剩一条"在不？"，17:36 那段全在窗外，
+
             # 于是她说"再往前就没啥了"——不是串群，是根本没看见）。放宽成
             # "最近若干条"，让消息自己的时间戳说明跨度。
             wider = store.recent(group_ids=ids, limit=max(40, int(limit) * 3))
@@ -4378,9 +4741,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _render_ctx_rows(rows: list) -> list:
         """把若干条记录渲染成「时:分 谁：说了什么」的行。
 
-        跨天的要补上日期：窗口放宽后会带出前几天的记录，一条光秃秃的
-        "09:20" 会被读成"今早刚说的"。
-        """
+    跨天的要补上日期：窗口放宽后会带出前几天的记录，一条光秃秃的
+    "09:20" 会被读成"今早刚说的"。
+
+"""
         lines = []
         _today = time.strftime("%Y-%m-%d")
         for it in rows:
@@ -4403,7 +4767,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 / "shihai" / "group_names.json")
 
     def _load_group_names(self) -> dict:
-        """群号→群名。她自己记下来的那份，读一次就常驻内存。GROUP_NAMES_V1"""
+        """群号→群名。她自己记下来的那份，读一次就常驻内存。GROUP_NAMES_V1
+"""
         cache = getattr(self, "_gname_cache", None)
         if isinstance(cache, dict):
             return cache
@@ -4428,9 +4793,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _note_group_name(self, event) -> str:
         """群里来消息时，把这条自带的群名记下来。
 
-        QQ 的每条群消息事件里都带 group_name，对应 her 界面上看到的那个名字。
-        记下来以后，她在私聊里被问"哪个群是哪个"就答得上来，不用再靠编号猜。
-        """
+    QQ 的每条群消息事件里都带 group_name，对应 her 界面上看到的那个名字。
+    记下来以后，她在私聊里被问"哪个群是哪个"就答得上来，不用再靠编号猜。
+
+"""
         try:
             gid = ""
             gname = ""
@@ -4455,7 +4821,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return ""
 
     def _sbp_registry(self):
-        """SBP_D5：场景注册表，按 mtime 缓存，改了就重读。"""
+        """场景注册表，按 mtime 缓存，改了就重读。
+"""
         try:
             p = (REPO / "data" / "plugin_data"
                  / "shihai" / "group_scenes.json")
@@ -4471,7 +4838,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return new_registry()
 
     def _sbp_audit(self, raw, gid, name, ok, reason=None, via=None):
-        """SBP_D6：出口审计。不记明文，只记出处与结果。"""
+        """出口审计。不记明文，只记出处与结果。
+"""
         try:
             p = (REPO / "data" / "plugin_data"
                  / "shihai" / "group_audit.jsonl")
@@ -4492,7 +4860,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             pass
 
     def _sbp_ban_names(self):
-        """SBP_D6：群发禁用名单。安全常量打底，人物册追认真名；群昵称算公开，不拦。"""
+        """群发禁用名单。安全常量打底，人物册追认真名；群昵称算公开，不拦。
+"""
         base = list(getattr(self, "SBP_BAN_SEED", ("（本人）", "（家人A）", "（家人B）")))
         try:
             p = (REPO / "data" / "plugin_data"
@@ -4514,12 +4883,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _group_label(self, gid) -> str:
         """群名和群号一起写。GROUP_LABEL_V1
 
-        她界面上看到的是群名，上下文里给的却是群号，两个对不上就等于没有归属信息——
-        12:24 把招呼发进错群就是这么来的。
-        凡是往 prompt 或返回值里写群的地方，一律用这个名字（号码）的形式，名字从注册表现查。
-        """
+    她界面上看到的是群名，上下文里给的却是群号，两个对不上就等于没有归属信息——
+    12:24 把招呼发进错群就是这么来的。
+    凡是往 prompt 或返回值里写群的地方，一律用这个名字（号码）的形式，名字从注册表现查。
+
+"""
         g = str(gid or "")
-        # SBP_D5：优先读场景注册表（真名的来源），旧缓存与白名单降为兜底
+        # 优先读场景注册表（真名的来源），旧缓存与白名单降为兜底
         try:
             R = self._sbp_registry()
             S = (R.get("scenes") or {}).get(g)
@@ -4536,15 +4906,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                             in_private: bool = False) -> str:
         """群里没 @ 我时的那些话，补成一段背景。
 
-        为什么必须有：框架只在被唤醒时才调 LLM，没被 @ 的群消息一生都不进
-        上下文。于是被叫到名字的那一刻，她手里只有"此刻这几句"，前面的讨论
-        已经断了——表现为"被 @ 了才看上下文，接不上之前的话"。
-        这里补的是那一段断层，不是记忆摘要，是原话。
+    为什么必须有：框架只在被唤醒时才调 LLM，没被 @ 的群消息一生都不进
+    上下文。于是被叫到名字的那一刻，她手里只有"此刻这几句"，前面的讨论
 
-        in_private=True 时补齐的是"私聊里问她群里刚才聊了什么"这一场景：
-        实测那几轮她一次都没主动调 recall_transcript（[recall-diag] 挂零），
-        所以不能只给她一个可选工具，得把群背景直接摆在她面前。
-        """
+    in_private=True 时补齐的是"私聊里问她群里刚才聊了什么"这一场景：
+    所以不能只给她一个可选工具，得把群背景直接摆在她面前。
+
+"""
         ids = [str(g) for g in (gids or []) if str(g)]
         if not ids:
             _g = self._origin_group_id(origin)
@@ -4553,7 +4921,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if not ids:
             return ""
         # 多群必须分开渲染。合并成一段她就分不清哪句是哪个群说的：私聊问
-        # "群里刚才聊什么"时会把 A 群的事当成 B 群的答出去（11-13 加了参赛
+
         # 团队群 900000002 之后才暴露——此前只有 900000001 一个群，掩盖了）。
         if len(ids) > 1:
             per = max(6, int(limit) // len(ids))
@@ -4613,7 +4981,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                          "帮我", "求助", "怎么办", "完蛋", "搞砸")
 
     def _ctx_worthy(self, it: dict) -> bool:
-        """这条值不值得进群背景：先剔噪音，再留她自己说的话。"""
+        """这条值不值得进群背景：先剔噪音，再留她自己说的话。
+"""
         body = " ".join(str(it.get("content") or "").split())
         if not body:
             return False
@@ -4628,7 +4997,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         return True
 
     def _ctx_hot(self, it: dict) -> bool:
-        """大群刷屏时的加权：命中信号词优先，她自己说的永远优先。"""
+        """大群刷屏时的加权：命中信号词优先，她自己说的永远优先。
+"""
         if str(it.get("role") or "") == "assistant":
             return True
         body = str(it.get("content") or "")
@@ -4637,12 +5007,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _owner_group_ids(self) -> list:
         """鑫鑫自己待过的群号——从会话分片键里解析（qq:GroupMessage:<号>_<群号>）。
 
-        用它的理由：群里每个人的 origin 都不一样（都带自己号），只按当前 origin
-        检索，等于"这个群里的话只有我自己说的算数"，别人讲的全看不见。
-        """
+    用它的理由：群里每个人的 origin 都不一样（都带自己号），只按当前 origin
+    检索，等于"这个群里的话只有我自己说的算数"，别人讲的全看不见。
+
+"""
         out: list = []
         owner = str(getattr(self, "owner_qid", "") or "")
-        # GROUP_CTX_V1（2026-11-21）：主路改成逐字归档。会话分片键只在“真进过
+
         # LLM”时才建、重启就清零（私聊补群上下文当天零条就是这么来的），
         # 只查分片等于重启后失忆；归档在磁盘上，重启也还在。
         if owner:
@@ -4673,11 +5044,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     def _group_ids_for(self, sender_id: str) -> list:
         """某个群成员自己待过的群号（私聊时用来补"他自己那个群"的背景）。
 
-        为什么不复用 _owner_group_ids：那个只认鑫鑫号。队友私聊问她"这周进度
-        到哪了"，她连群里说过什么都不知道就答不了——人明明在群里，一私聊就
-        失忆。这里只给"他自己在的群"，不给别人的群，边界仍然是他本来就看得
-        见的信息。
-        """
+    为什么不复用 _owner_group_ids：那个只认鑫鑫号。队友私聊问她"这周进度
+    到哪了"，她连群里说过什么都不知道就答不了——人明明在群里，一私聊就
+    失忆。这里只给"他自己在的群"，不给别人的群，边界仍然是他本来就看得
+    见的信息。
+
+"""
         sid0 = str(sender_id or "").strip()
         out: list = []
         if not sid0:
@@ -4710,21 +5082,21 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 out.append(gid)
         return out
 
-    # ---------------------------- 2026-11-21 她自己记人 / 她自己去群里说话
+
     # 名字取自协议端缓存（snowluma_identity.db / groups 表），就是 QQ 上显示的原文
     GROUP_MSG_WHITELIST = {
         "900000002": "软创赛2027",
         "900000001": "家人群",
         "900000003": "场景3",
     }
-    # 每个群里是谁、该聊什么。2026-11-21 12:24 她把"跟弟弟姐姐打招呼"
-    # 发进了场景1 的队员群，就是因为这里原来只有编号、没有归属。GROUP_MSG_V3
+
+
     GROUP_MSG_SCENE_NOTE = {
         "900000002": "软创赛队员群：只有和鑫鑫一起做软创赛的队友，不谈家事、不叫别人名字",
         "900000001": "家里人：鑫鑫的姐姐和弟弟 Echo 在，不参与软创赛，别提比赛",
         "900000003": "第三个实验群：成员没说明，只说场面话",
     }
-    # GROUP_MSG_V5：只有"对着一个人说话"才会出现的句式。
+    # GROUP_只有"对着一个人说话"才会出现的句式。
     # 群里公开说话不该出现"跟你""我这边""咱俩"——那是在向某一个人解释，
     # 发到群里等于把私聊掏出来给所有人看。
     _PRIVATE_AUDIENCE_RE = re.compile(
@@ -4738,7 +5110,8 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                 / "shihai" / "known_people_learned.json")
 
     def _reload_identity(self) -> None:
-        """写完人后热更新内存里的熟人表，不用重启也认识。"""
+        """写完人后热更新内存里的熟人表，不用重启也认识。
+"""
         from .dafeiyu_core import configure_identity, merge_known_people
         cfg = getattr(self, "config", None) or {}
         try:
@@ -4755,15 +5128,16 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                               relation: str = "", who: str = ""):
         """鑫鑫介绍一个人时，把“这个人叫什么、是鑫鑫的谁”记下来。
 
-        只在鑫鑫本人私聊时有效；群里说的一律不记（否则群里任何人自称是谁都能被记）。
-        不传 who 就记当前说话人的号——所以最好的时机是对方在场、你指着他说的时候。
-        记完必须回一句“记住了：X＝Y”，让鑫鑫一眼看出记错没。
+    只在鑫鑫本人私聊时有效；群里说的一律不记（否则群里任何人自称是谁都能被记）。
+    不传 who 就记当前说话人的号——所以最好的时机是对方在场、你指着他说的时候。
+    记完必须回一句“记住了：X＝Y”，让鑫鑫一眼看出记错没。
 
-        Args:
-            name(string): 这个人叫什么，比如 Echo、燏
-            relation(string): 跟鑫鑫的关系，比如 双胞胎弟弟、姐姐、大学同学
-            who(string): 可留空。要记的人不在场时，填他的 QQ 号
-        """
+    Args:
+    name(string): 这个人叫什么，比如 Echo、燏
+    relation(string): 跟鑫鑫的关系，比如 双胞胎弟弟、姐姐、大学同学
+    who(string): 可留空。要记的人不在场时，填他的 QQ 号
+
+"""
         owner = str(getattr(self, "owner_qid", "") or "")
         try:
             sender = str(event.get_sender_id() or "")
@@ -4805,18 +5179,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                              text: str = ""):
         """往你也在的那三个群里发一句话（名单外一律不发）。
 
-        这个工具只做一件事：对群里所有人说一句公开的话。
-        凡是给鑫鑫的——解释、道歉、汇报、商量——都直接说话，不要用这个工具，
-        你的话本来就只回到你俩的私聊窗口。把跟他说的话转进群里，等于当众念私聊。
-        发之前先问自己：这句是给"群里的人"听的，还是给"鑫鑫"听的？拿不准就别发。
+    这个工具只做一件事：对群里所有人说一句公开的话。
+    凡是给鑫鑫的——解释、道歉、汇报、商量——都直接说话，不要用这个工具，
+    你的话本来就只回到你俩的私聊窗口。把跟他说的话转进群里，等于当众念私聊。
 
-        不知道群名和群号，就先调 list_my_groups 看一眼，照那边的名字原样抄，不要凭印象写。
-        只能发你确实在的群；名单之外的群不归你管，别去。查不到就照清单自己重挑，不用问人。
+    不知道群名和群号，就先调 list_my_groups 看一眼，照那边的名字原样抄，不要凭印象写。
+    只能发你确实在的群；名单之外的群不归你管，别去。查不到就照清单自己重挑，不用问人。
 
-        Args:
-            group(string): 群名（照上下文里那个名字原样抄）或者群号。
-            text(string): 要说的话，一两句，别像发公告；群里不提真名
-        """
+    Args:
+    group(string): 群名（照上下文里那个名字原样抄）或者群号。
+    text(string): 要说的话，一两句，别像发公告；群里不提真名
+"""
         from .dafeiyu_core import sanitize_meta_lines
         text = sanitize_meta_lines((text or "").strip())
         if not text:
@@ -4824,7 +5197,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if len(text) > 300:
             text = text[:300]
 
-        # SBP_D6：先定目的地，再判内容。查表失败就弃权并贴清单，不猜（I5）。
+        # 先定目的地，再判内容。查表失败就弃权并贴清单，不猜。
         R = self._sbp_registry()
         _res = sbp_resolve(group, R)
         if not _res.get("ok"):
@@ -4833,7 +5206,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         gid = _res["id"]
         _size = int(((R.get("scenes") or {}).get(gid) or {}).get("size") or 2)
 
-        # SBP_D6：受话人闸门（I6），替掉旧的单条正则。
+        # 受话人闸门，替掉旧的单条正则。
         _gate = sbp_gate(text, "group", _size)
         if not _gate.get("ok"):
             self._sbp_audit(group, gid, _res.get("name"), False, _gate.get("code"))
@@ -4877,10 +5250,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         _t = nav_mod.teach(nav_mod.stale_number(group), _res.get("name") or "")
         return f"发到「{self._group_label(gid)}」了。{_t}"
 
-    # 固定集之后的总机（2026-11-21）：没下发的低频工具靠它按名字调，
+
     # 这样工具块可以钉死进缓存，能力又不用真的砍掉。
     # 名单不写死：tool_gateway 按「源文件 + 首行行号」认本插件所有工具——
-    # 手写名单必然漏，漏一个就是凭空少一项能力。（2026-12-01 第二版：原来按
+
     # __module__ 认，但真实模块名是 `modules.toolbox`，过滤全空。）
 
     @filter.llm_tool("call_tool")
@@ -4888,33 +5261,34 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                         args: str = "{}"):
         """调一个这轮没直接给你的低频工具（名字 → 功能）。
 
-        这里只列几个常被点到的，其余一律「名字留空」拿完整清单再调——
-        菜单是运行期从注册表算出来的，写死在说明里就一定会过期。
-        poke=戳一戳；add_sticker=存表情；check_likes=看抖音赞；
-        submit_douyin_code=填抖音验证码；cover_audio=发翻唱音频；
-        dafeiyu_sing=唱歌；dafeiyu_draw=画图；tune_cover_params=调翻唱参数；
-        qq_set_signature=改签名；behavior_list/behavior_tune=看/调行为；
-        query_schedule=查课表作息；revise_course=改课表；
-        task_list/task_done/task_ignore=看/结束/忽略任务；
-        commitment_list/commitment_update/commitment_delete=承诺账本；
-        remember_person=记住一个人；chess_play/chess_board=下象棋；
-        douyin_feed/douyin_search/douyin_comment=刷/搜/评抖音。
-        名字留空会回一份完整清单（含一句话），只查清单就留空。
+    这里只列几个常被点到的，其余一律「名字留空」拿完整清单再调——
+    菜单是运行期从注册表算出来的，写死在说明里就一定会过期。
+    poke=戳一戳；add_sticker=存表情；check_likes=看抖音赞；
+    submit_douyin_code=填抖音验证码；cover_audio=发翻唱音频；
+    dafeiyu_sing=唱歌；dafeiyu_draw=画图；tune_cover_params=调翻唱参数；
+    qq_set_signature=改签名；behavior_list/behavior_tune=看/调行为；
+    query_schedule=查课表作息；revise_course=改课表；
+    task_list/task_done/task_ignore=看/结束/忽略任务；
+    commitment_list/commitment_update/commitment_delete=承诺账本；
+    remember_person=记住一个人；chess_play/chess_board=下象棋；
+    douyin_feed/douyin_search/douyin_comment=刷/搜/评抖音。
+    名字留空会回一份完整清单（含一句话），只查清单就留空。
 
-        Args:
-            name(string): 工具名，照上面清单原样写
-            args(string): JSON 参数对象，例如 {"text": "晚安"}；没参数写 {}
-        """
+    Args:
+    name(string): 工具名，照上面清单原样写
+    args(string): JSON 参数对象，例如 {"text": "晚安"}；没参数写 {}
+"""
         from .modules.tool_gateway import dispatch, parse_args
 
         return await dispatch(self, (name or "").strip(), parse_args(args),
                              None, event)
 
     def _roster_of(self, scene: str) -> str:
-        """SBP_D7b：单个群的成员与关系，只在被问到的那一轮出现在上下文里。
+        """单个群的成员与关系，只在被问到的那一轮出现在上下文里。
 
-        返回的只有群昵称与关系词，不含真名——真名是私聊里的东西。
-        """
+    返回的只有群昵称与关系词，不含真名——真名是私聊里的东西。
+
+"""
         R = self._sbp_registry()
         res = sbp_resolve(scene, R)
         if not res.get("ok"):
@@ -4956,16 +5330,17 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def list_my_groups(self, event: AstrMessageEvent, keyword: str = "",
                              scene: str = ""):
         """看你所在的群：群名、群号、多少人。填 scene 就只看那一个群，并列出成员和关系。
-        拿不准该发哪个群、或要判断"这话当着谁的面能说"时先调这个。
+    拿不准该发哪个群、或要判断"这话当着谁的面能说"时先调这个。
 
-        规矩：群名只照返回的原文抄，或者用群号。
-        「场景1/场景2/场景3」这类编号已经作废，别再拿它当参数一个个试——
-        一轮里反复换编号去猜，既慢，又多付几次上下文的钱。
+    规矩：群名只照返回的原文抄，或者用群号。
+    「场景1/场景2/场景3」这类编号已经作废，别再拿它当参数一个个试——
+    一轮里反复换编号去猜，既慢，又多付几次上下文的钱。
 
-        Args:
-            keyword (str): 名字片段，比如"软创赛"；留空列出全部群
-            scene (str): 群名或群号；填了就返回这个群的成员与关系
-        """
+    Args:
+    keyword (str): 名字片段，比如"软创赛"；留空列出全部群
+    scene (str): 群名或群号；填了就返回这个群的成员与关系
+
+"""
         sc = str(scene or "").strip()
         # 同参数重复调用：这一轮已经给过，就不再吐一遍（省上下文，不是省礼貌）
         if nav_mod.repeat_args(event, keyword, sc):
@@ -5014,11 +5389,12 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                days: int = 30, role: str = ""):
         """检索你和对方过去对话的逐字原文。只在两种情况用：对方明确要你核对具体事实（某天、某个数字、某句承诺），或你确实要引用对方过去说过的某句话。聊天里不要为了显得记性好而检索，最怕把对方的玩笑、感叹、语气词（"被发现了""哈哈""好"这类）当关键词，那只会让你把"只找到刚才这一句"当成结论念出去。返回内容不会常驻上下文。
 
-        Args:
-            keyword (str): 要找的关键词，如人名、地点、事情
-            days (int): 往前找多少天，默认 30
-            role (str): 可选，user 或 assistant，只看某一方
-        """
+    Args:
+    keyword (str): 要找的关键词，如人名、地点、事情
+    days (int): 往前找多少天，默认 30
+    role (str): 可选，user 或 assistant，只看某一方
+
+"""
         kw = str(keyword or "").strip()
         if not kw:
             return "需要给一个关键词才能检索原话。"
@@ -5029,25 +5405,25 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             pass
         origin = str(getattr(event, "unified_msg_origin", "") or "")
         # origin 为空时不检索：否则 search 会退化成全库扫描，
-        # 把别的会话（含鑫鑫私聊）的原话捞到当前这个人的上下文里。
+
         if not origin:
             return "这个会话没有可检索的记录。"
         is_owner = str(event.get_sender_id() or "") == str(self.owner_qid or "")
         r = (role or "").strip()
         if r not in ("user", "assistant"):
             r = None
-        # 短期上下文连贯（2026-11-13 修）：原来只按当前 origin 检索，群里每个人
+
         # 的 origin 都带自己的号，于是"群里刚才聊了什么"在私聊里永远捞不到——
         # 数据其实都在库（group_id 有值），是被检索范围卡死的，不是没记。
         # 现在对鑫鑫开放"他待过的群"：他自己是数据所有者，跨自己的两个场子
-        # 取回原话不涉及别人的隐私；别人来问仍然只看自己的会话。
+
         group_ids = self._owner_group_ids() if is_owner else None
         rows = await asyncio.to_thread(
             self._transcript.search, kw,
             origin=origin, group_ids=group_ids, since=since, role=r,
             limit=5, snippet=200)
         # [recall-diag] 方案 A 的使用率指标：原文不再进注入，全靠这个工具取回。
-        # 若调用率长期接近零，则"省钱"成立而"记得原话"失效——这比缓存命中率低
+
         # 更严重；且它不受重启与前缀断裂影响，可与 cache-diag 独立地读。
         logger.info(
             "[recall-diag] kw=%r days=%s role=%s owner=%s groups=%s hit=%d",
@@ -5057,7 +5433,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if not rows:
             return f"没找到和「{kw}」有关的原话。"
 
-        # 2026-12-11：只命中"刚刚这一句"时，别让她当成翻出了旧账去汇报。例：鑫鑫说"哈哈，被发现了"，她拿这个词去检索，命中全是当轮自己说的话，于是回了"翻了一下记录，没有别的旧账，就这一句"。检索噪声不能当结论。
+
         try:
             newest = max(float(it.get("ts") or 0) for it in rows)
         except (TypeError, ValueError):
@@ -5069,14 +5445,14 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         for it in rows:
             when = time.strftime("%m-%d %H:%M", time.localtime(it.get("ts", 0)))
             if it.get("role") == "user":
-                # 群里那条是别人说的，名字按当时的发言人走，不能一律算成鑫鑫
+
                 nm = str(it.get("sender_name") or "").strip()
                 who = (nm or who_user) if it.get("group_id") else who_user
             else:
                 who = "小满"
             body = str(it.get("content", "") or "")
-            # 非本人视角：原话里可能带着鑫鑫的专名、号码、具体日期。
-            # 按 D2 改写（去专名保轮廓），既守得住又能回答"当时大概说了什么"。
+
+
             if not is_owner:
                 try:
                     body = self._mem_disclose(body, 2) or "（这段涉及别人的私事，跳过）"
@@ -5085,7 +5461,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             _kind = str(it.get("kind") or "")
             if _kind == "proactive-report":
                 # 主动汇报给自己打个记号：不然回读时她分不清这是自己昨晚发的日报
-                # 还是别人说的话（2026-12-03 鑫鑫指出的第 3 条）。
+
                 tag = "（我自己发的日报）"
             elif _kind not in ("", "text"):
                 tag = f"（{_kind}）"
@@ -5106,12 +5482,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     @filter.llm_tool("douyin_my_day")
     async def douyin_my_day(self, event: AstrMessageEvent, day: str = "",
                             limit: str = "20"):
-        """查你自己某一天在抖音刷了什么、搜了什么、当时心里怎么想的。只读，直接读状态里的 rounds/notes，不靠回忆一段被切过的汇报文本。鑫鑫问「你今天刷了什么」「搜了什么」「看了什么」「当时你怎么想的」时用。
+        """Args:
+    limit (str): 最多列几条，默认 20
 
-        Args:
-            day (str): 日期，形如 2026-12-03；留空就是今天
-            limit (str): 最多列几条，默认 20
-        """
+"""
         try:
             from .modules.douyin_watch import my_day
             n = int(str(limit).strip() or 20)
@@ -5123,9 +5497,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             return f"读抖音记录失败：{e}"
         if not rows:
             return f"「{day or '今天'}」没有抖音记录——我那天没刷也没搜。"
-        # 2026-12-11 改：原来是「【我自己的抖音流水】共 N 轮 / 14:00 刷推荐页，
+
         # 看到《X》，没说话」——他嫌这就是报账。现在按人话写：为什么打开、
-        # 看到什么、当时那句是什么；没发言不记，发言了才提一句。
+
         lines = [f"【我那天在抖音看到的】{day or '今天'}"]
         for r in rows:
             th = str(r.get("thought") or "").strip()
@@ -5154,10 +5528,9 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                   when: str = ""):
         """把「他让你到点提醒他的事」记进承诺账簿，到点你自己主动提醒他。他说「帮我记着」「别忘了」「到时候提醒我」并带具体时间时用；「改天」「回头」这类含糊时间不要记。
 
-        Args:
-            text (str): 这件事本身，用他的原话，一句话；不要把时间再抄一遍
-            when (str): 时间原话，如「明天8点」「周三下午三点」「11月15日9点」
-        """
+    Args:
+
+"""
         body = str(text or "").strip()
         if not body:
             return "要记的事还是空的，你先把事情说出来我再记。"
@@ -5183,11 +5556,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     @filter.llm_tool("commitment_list")
     async def commitment_list(self, event: AstrMessageEvent,
                               include_closed: bool = False):
-        """看承诺账簿里现在有哪些事、各自什么时候到。要确认"我到底答应过他什么"，或改之前先看编号时用。
+        """Args:
+    include_closed (bool): 连已经取消/已完成的一起列，默认只看还没做完的
 
-        Args:
-            include_closed (bool): 连已经取消/已完成的一起列，默认只看还没做完的
-        """
+"""
         ledger = getattr(self, "_commit", None)
         if ledger is None:
             return "账簿这会儿没打开，晚点再看。"
@@ -5218,14 +5590,11 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
     async def commitment_update(self, event: AstrMessageEvent, key: str,
                                 text: str = "", when: str = "",
                                 repeat: str = ""):
-        """改一条已经记下的承诺：换说法、改时间、改重复频率。先 commitment_list 拿编号，或用原话里的几个字定位。
+        """Args:
+    text (str): 改后的说法；不改说法就留空
+    repeat (str): weekly=每周 / daily=每天 / none=改回一次性；不改就留空
 
-        Args:
-            key (str): 编号（cm:xxxx）或原话里的关键词
-            text (str): 改后的说法；不改说法就留空
-            when (str): 新的时间原话，如「明天8点」「周二晚17:30」；不改时间就留空
-            repeat (str): weekly=每周 / daily=每天 / none=改回一次性；不改就留空
-        """
+"""
         ledger = getattr(self, "_commit", None)
         if ledger is None:
             return "账簿这会儿没打开，晚点再改。"
@@ -5265,10 +5634,10 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                                 hard: bool = False):
         """把一条承诺从账簿上撤掉。他说"那条不用提醒了"，或者你记错了要删时用。
 
-        Args:
-            key (str): 编号（cm:xxxx）或原话里的关键词
-            hard (bool): 默认只标记取消（留痕）；他明确说"彻底删掉"才给 true
-        """
+    Args:
+    hard (bool): 默认只标记取消（留痕）；他明确说"彻底删掉"才给 true
+
+"""
         ledger = getattr(self, "_commit", None)
         if ledger is None:
             return "账簿这会儿没打开，晚点再删。"

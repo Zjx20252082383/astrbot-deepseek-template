@@ -1,6 +1,6 @@
 """承诺账簿：把"答应了要做的事"变成可核验的对象，而不是一句话的记忆。
 
-为什么需要它（论文 7.2 的问题陈述）：
+为什么需要它：
 记忆库能召回"我说过要帮你查"，但召回是**语义相似度**驱动的——它只在你提起
 相关话题时出现。生活助理的失败恰恰发生在"人没提"的时候：答应周三交的东西，
 周三早上不会因为没人提起就自动冒出来。所以承诺必须与记忆分开存，
@@ -42,10 +42,9 @@ _RX_REL = re.compile(
     r"|周[一二三四五六日天]|上午|下午|晚上|早上|中午|凌晨|傍晚|\d{1,2}\s*点)")
 _RX_ABS_DATE = re.compile(r"\d{1,2}-\d{1,2}")
 
-# 个案修补：键是 cid，old_* 是改之前的原值（用来保证只改一次）
 _KNOWN_FIXES = {
-    # 「提醒我周日体测 / 14:00-16:00」：老代码只取第一个时刻（13:20），
-    # 还把周日算成了周六。这里按 11-29 14:00–16:00 落双戳。
+
+
     "cm:6707e0388854": {
         "old_start": 1795843200.0,
         "start": time.mktime((2026, 11, 29, 14, 0, 0, 0, 0, -1)),
@@ -53,8 +52,6 @@ _KNOWN_FIXES = {
         "due_text": "11-29 周日 14:00-16:00",
     },
 }
-# 注入与晨报只看这个窗口内的账（2026-11-21）。
-# 原来看门狗把"没到期"的账全塞进上下文，一条「周二值班」记下之后天天挂在 prompt 里，
 # 小满就每天都要提一句——这正是"我让他记，他每天都提醒"的来源。
 BRIEF_WINDOW_SEC = 36 * 3600
 # 提醒只发鑫鑫：发给承诺对象既是骚扰（对方不认识这个 bot），还可能把鑫鑫的私事
@@ -62,8 +59,6 @@ BRIEF_WINDOW_SEC = 36 * 3600
 REMINDER_OWNER_ONLY = True
 
 # 承诺/起床提醒随机文案。起床类不直接念 due_text（记录时是"明天早上7:30"这类
-# 相对时间，真正触发时"明天"已过时），用纯早安语气；通用承诺把 due 当作"之前
-# 说好的时间"引用，读起来自然，也保留了原话可追溯。
 _WAKE_TEMPLATES = [
     "鑫鑫，到点啦，该起床咯，新的一天我陪你开始。",
     "早呀鑫鑫，睁开眼了吗？我在呢，起来吧。",
@@ -90,7 +85,7 @@ _ABSOLUTE_RX = (
     re.compile(r"后天.{0,4}\d{1,2}\s*[点时:]"),        # 后天3点
     re.compile(r"周[一二三四五六日天].{0,4}\d{0,2}\s*[点时:]?"),  # 周三 / 周三3点
     re.compile(r"\d{1,2}月\d{1,2}[日号].{0,4}\d{0,2}\s*[点时:]?"),  # 11月15日 / 11月15日9点
-    # 区间说法也算"明确时间"：14:00-16:00 / 两点到四点。只认第一个时刻是旧的错。
+
     re.compile(r"\d{1,2}\s*[:：]\s*\d{2}\s*[-~–—－至到]\s*\d{1,2}"),
     re.compile(r"\d{1,2}\s*点\s*[-~–—－至到]\s*\d{1,2}\s*点"),
 )
@@ -113,7 +108,8 @@ _CN_DIGIT = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
 
 
 def _cn_to_int(s: str) -> Optional[int]:
-    """中文小整数（0-59）：'七'→7，'十'→10，'十二'→12，'二十'→20，'四十五'→45。"""
+    """中文小整数（0-59）：'七'→7，'十'→10，'十二'→12，'二十'→20，'四十五'→45。
+"""
     s = str(s or "").strip()
     if not s:
         return None
@@ -132,8 +128,7 @@ def _extract_hm(t: str) -> tuple[Optional[int], int]:
 
     覆盖：7:30 / 7：30（全角冒号）、7点 / 7点半 / 7点15分、
     中文 七点半 / 十点 / 十二点十五分。历史 bug 是只认 '数字+点/时'，
-    冒号与中文数字全部漏判，回退到默认 20 点。
-    """
+"""
     # 1) 冒号格式（半角/全角）
     m = re.search(r"(\d{1,2})\s*[:：]\s*(\d{1,2})", t)
     if m:
@@ -163,7 +158,8 @@ def _extract_hm(t: str) -> tuple[Optional[int], int]:
 
 
 def parse_due_ts(text: str, now: Optional[float] = None) -> float:
-    """把一句中文里的时间词折成时间戳；认不出就返回 0（不设期限）。"""
+    """把一句中文里的时间词折成时间戳；认不出就返回 0（不设期限）。
+"""
     now_dt = datetime.fromtimestamp(float(now or time.time()))
     t = str(text or "")
     hour, minute = _extract_hm(t)
@@ -230,7 +226,8 @@ def parse_due_ts(text: str, now: Optional[float] = None) -> float:
 
 
 def _temporal():
-    """拿 L0 解析器。插件包内用相对导入，单独跑脚本时退回绝对导入。"""
+    """拿 L0 解析器。插件包内用相对导入，单独跑脚本时退回绝对导入。
+"""
     try:
         from ..temporal import resolver as _r
     except Exception:  # noqa: BLE001
@@ -246,8 +243,8 @@ def parse_window(text: str, now: Optional[float] = None) -> tuple[float, float, 
     14:00——体测那天就是这么错成 13:20 的。
 
     指向过去**且句中没有任何日期词**的仍然按"不立期限"返回 (0,0)：
-    这条来自 11-16「说八点提醒」那次误立账，别为了新结构把它弄丢。
-    """
+
+"""
     t = str(text or "").strip()
     if not t:
         return 0.0, 0.0, ""
@@ -266,10 +263,8 @@ def parse_window(text: str, now: Optional[float] = None) -> tuple[float, float, 
 
 
 def render_due_text(start: float, end: float = 0.0, precision: str = "") -> str:
-    """区间 → 绝对说法「11-29 周日 14:00-16:00」，写进 due_text。
-
-    绝对化是为了不再让显示端靠词表猜要不要重算（main.py _due_label 那段）。
-    """
+    """绝对化是为了不再让显示端靠词表猜要不要重算（main.py _due_label 那段）。
+"""
     if not start:
         return ""
     lt = time.localtime(start)
@@ -288,7 +283,8 @@ def render_due_text(start: float, end: float = 0.0, precision: str = "") -> str:
 
 
 def is_absolute(text: str) -> bool:
-    """白名单判定：命中任一绝对时间模式才算"有明确时间点"。"""
+    """白名单判定：命中任一绝对时间模式才算"有明确时间点"。
+"""
     t = str(text or "")
     return any(rx.search(t) for rx in _ABSOLUTE_RX)
 
@@ -299,8 +295,9 @@ def extract(text: str, now: Optional[float] = None) -> Optional[tuple[str, float
     - 白名单外一律不抽（宁漏不脏）；
     - 提问句一律不抽（"要不要提醒我"不是答应）；
     - 时间原文一并返回：**显示用原文、调度用时间戳**，两者分离。这样即使
-      解析错了，她读到的仍是"明天8点"，不会出现"显示和解析打架"。
-    """
+    解析错了，她读到的仍是"明天8点"，不会出现"显示和解析打架"。
+
+"""
     t = str(text or "").strip()
     if len(t) < 6 or len(t) > 200:
         return None
@@ -322,7 +319,7 @@ class Commitment:
     cid: str
     tag: str                 # 承诺归属：owner / qq:<号> / group:<群号>
     text: str                # 答应的事，一句话（原文）
-    # 2026-11-27：单戳改成双戳。区间（"14:00–16:00"）压成一个点之后，
+
     # 系统里再也没有"16:00 结束"这件事：判不了结束、算不了还剩多久、
     # 也做不了冲突检测。due_ts 保留为**开始时间**（老调用方按 start 读即可）。
     due_ts: float = 0.0      # 开始戳；0 = 没有明确时间（"改天"），只做背景不催
@@ -333,7 +330,7 @@ class Commitment:
     status: str = STATUS_OPEN
     created_ts: float = field(default_factory=time.time)
     src: str = ""            # 来源会话（unified_msg_origin），便于追责与实验统计
-    reminded_ts: float = 0.0 # 首次主动提醒的时刻；0 = 未提醒（去重键，不改 status）
+    reminded_ts: float = 0.0
     repeat: str = ""         # "" 一次性 / "weekly" 每周 / "daily" 每天
     fix_note: str = ""       # 迁移/修补痕迹（哪条旧账被重新解析过、原值是什么）
 
@@ -373,14 +370,14 @@ class CommitmentLedger:
     def _repair_legacy(self) -> None:
         """启动期一次性修补（幂等）：把相对的 due_text 解析成绝对双戳。
 
-        两个规矩：
-        1) 锚点用 created_ts，不用 now。三天前记的「明天8点」必须锚在它被说出
-           的那天；用 now 的话，每重启一次日期就往后漂一天。
-        2) 只有解析成功、且与旧值明显不一致（或首次发现 end_ts）才写回，
-           并把原值写进 fix_note，便于回溯。
+    两个规矩：
+    1) 锚点用 created_ts，不用 now。三天前记的「明天8点」必须锚在它被说出
+    的那天；用 now 的话，每重启一次日期就往后漂一天。
+    并把原值写进 fix_note，便于回溯。
 
-        known-fix 用**原值**做匹配键：改完的值不再命中，所以天然幂等。
-        """
+    known-fix 用**原值**做匹配键：改完的值不再命中，所以天然幂等。
+
+"""
         changed = False
         for it in self.items.values():
             fix = _KNOWN_FIXES.get(it.cid)
@@ -412,9 +409,8 @@ class CommitmentLedger:
                 it.due_ts = st
                 it.end_ts = en
             # 值对得上也要把文本绝对化：相对说法留在库里，改天念出来就是错的
-            # 时间被改成"更对/更晚"的值之后，旧的 reminded_ts 必须作废。
-            # 11-29 体测就是这么丢的：11-28 11:36 按错的日期（周日算成周六）
-            # 提前叫过一次，reminded_ts 一写上，真正 11-29 14:00 到点就再也不开口。
+
+
             # 判据：提醒时刻比到期时刻早了 4 小时以上 → 不是正常的 lead 提醒，
             # 一定是时间被改过，清掉让它重新排队。
             if (it.reminded_ts and it.due_ts and float(it.due_ts) > time.time()
@@ -425,8 +421,8 @@ class CommitmentLedger:
             it.fix_note = note[:80] if note else it.fix_note
             changed = True
         # 单独一遍：不管 due_text 已经是绝对说法还是刚被重解析，只要这条 open 账
-        # 的 reminded_ts 明显早于到期（>4h），就说明那次提醒是"时间还没改对时"发掉的，
-        # 让它重新排队——否则到点那一次永远不响（11-29 体测的实际事故）。
+
+
         # 只在**还没到点**时才重新排队：事情已经过了再补一句"到点了"是打扰，
         # 那种交给 sweep 记成 missed，别在晚上八点喊人去做下午两点的体测。
         _now = time.time()
@@ -502,10 +498,11 @@ class CommitmentLedger:
     def mark_done(self, cid: str) -> bool:
         return self.mark(cid, STATUS_DONE)
 
-    # ---------- 工具侧：查 / 改 / 删（2026-11-17 加） ----------
+
     def list_rows(self, tag: str, include_closed: bool = False,
                   now: Optional[float] = None) -> List[Commitment]:
-        """给工具用的清单：按时间紧的在前，未指定时间的排最后。"""
+        """给工具用的清单：按时间紧的在前，未指定时间的排最后。
+"""
         now = float(now or time.time())
         rows = [x for x in self.items.values()
                 if self._visible(x.tag, str(tag or "owner"))]
@@ -515,7 +512,8 @@ class CommitmentLedger:
 
     def find(self, tag: str, key: str,
              include_closed: bool = False) -> List[Commitment]:
-        """按编号（全量或后缀）或正文关键词找账。编号优先，避免短键乱撞。"""
+        """按编号（全量或后缀）或正文关键词找账。编号优先，避免短键乱撞。
+"""
         k = str(key or "").strip()
         if not k:
             return []
@@ -528,7 +526,8 @@ class CommitmentLedger:
         return [x for x in rows if kl in x.text.lower()]
 
     def revise(self, cid: str, text: str = "", when: str = "") -> tuple[bool, str]:
-        """改一条账：换说法、改时间。时间仍只认绝对时间白名单。"""
+        """改一条账：换说法、改时间。时间仍只认绝对时间白名单。
+"""
         it = self.items.get(str(cid))
         if not it:
             return False, "没找到这条账。"
@@ -554,7 +553,8 @@ class CommitmentLedger:
         return True, "改好了：%s%s" % (it.text, ("｜" + it.due_text) if it.due_text else "")
 
     def remove(self, cid: str, hard: bool = False) -> bool:
-        """删一条账。默认软删（status=cancelled，留痕可追），hard=True 才真删。"""
+        """删一条账。默认软删（status=cancelled，留痕可追），hard=True 才真删。
+"""
         key = str(cid)
         it = self.items.get(key)
         if not it:
@@ -570,8 +570,9 @@ class CommitmentLedger:
     def cancel_by_text(self, tag: str, keyword: str) -> list[str]:
         """按关键词模糊匹配 open 条目并取消，返回被取消的原文列表。
 
-        不区分大小写，子串匹配。命中多条全撤（同一件事重复立账的情况）。
-        """
+    不区分大小写，子串匹配。命中多条全撤（同一件事重复立账的情况）。
+
+"""
         removed: list[str] = []
         kw = str(keyword or "").strip()
         if not kw:
@@ -599,9 +600,11 @@ class CommitmentLedger:
     def _visible(item_tag: str, viewer: str) -> bool:
         """承诺按**归属人**隔离，不外泄：owner 层只给 owner 自己看。
 
-        与记忆层的 w 门控不同——记忆可以按亲密度分享片段，承诺不行：
-        "我答应过鑫鑫什么"一旦出现在别人的会话里，既尴尬又解释了不该解释的事。
-        所以这里不分档，只有自己的看得见。"""
+    与记忆层的 w 门控不同——记忆可以按亲密度分享片段，承诺不行：
+    "我答应过鑫鑫什么"一旦出现在别人的会话里，既尴尬又解释了不该解释的事。
+    所以这里不分档，只有自己的看得见。
+
+"""
         it, vw = str(item_tag or "owner"), str(viewer or "owner")
         return it == vw
 
@@ -612,13 +615,15 @@ class CommitmentLedger:
                 if x.due_ts and now <= x.due_ts <= now + within]
 
     def overdue(self, tag: str, now: Optional[float] = None) -> List[Commitment]:
-        """过期判定看**结束**：14:00–16:00 的事，15:00 不该算过期。"""
+        """过期判定看**结束**：14:00–16:00 的事，15:00 不该算过期。
+"""
         now = float(now or time.time())
         return [x for x in self.open_items(tag, now)
                 if (x.end_ts or x.due_ts) and (x.end_ts or x.due_ts) < now - OVERDUE_GRACE]
 
     def sweep(self, now: Optional[float] = None) -> int:
-        """看门狗调用：把过期很久的 open 标成 missed，避免账簿无限膨胀。"""
+        """看门狗调用：把过期很久的 open 标成 missed，避免账簿无限膨胀。
+"""
         now = float(now or time.time())
         n = 0
         for x in self.items.values():
@@ -632,11 +637,12 @@ class CommitmentLedger:
         return n
 
     def brief(self, tag: str, now: Optional[float] = None, max_n: int = 3) -> str:
-        """给注入用的一句话清单：只列还没到期的，过期/已取消的不出现。"""
+        """给注入用的一句话清单：只列还没到期的，过期/已取消的不出现。
+"""
         now = float(now or time.time())
         rows = self.open_items(tag, now)
         # 过期的不再提（已经过了的事，翻出来说只会烦）；太远的也不提。
-        # 2026-11-21：原来"没到期就列"，一条「周二值班」从记下那天起就天天
+
         # 挂在上下文里。现在只列 BRIEF_WINDOW_SEC 内到期的账。
         rows = [x for x in rows
                 if not x.due_ts or 0 < (x.due_ts - now) <= BRIEF_WINDOW_SEC]
@@ -663,11 +669,12 @@ class CommitmentLedger:
                  src: str = "") -> tuple[bool, str]:
         """立一笔账：`remember_commitment` 工具的落点。
 
-        与自动抽取（extract）分工：抽取是"宁漏不脏"的窄口，几乎不命中；这里是
-        鑫鑫明确说"帮我记着"时的宽口，但仍**只认绝对时间白名单**——因为提醒
-        的准点能力来自时间戳，判不准就不该答应"到点叫你"。
-        返回 (是否成功, 一句话说明)，由工具原样回给模型。
-        """
+    与自动抽取（extract）分工：抽取是"宁漏不脏"的窄口，几乎不命中；这里是
+    鑫鑫明确说"帮我记着"时的宽口，但仍**只认绝对时间白名单**——因为提醒
+    的准点能力来自时间戳，判不准就不该答应"到点叫你"。
+    返回 (是否成功, 一句话说明)，由工具原样回给模型。
+
+"""
         body = str(text or "").strip()
         if not body:
             return False, "要记的事还是空的，你先把事情说出来我再记。"
@@ -682,8 +689,8 @@ class CommitmentLedger:
         start_ts, end_ts, prec = parse_window(when_text, time.time())
         if not start_ts:
             return False, "这个时间我算不出来，换个说法吧（比如「明天8点」）。"
-        # 时间说法：存**规范化后的绝对**版本（「11-29 周日 14:00-16:00」）。
-        # 原话里那个"明天"是相对被说出那一刻的，存进去改天念出来就是错的，
+
+
         # 而显示端 _due_label 还得靠词表猜要不要重算——猜就是 bug 的温床。
         due_text = render_due_text(start_ts, end_ts, prec) or str(when or "").strip()
         # 模型常把时间又抄进正文（"早上7:30提醒我起床"），提醒时会念两遍时间
@@ -704,29 +711,32 @@ class CommitmentLedger:
 
     @staticmethod
     def strip_time(text: str) -> str:
-        """剔掉一句话里的时间表达与提示语，只留事情本身。"""
+        """剔掉一句话里的时间表达与提示语，只留事情本身。
+"""
         s = _TIME_STRIP_RX.sub(" ", str(text or ""))
         s = re.sub(r"[\s，,。、；;：:！!？?~～]+", " ", s).strip()
         return s.strip(" ，,。、")
 
     @staticmethod
     def pick_due_text(text: str) -> str:
-        """从一句话里只截出时间片段（"明天8点"），给 due_text 用。"""
+        """从一句话里只截出时间片段（"明天8点"），给 due_text 用。
+"""
         for rx in _ABSOLUTE_RX:
             m = rx.search(str(text or ""))
             if m:
                 return m.group(0).strip()
         return ""
 
-    # ---------- 主动出口（论文 6.18.3：承诺必须能"到点自己冒出来"） ----------
+    # ---------- 主动出口 ----------
     @staticmethod
     def lead_seconds(psi: Optional[Dict[str, float]] = None) -> float:
-        """提醒提前量。论文 §8：due_h = base_due - 0.6·C。
+        """提醒提前量。due_h = base_due - 0.6·C。
 
-        C（尽责性）越高，提前量越短：更贴近"到点才开口"，而不是提前很久就催。
-        出厂 C=0.45 → 2.0h - 0.27h = 1.73h。下限 0.25h，免得窗口窄到扫不到。
-        只动"什么时候提醒"，不动用户给的到期时间——他说明天8点，就是明天8点。
-        """
+    C（尽责性）越高，提前量越短：更贴近"到点才开口"，而不是提前很久就催。
+    出厂 C=0.45 → 2.0h - 0.27h = 1.73h。下限 0.25h，免得窗口窄到扫不到。
+    只动"什么时候提醒"，不动用户给的到期时间——他说明天8点，就是明天8点。
+
+"""
         base_h = float(DUE_SOON_SEC) / 3600.0
         c = 0.45
         if psi:
@@ -743,10 +753,11 @@ class CommitmentLedger:
                           ) -> List[Commitment]:
         """该现在提醒的条目：未提醒过、有明确时间、已进入 lead 窗口（含已过期）。
 
-        与 due_soon 的区别是**多一个 reminded_ts 去重键**：due_soon 只问"快到期了
-        吗"，它每轮都会返回同一条；这里只返回"还没提醒过的那一次"。
-        lead 不传时按 psi 里的 C 现算（见 lead_seconds），C 就是大五人格的尽责性。
-        """
+    与 due_soon 的区别是**多一个 reminded_ts 去重键**：due_soon 只问"快到期了
+    吗"，它每轮都会返回同一条；这里只返回"还没提醒过的那一次"。
+    lead 不传时按 psi 里的 C 现算（见 lead_seconds），C 就是大五人格的尽责性。
+
+"""
         now = float(now or time.time())
         if lead is None:
             lead = self.lead_seconds(psi)
@@ -761,17 +772,19 @@ class CommitmentLedger:
     def _trigger_at(item: Commitment, lead: float) -> float:
         """提醒触发时刻。锚点显式选，不再默认"一定是开始前"。
 
-        - anchor="start"（默认）：开始前 lead 秒叫（体测、竞赛、值班就是这类）
-        - anchor="end"  ：结束后 END_LAG 秒才问（「体测完了吗」属于这类，
-          单戳结构下这种提醒根本表达不出来）
-        """
+    - anchor="start"（默认）：开始前 lead 秒叫（体测、竞赛、值班就是这类）
+    - anchor="end" ：结束后 END_LAG 秒才问（「体测完了吗」属于这类，
+    单戳结构下这种提醒根本表达不出来）
+
+"""
         if item.anchor == "end" and item.end_ts:
             return float(item.end_ts) + END_ANCHOR_LAG_SEC
         return float(item.due_ts or item.end_ts or 0.0) - float(lead)
 
     def mark_reminded(self, cid: str, ts: Optional[float] = None,
                       save: bool = True) -> bool:
-        """标记已提醒。重复账不标记，而是把 due_ts 推到下一次。"""
+        """标记已提醒。重复账不标记，而是把 due_ts 推到下一次。
+"""
         it = self.items.get(str(cid))
         if not it:
             return False
@@ -792,7 +805,8 @@ class CommitmentLedger:
         return True
 
     def set_repeat(self, cid: str, repeat: str) -> tuple[bool, str]:
-        """把一条账设成重复（weekly/daily），或传空取消重复。"""
+        """把一条账设成重复（weekly/daily），或传空取消重复。
+"""
         it = self.items.get(str(cid))
         if not it:
             return False, "没找到这条账。"
@@ -812,9 +826,9 @@ class CommitmentLedger:
     def format_reminder(item: Commitment) -> str:
         """从多版本文案里随机挑一条，符合小满语气，称呼鑫鑫。
 
-        起床类走纯早安模板（不直接念相对时间 due_text）；其它承诺把 due_text 当作
-        "之前说好的时间"引用，保留原话可追溯，又不会在触发时把"明天"念成现在。
-        """
+    起床类走纯早安模板（不直接念相对时间 due_text）；其它承诺把 due_text 当作
+
+"""
         if "起床" in str(getattr(item, "text", "")):
             return random.choice(_WAKE_TEMPLATES)
         due = str(getattr(item, "due_text", "") or "").strip() or "到点"
@@ -825,8 +839,9 @@ class CommitmentLedger:
     def guard_owner_target(target: str, owner_qid: str) -> None:
         """投递前最后一道闸：目标必须是鑫鑫私聊，否则拒绝发送。
 
-        承诺是鑫鑫自己的账，绝不能替鑫鑫去联系任何人（REMINDER_OWNER_ONLY）。
-        """
+    承诺是鑫鑫自己的账，绝不能替鑫鑫去联系任何人（REMINDER_OWNER_ONLY）。
+
+"""
         if not REMINDER_OWNER_ONLY:
             return
         if str(owner_qid or "") not in str(target or ""):

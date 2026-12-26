@@ -2,13 +2,12 @@
 """抖音定时刷：每天两次，一次刷推荐、一次搜自己想看的。
 
 和 douyin_patrol 的分工：
-    patrol  每天 12:00 一次，回自己作品下的评论（只回自己的地盘）
-    watch   每天两次，去看别人的视频（刷推荐 / 搜关键词），挑一条点进去，
-            偶尔留一句话、偶尔找人求证，做完跟鑫鑫说一声
+    patrol 每天 12:00 一次，回自己作品下的评论（只回自己的地盘）
+    watch 每天两次，去看别人的视频（刷推荐 / 搜关键词），挑一条点进去，
+    偶尔留一句话、偶尔找人求证，做完跟鑫鑫说一声
 
-两段的差别（鑫鑫 2026-11-19 定的，2026-11-20 挪到闲时）：
-    22:30  feed    —— 刷推荐，看平台想让我看什么
-    23:10  search  —— 搜她自己感兴趣的，词由她当场想（不是写死的词库）
+    22:30 feed —— 刷推荐，看平台想让我看什么
+    23:10 search —— 搜她自己感兴趣的，词由她当场想（不是写死的词库）
 
 为什么要"点进去一条"：
     feed 一屏 9 个卡片，DOM 能抓标题和 id，但那只是元数据。想评论/@，得有
@@ -17,17 +16,16 @@
     一堆没看的东西上。
 
 出口四选一（由一次 LLM 调用决定，不是每条都说话）：
-    comment    —— 留一句自己的话（真发）
+    comment —— 留一句自己的话（真发）
     ask_doubao —— @ 豆包让它帮看（真发）
-    ask_truth  —— @ 抖音求真求证（**只填不发**，怕把真人视频误标成谣言）
-    none       —— 什么都不做（大多数情况该选这个）
+    ask_truth —— @ 抖音求真求证（**只填不发**，怕把真人视频误标成谣言）
+    none —— 什么都不做（大多数情况该选这个）
 
 护栏（全部写在代码里，不靠模型自觉）：
     1. 每天最多 2 轮（两个时段各一次）
     2. 每轮只 peek 一条
     3. 每天最多 1 条评论、1 次 @豆包、0 次 @求真（@求真永远只填不发）
     4. 同一条视频一辈子只处理一次（账本报 id）
-    5. 发之前过一遍禁用词表，命中直接放弃
     6. 连续失败 3 次停 2 小时
     7. 和 patrol 共用同一份登录 profile，撞上就跳过这一轮
     8. 只有真的做了对外动作，才跟鑫鑫说；什么都不做就不打扰
@@ -52,7 +50,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 # 外部素材的落地规则在 .title_clean 里（纯函数、可单测、不依赖 astrbot）。
-from .title_clean import clean_title, item_hint, item_tags, title_tags
+from .title_clean import clean_title, item_brief, item_hint, item_tags, title_tags
 
 
 from astrbot.api import logger
@@ -72,7 +70,8 @@ def _trim_title(t: object, limit: int = 60) -> str:
 
     抖音标题一大半长度是话题标签（#ai工具必吃榜 #抖音精选计划…），
     汇报里没有信息量，只把句子撑长；一行一条也更好读。
-    """
+
+"""
     s = " ".join(str(t or "").split())
     s = re.sub(r"#[^\s#]+", " ", s)
     s = " ".join(s.split()).strip(" -—·|")
@@ -82,15 +81,14 @@ def _trim_title(t: object, limit: int = 60) -> str:
 
 
 def _banned() -> tuple:
-    """发之前的禁用词表。
-
-    为什么要拦这一层：模型偶尔会把火气带进评论，而公开评论是不可撤回的对外
+    """为什么要拦这一层：模型偶尔会把火气带进评论，而公开评论是不可撤回的对外
     动作。命中任意一个词，直接放弃这条，不冒险。
 
     写成 \\u 转义而不是明文，有两个原因：
-      1. 源码本身不该存这些字样，明文存等于把它们散在仓库里；
-      2. 转义后仍然在运行时拼成原词，功能一模一样。
-    """
+    1. 源码本身不该存这些字样，明文存等于把它们散在仓库里；
+    2. 转义后仍然在运行时拼成原词，功能一模一样。
+
+"""
     return (
         # 公序良俗 / 极端表达
         "\u653f\u6cbb", "\u653f\u5e9c", "\u5171\u4ea7\u515a",
@@ -107,10 +105,11 @@ def _banned() -> tuple:
 
 
 class DouyinWatch:
-    """后台定时刷抖音。单个实例，随插件 initialize / terminate 起停。"""
+    """后台定时刷抖音。单个实例，随插件 initialize / terminate 起停。
+"""
 
     # (时, 分, 动作)。动作是 "feed"（刷推荐）或 "search"（搜关键词）
-    # 2026-11-20 挪到闲时段：原为 ((11,40,"feed"),(21,10,"search"))，两档都落在
+
     # 忙时（08:00–22:00，输入 2.0 / 输出 8.0 元每百万）。刷抖音是"用户不在等结果"
     # 的后台巡检，搬进 22:00 后单价直接减半（1.0 / 4.0）。
     # 取整时刻时把 jitter 算进去了：22:30±20 → 最早 22:10、23:10±20 → 最早 22:50，
@@ -132,7 +131,7 @@ class DouyinWatch:
     def __init__(self, context, sender=None, enabled: bool = True,
                  bg_provider_id: str = ""):
         self.context = context
-        # 后台链路专用的 provider id（2026-11-20）：刷推荐/想词这些"不面对面"的
+
         # 调用用不思考的副本，省钱；配空则走会话模型（旧行为）。
         # 由 main.py 从 toolbox.bg_provider_id 传入 —— 本类是独立类，没有 self.cfg。
         self.bg_provider_id = str(bg_provider_id or "")
@@ -141,9 +140,9 @@ class DouyinWatch:
         self._task: Optional[asyncio.Task] = None
         self._fails = 0
         self._paused_until = 0.0
-        # 每个时段每天只许放一次。以前 _next_run 每圈重抽 jitter，
+
         # 只排除「算出来的时间已过」的候选——于是 23:45 的汇报抖到 23:53 又被当成
-        # 「今天还没到」再放一遍（12-01 那天汇报发了两遍，feed 跑了 3 次）。
+
         self._fired: dict[str, str] = {}
         self._jit: dict[str, int] = {}
 
@@ -154,7 +153,7 @@ class DouyinWatch:
             st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             if isinstance(st, dict):
                 return st
-        except Exception:  # noqa: BLE001 - 首次运行没有状态文件
+        except Exception:
             pass
         return {"runs": [], "items": [], "acts": [], "seen": []}
 
@@ -168,7 +167,8 @@ class DouyinWatch:
             logger.warning("[douyin-watch] 状态写入失败: %s", e)
 
     def _acted_today(self, st: dict, kind: str) -> int:
-        """今天已经实发了几条某类动作。"""
+        """今天已经实发了几条某类动作。
+"""
         now = time.time()
         return len([a for a in (st.get("acts") or [])
                     if isinstance(a, dict) and a.get("kind") == kind
@@ -198,10 +198,11 @@ class DouyinWatch:
     def _next_run(self, now: Optional[datetime] = None) -> tuple[float, str]:
         """算到下一个时段，返回 (秒数, 动作名)。
 
-        每个 (日期, 时段) 只排一次：jitter 第一次抽到就记进 self._jit，
-        放完的记进 self._fired（同时落盘），不会因为下一圈重抽 jitter
-        而把同一个时段又当成「还没到」再放一遍。
-        """
+    每个 (日期, 时段) 只排一次：jitter 第一次抽到就记进 self._jit，
+    放完的记进 self._fired（同时落盘），不会因为下一圈重抽 jitter
+    而把同一个时段又当成「还没到」再放一遍。
+
+"""
         now = now or datetime.now()
         if not self._fired:                     # 进程刚起：把已放过的读回来
             try:
@@ -261,7 +262,8 @@ class DouyinWatch:
     # ---------- 锁 ----------
 
     def _other_profile_busy(self) -> bool:
-        """同一个 profile 不能并发：拿不到锁就不刷。"""
+        """同一个 profile 不能并发：拿不到锁就不刷。
+"""
         try:
             LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
             if LOCK_FILE.exists():
@@ -285,8 +287,8 @@ class DouyinWatch:
     async def _run_browse(self, args: list, timeout: float) -> tuple[int, str]:
         cmd = [sys.executable, str(BROWSE_SCRIPT)] + args
         # one_round 已经先替我们占了 .douyin_watch.lock，子进程不能再抢同一把锁。
-        # 原来没传这个标记，父子俩互相把对方关在门外：21:29 那一轮干等 25 秒，
-        # 子进程判 PROFILE_BUSY，整轮 search 直接作废（2026-11-19）。
+
+
         env = dict(os.environ, SHIHAI_PROFILE_LOCK_HELD="1")
         proc = await asyncio.to_thread(
             subprocess.run, cmd, capture_output=True, text=True,
@@ -295,7 +297,8 @@ class DouyinWatch:
 
     @staticmethod
     def _payload(out: str, tag: str) -> Any:
-        """从子进程输出里捞出以 tag 开头的那一行 JSON。"""
+        """从子进程输出里捞出以 tag 开头的那一行 JSON。
+"""
         for ln in out.splitlines():
             if ln.startswith(tag):
                 try:
@@ -333,21 +336,22 @@ class DouyinWatch:
         st.setdefault("items", []).append(material["screen"])
         st["items"] = (st.get("items") or [])[-self.MAX_ITEMS_KEPT:]
         # 每轮记一笔"今天看了什么、有没有说话"：23:45 的汇报读这里。
-        # 原来只有在真的评论/@ 时才吭声，"看了一晚上没说话"等于没发生——
-        # 鑫鑫 11-29 问的就是这个：说好刷完要汇报，结果一条都没有。
+
+
         st.setdefault("rounds", []).append({
             "at": int(time.time()), "kind": kind,
             "keyword": str(material.get("keyword") or ""),
             "kw_why": str(material.get("kw_why") or ""),
             "tags": list((material.get("screen") or {}).get("tags") or [])[:5],
             "title_n": int((material.get("screen") or {}).get("title_n") or 0),
+            "off_target": bool((material.get("screen") or {}).get("off_target")),
             "act": "", "text": "", "reason": "",
         })
         st["rounds"] = (st.get("rounds") or [])[-200:]
         self._save_state(st)
 
         # 刷抖音不只是去评论区说话：看心情记一句心里的想法/感受，也可以什么都不说
-        # （2026-12-03 鑫鑫的原话："能不能看心情记些想法和感受，不一定发评论"）。
+
         try:
             thought = await self._think(material)
         except Exception as e:  # noqa: BLE001 - 记感想失败不能拖垮这一轮
@@ -439,7 +443,8 @@ class DouyinWatch:
             self._maybe_pause()
 
     async def _gather(self, kind: str) -> Optional[dict]:
-        """先刷/搜拿列表，再挑一条点进去。返回 {screen, peek, keyword, kw_why}。"""
+        """先刷/搜拿列表，再挑一条点进去。返回 {screen, peek, keyword, kw_why}。
+"""
         keyword = ""
         kw_why = ""
         if kind == "search":
@@ -464,12 +469,23 @@ class DouyinWatch:
                            kind, rc, out.strip()[-160:])
             return None
 
-        sc = screens[0] if isinstance(screens, list) and screens else screens
+        # 多轮里优先挑真停在搜索结果上的那一屏（on_search）；都漂走了退回第一轮，
+        # 交给 _screen_entry 统一判成没搜到。
+        sc = None
+        if isinstance(screens, list):
+            for cand in screens:
+                if isinstance(cand, dict) and cand.get("on_search"):
+                    sc = cand
+                    break
+            if sc is None and screens:
+                sc = screens[0]
+        else:
+            sc = screens
         if not isinstance(sc, dict):
             return None
         ids = [str(x) for x in (sc.get("ids") or []) if str(x).isdigit()]
         if not ids:
-            return {"screen": self._screen_entry(sc), "peek": None,
+            return {"screen": self._screen_entry(sc, keyword), "peek": None,
                     "keyword": keyword, "kw_why": kw_why}
 
         vid = random.choice(ids)
@@ -480,14 +496,14 @@ class DouyinWatch:
             logger.warning("[douyin-watch] peek %s 失败 rc=%s 尾部=%s",
                            vid, rc2, out2.strip()[-160:])
             # 列表还是拿到了，留着当"最近看到"用
-            return {"screen": self._screen_entry(sc), "peek": None,
+            return {"screen": self._screen_entry(sc, keyword), "peek": None,
                     "keyword": keyword, "kw_why": kw_why}
 
-        return {"screen": self._screen_entry(sc), "peek": peek,
+        return {"screen": self._screen_entry(sc, keyword), "peek": peek,
                 "keyword": keyword, "kw_why": kw_why}
 
     @staticmethod
-    def _screen_entry(sc: dict) -> dict:
+    def _screen_entry(sc: dict, keyword: str = "") -> dict:
         look = sc.get("look") or {}
         raw_titles = [str(t) for t in (sc.get("titles") or [])][:12]
         # 清洗 → 只留 hash 与长度。正文不落地（见文件顶部三条规则）。
@@ -499,18 +515,48 @@ class DouyinWatch:
             hashes.append({"h": hashlib.sha1(c.encode("utf-8")).hexdigest()[:12],
                            "n": len(c)})
         tags = title_tags(*raw_titles) if raw_titles else []
+
+        # 光留 4 个 #话题，等于只记住页面上的分类牌，没记住屏幕上写了什么。
+        # 这里补 briefs：每条标题去掉 #话题 后留一截可读正文（≤26 字，最多 6 条），
+        # 让她事后能说出"我看到的是《独处真好 作息自由…》"而不是"我看到治愈"。
+        briefs = []
+        for t in raw_titles:
+            c = clean_title(t)
+            if not c:
+                continue
+            body = re.sub(r"#[^#\s，。！？、：;；]{1,12}", " ", c)
+            body = re.sub(r"\s+", " ", body).strip(" #，。、")
+            if len(body) >= 6:
+                briefs.append(body[:26])
+            if len(briefs) >= 6:
+                break
+        # 相关性闸：搜了关键词、结果却和关键词一个二字词都不沾 → 这一屏判"没搜到"，
+
+        off_target = False
+        if keyword:
+            blob = "".join(briefs) + "".join(tags) + "".join(raw_titles)
+            grams = {keyword[i:i + 2] for i in range(len(keyword) - 1)}
+            off_target = bool(grams) and not any(g in blob for g in grams)
+            # 采集那一刻页面已经不在搜索结果上，这屏东西跟关键词无关，按没搜到算。
+            if not sc.get("on_search", True):
+                off_target = True
+        if off_target:
+            # 判成没搜到就不再留着屏幕上那些话题：_think 会拿它们写感想，
+            # 留下来就会写出「刷到的多是 AI实操、gpt 这类」这种跟自己搜索无关的话。
+            tags, briefs = [], []
         return {
             "at": int(time.time()),
             "kind": "feed" if not sc.get("by_tab") else "search",
             "shot": sc.get("name") or "",
-            "ids": [str(x) for x in (sc.get("ids") or [])][:12],
-            # DOM 抓的标题优先：OCR 对浅灰字压白底识别率极低（实测一屏 9 个
-            # 视频一个标题都没认出），标题必须走 DOM。
-            # 2026-12-11：只存 title_hashes（sha1 前 12 位 + 长度）与 tags，
-            # 不再存 titles 原文。
-            "title_hashes": hashes[:12],
-            "title_n": len(hashes),
+            "ids": [] if off_target else [str(x) for x in (sc.get("ids") or [])][:12],
+            # 标题原文不落地，只留指纹与长度。
+            "title_hashes": [] if off_target else hashes[:12],
+            "title_n": 0 if off_target else len(hashes),
             "tags": tags,
+            "briefs": briefs,
+            "keyword": keyword,
+            "off_target": off_target,
+            "on_search": bool(sc.get("on_search", True)),
             # texts 也留着：OCR 能认出的东西（高对比度字幕、弹窗警示）有时比标题有用。
             "texts": [str(t) for t in (look.get("texts") or [])][:80],
         }
@@ -520,13 +566,10 @@ class DouyinWatch:
     async def _gen_keyword(self) -> tuple:
         """读当下的情绪状态和最近记忆，让模型自己想一个 ≤8 字的搜索词，附带想搜它的由头。
 
-        为什么不用写死的词库（鑫鑫 2026-11-19 的判断）：写死的词库学到的永远
-        是"我觉得什么好"，不是"她好奇什么"。这里只给状态和记忆，让她自己产生
-        想看的东西 —— 词库是长出来的，不是配出来的。
+    是"我觉得什么好"，不是"她好奇什么"。这里只给状态和记忆，让她自己产生
+    想看的东西 —— 词库是长出来的，不是配出来的。
 
-        2026-12-11 加由头：他嫌"搜抖音只会报搜了几个词、看到几条"，没有想法。
-        搜之前的那个念头必须先说出来，不然事后只能编。
-        """
+"""
         try:
             provider = pick_provider(self.context, self.bg_provider_id, "douyin-watch")
             if not provider:
@@ -589,10 +632,10 @@ class DouyinWatch:
     async def _think(self, material: dict) -> str:
         """看完一屏，按心情记一句自己的想法；没感觉就返回空，不硬凑。
 
-        2026-12-03 鑫鑫说的：刷抖音可以看心情记些想法和感受，不一定发在评论区。
-        所以这条跟 _decide 分开——_decide 决定"要不要对别人说话"，
-        这里只写给自己看，进 rounds/notes，汇报和 douyin_my_day 都读得到。
-        """
+    所以这条跟 _decide 分开——_decide 决定"要不要对别人说话"，
+    这里只写给自己看，进 rounds/notes，汇报和 douyin_my_day 都读得到。
+
+"""
         try:
             provider = pick_provider(self.context, self.bg_provider_id, "douyin-watch")
             if not provider:
@@ -603,16 +646,27 @@ class DouyinWatch:
             tags = item_tags(screen, 6)
             peek = material.get("peek") or {}
             pt = clean_title(peek.get("title") or "")
+            kw = str(material.get("keyword") or "").strip()
+            kw_why = str(material.get("kw_why") or "").strip()
+            # 搜了却被判成跟关键词无关时，clue 本来就是空的，不能当成"没东西可写"退出。
+            blind = bool(kw and screen.get("off_target"))
             clue = []
             if tags:
                 clue.append("屏幕上这些视频的话题：" + "、".join(tags))
             if pt:
                 clue.append("你点进去的那条讲的是：" + pt)
-            if not clue:
+            if not clue and not blind:
                 return ""
-            kw = str(material.get("keyword") or "").strip()
-            kw_why = str(material.get("kw_why") or "").strip()
-            if kw:
+            if blind:
+                # 屏上的东西不许当成"搜到的东西"去反应，只记「没搜到相关的」这件事本身。
+                prompt = (
+                    f"你刚因为「{kw_why or '想看看这个'}」搜了「{kw}」，"
+                    "翻了几屏都没搜到相关的。\n\n"
+                    "只写一句话：有点烦／还是算了／换个词再搜，挑一个真有的，"
+                    "再用半句说为什么。\n"
+                    "≤30 字，第一人称，像随手记在备忘录里。"
+                    "不要提屏幕上那些别的东西，不要客套。没感觉就只输出「-」。")
+            elif kw:
                 head = (f"你刚因为「{kw_why or '想看看这个'}」搜了「{kw}」，"
                         "屏幕上这些视频：")
                 ask = ("看完之后只说自己此刻的感觉：有点烦／被逗到／没意思／有点慌，"
@@ -620,6 +674,7 @@ class DouyinWatch:
                        "≤45 字，第一人称，像随手记在备忘录里。\n"
                        "不要报「看了几条」「有没有读懂」，不要复述视频内容，不要客套，"
                        "不要用「心里那句」「因为」开头。没感觉就只输出「-」，别硬凑。")
+                prompt = head + "\n" + "\n".join("- " + c for c in clue) + "\n\n" + ask
             else:
                 head = "你刚刷了抖音推荐页，屏幕上这些视频："
                 ask = ("看完之后，挑一条说：哪个画面或哪句话戳到你了，你当时什么感觉，"
@@ -627,7 +682,7 @@ class DouyinWatch:
                        "≤40 字，第一人称，像随手记在备忘录里；一条都不戳就只输出「-」，别硬凑。\n"
                        "不要报「看了几条」「有没有读懂」，不要复述视频内容，不要客套。"
                        "只输出那一句，或「-」。")
-            prompt = head + "\n" + "\n".join("- " + c for c in clue) + "\n\n" + ask
+                prompt = head + "\n" + "\n".join("- " + c for c in clue) + "\n\n" + ask
             resp = await provider.text_chat(
                 prompt=prompt,
                 system_prompt=("你是一个有自己感受的人，话说得短、具体。"
@@ -661,7 +716,8 @@ class DouyinWatch:
     # ---------- 出口决策 ----------
 
     async def _decide(self, peek: dict) -> dict:
-        """看完一条视频，决定要不要说话、说什么。"""
+        """看完一条视频，决定要不要说话、说什么。
+"""
         try:
             provider = pick_provider(self.context, self.bg_provider_id, "douyin-watch")
             if not provider:
@@ -706,7 +762,7 @@ class DouyinWatch:
                 if chain is not None and hasattr(chain, "get_plain_text"):
                     raw = chain.get_plain_text()
             raw = (raw or "").strip()
-            # 两个埋点（2026-11-20）：raw 看总输出（代价），text 看正文（有没有变懒）。
+
             # 这轮输出是 JSON，光看总长度分不清"想得多"还是"话变长"，所以分开记。
             log_len("douyin-watch-raw", raw)
             m = re.search(r"\{[\s\S]*\}", raw)
@@ -745,7 +801,7 @@ class DouyinWatch:
         return ok
 
     async def _send_ask(self, video_id: str, target: str, text: str) -> bool:
-        # NO_CONFIRM_V4：@ 一次到底，不再分两步
+        # NO_C@ 一次到底，不再分两步
         args = ["ask", "--video-id", video_id, "--target", target,
                 "--text", text, "--confirm"]
         rc, out = await self._run_browse(args, self.ACT_TIMEOUT)
@@ -755,7 +811,8 @@ class DouyinWatch:
 
     async def _share(self, peek: dict, act: str, text: str,
                      keyword: Optional[str] = None) -> None:
-        """做完之后跟鑫鑫说一句。只在真的动了手才说，不打扰。"""
+        """做完之后跟鑫鑫说一句。只在真的动了手才说，不打扰。
+"""
         if not self.sender:
             return
         try:
@@ -765,7 +822,7 @@ class DouyinWatch:
             head = "刚刷到" if not keyword else "刚搜「%s」" % keyword
             title = str(peek.get("title") or peek.get("desc") or "")[:60]
             # 带上刚才那一轮记下的感受：只发"我留了条评论"像在交作业，
-            # 先说心里那句，再说手做了什么（2026-12-11）。
+
             thought = ""
             try:
                 thought = str((self._load_state().get("rounds") or [{}])[-1]
@@ -783,11 +840,10 @@ class DouyinWatch:
     async def _daily_report(self) -> None:
         """23:45 收尾汇报：今天刷了什么、搜了什么、有没有说话。
 
-        为什么加这条（鑫鑫 2026-11-29 的原话："看完抖音推荐/刷抖音/评论区
-        回评论之前不是说要汇报吗"）：旧规矩是"只有真动了手才吭声"，
-        于是"看了一晚上什么都没说"在他那边等于没发生。汇报只讲事实：
-        时间、来源（推荐页 / 搜索词）、看到什么、说没说话，不添情绪。
-        """
+    于是"看了一晚上什么都没说"在他那边等于没发生。汇报只讲事实：
+    时间、来源（推荐页 / 搜索词）、看到什么、说没说话，不添情绪。
+
+"""
         st = self._load_state()
         today = datetime.now().strftime("%Y-%m-%d")
         if str(st.get("last_report_day") or "") == today:
@@ -810,7 +866,7 @@ class DouyinWatch:
             logger.info("[douyin-watch] 今天没刷也没搜，不汇报")
             return
         # 一轮一条，每条自带主语和时间，≤100 字：整条糊成一段，回读层一砍
-        # 就只剩后半截，"我 23:30 搜了什么"永远接不回去（2026-12-03 鑫鑫定的）。
+
         lines = [self._round_line(r) for r in rows]
         lines = [x for x in lines if x]
         if not lines:
@@ -836,17 +892,17 @@ class DouyinWatch:
     def _round_line(self, r: dict) -> str:
         """把一轮压成一句自足的话：几点、为什么打开、看到什么、心里那句。
 
-        2026-12-11 改：原来这条是「我 12:00 刷了推荐页，看到《X》，没说话」——
-        纯审计。他嫌这种报账（"重要的是她的想法与感受"）。现在：
-        · 感受（thought）是主体，放在最后，前面只给一个能立住的背景；
-        · 「没说话」这类账全砍掉，只有真留了评论才提一句；
-        · 搜的那轮要带上搜它的由头（因为___），这也是他点名要的。
-        """
+    纯审计。他嫌这种报账（"重要的是她的想法与感受"）。现在：
+    · 感受（thought）是主体，放在最后，前面只给一个能立住的背景；
+    · 「没说话」这类账全砍掉，只有真留了评论才提一句；
+    · 搜的那轮要带上搜它的由头（因为___），这也是他点名要的。
+
+"""
         try:
             at = datetime.fromtimestamp(int(r.get("at") or 0)).strftime("%H:%M")
         except (TypeError, ValueError):
             at = "--:--"
-        # 12-11 起 rounds 只存 tags（标题原文不落地）；历史行里的 titles 现场洗。
+
         tags = item_tags(r, 4)
         kw = str(r.get("keyword") or "").strip()
         kw_why = str(r.get("kw_why") or "").strip().strip("。")
@@ -856,10 +912,12 @@ class DouyinWatch:
 
         line = ("我 %s 搜了「%s」" % (at, kw) if kw else "我 %s 刷了会儿推荐页" % at)
         if kw and kw_why:
-            # 2026-12-14：由头不再用「因为__」这种从句挂上去。原样接在后面，
+
             # 像人说话，而不是填一张表。
             line += "，" + kw_why
-        if tags:
+        if r.get("off_target"):
+            line += "。翻了几屏没搜到相关的"
+        elif tags:
             line += "。刷到的多是「%s」这类" % "、".join(tags[:2])
         else:
             line += "。"
@@ -888,10 +946,10 @@ class DouyinWatch:
 def my_day(day: str = "", limit: int = 20) -> list:
     """读某一天的抖音轮次，返回结构化事实。
 
-    为什么要有（2026-12-03 鑫鑫说的第 2 条）：rounds 里本来就存着 keyword，
     但她回答"我今天搜了什么"靠的是一段被回读层切过的汇报文本，切掉的那截
     正是主语从句。这里直接读状态，不经过任何截断。
-    """
+
+"""
     try:
         st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
@@ -945,8 +1003,9 @@ def recent_block(max_chars: int = 260) -> str:
     """读最近一次刷到的材料，压成一句能被对话引用的背景。
 
     只取最近一条，并且只留"像视频标题"的东西：
-      UI 词一律剔除；点赞数/时长/时间戳剔除；优先留带 # 话题的那行。
-    """
+    UI 词一律剔除；点赞数/时长/时间戳剔除；优先留带 # 话题的那行。
+
+"""
     try:
         st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
@@ -960,7 +1019,7 @@ def recent_block(max_chars: int = 260) -> str:
         return ""
 
     # 新记录只留 tags（标题原文不落地），所以这里优先用 tags 拼"屏幕上是什么"；
-    # 12-11 之前的历史 items 还有 titles 原文，现场洗一遍当兜底。
+
     tags = item_tags(last, 6)
     body = ""
     if tags:
@@ -977,7 +1036,7 @@ def recent_block(max_chars: int = 260) -> str:
                     continue
                 if not any("\u4e00" <= ch <= "\u9fff" for ch in s):
                     continue
-                # 点赞数/播放量/时长：12.7万、1.4亿、3.2w、03:57、2026-11-11 17:30
+
                 numlike = s
                 for token in ("万", "亿", "w", "W", "k", "K", ".", ",", "+", "次", "赞", ":", "-", " "):
                     numlike = numlike.replace(token, "")
@@ -995,10 +1054,10 @@ def recent_block(max_chars: int = 260) -> str:
 
     when = datetime.fromtimestamp(at).strftime("%H:%M")
     what = "搜了一遍抖音" if str(last.get("kind")) == "search" else "刷了一遍抖音推荐页"
-    # [time-anchor] 2026-11-21（鑫鑫报：昨晚刷的说成"刚刚刷了会抖音"）：
-    # 原来标题写死「【刚看到的】23:16」，48 小时窗口内每轮都注入，
+
+
     # 昨晚 23:16 刷的，今早读出来就是"我刚才刷的"。
-    # 改成按自然日算的相对日期，隔天时明说不是刚刚；同一天才允许用"刚才"的口气。
+
     try:
         _dd = (datetime.now().date() - datetime.fromtimestamp(at).date()).days
     except (TypeError, ValueError, OSError):
@@ -1022,7 +1081,8 @@ def recent_block(max_chars: int = 260) -> str:
 
 
 def seed_reset() -> None:
-    """测试用：把状态文件清空，让下一轮立刻有配额。"""
+    """测试用：把状态文件清空，让下一轮立刻有配额。
+"""
     try:
         STATE_FILE.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001

@@ -3,17 +3,17 @@ astrbot_plugin_uapi - UAPI 百API插件
 封装 uapis.cn 100+ 免费 API，支持指令调用和 LLM Tool 调用
 
 指令格式:
-  /uapi <api名称> [参数值1] [参数值2] ...
-  参数按 API 定义的顺序填入，必填在前、可选在后。
+    /uapi <api名称> [参数值1] [参数值2] ...
+    参数按 API 定义的顺序填入，必填在前、可选在后。
 
 默认将所有可用 API 注册为 LLM Tool（跳过含路径参数的 API），
 让大模型自由调用天气、IP、翻译、热榜、二维码、OCR、B站、GitHub 等 90+ 个工具。
 
 示例:
-  /uapi misc.weather 北京         查询北京天气
-  /uapi network.ipinfo 8.8.8.8   查询IP
-  /uapi image.qrcode https://example.com 512
-  /uapi translate.text zh 你好世界
+    /uapi misc.weather 北京 查询北京天气
+    /uapi network.ipinfo 8.8.8.8 查询IP
+    /uapi image.qrcode https://example.com 512
+    /uapi translate.text zh 你好世界
 """
 import asyncio
 import json
@@ -36,7 +36,8 @@ from .uapi_client import UAPIClient
 from .api_registry import API_DEFINITIONS, API_MAP
 
 class UAPIPlugin(Star):
-    """UAPI 百API插件 - 封装 100+ 免费 API"""
+    """UAPI 百API插件 - 封装 100+ 免费 API
+"""
 
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -53,7 +54,8 @@ class UAPIPlugin(Star):
             self._register_llm_tools()
 
     async def terminate(self):
-        """插件卸载时清理资源"""
+        """插件卸载时清理资源
+"""
         await self.client.close()
 
     # ─────────────────────────────────────────────
@@ -61,7 +63,8 @@ class UAPIPlugin(Star):
     # ─────────────────────────────────────────────
 
     async def _uapi_json(self, path: str, params: dict | None = None) -> dict | None:
-        """调一个 UAPI 并返回解析后的 JSON data（失败返回 None，不抛异常）。"""
+        """调一个 UAPI 并返回解析后的 JSON data（失败返回 None，不抛异常）。
+"""
         try:
             r = await self.client.call(path=path, method="GET", params=params or None, json_body=None)
             if r.get("success") and not r.get("is_binary"):
@@ -81,16 +84,17 @@ class UAPIPlugin(Star):
     ):
         """规划旅游行程前必须先调用本工具：获取目的地的真实天气预报、假期/补班安排、行政区划数据。
 
-        返回的是真实数据 + 行程编排要求。你必须基于返回的真实天气安排每天的活动
-        （有雨/雪的日子安排室内项目），并在行程末尾提醒用户：门票/营业时间/交通
-        等信息未经核实，出行前应在官方渠道确认。绝不要在未调用本工具的情况下编造天气。
+    返回的是真实数据 + 行程编排要求。你必须基于返回的真实天气安排每天的活动
+    （有雨/雪的日子安排室内项目），并在行程末尾提醒用户：门票/营业时间/交通
+    等信息未经核实，出行前应在官方渠道确认。绝不要在未调用本工具的情况下编造天气。
 
-        Args:
-            destination(string): 目的地城市名，如「大连」「成都」
-            days(string): 行程天数（数字，可选，如 3）
-            start_date(string): 出发日期 YYYY-MM-DD（可选，不填视为近期出发）
-            interests(string): 用户偏好（可选，如 美食 亲子 摄影 爬山 泡温泉）
-        """
+    Args:
+    destination(string): 目的地城市名，如「大连」「成都」
+    days(string): 行程天数（数字，可选，如 3）
+    start_date(string): 出发日期 YYYY-MM-DD（可选，不填视为近期出发）
+    interests(string): 用户偏好（可选，如 美食 亲子 摄影 爬山 泡温泉）
+
+"""
         destination = (destination or "").strip()
         if not destination:
             return "目的地为空，请告诉我要去哪。"
@@ -173,16 +177,17 @@ class UAPIPlugin(Star):
     ):
         """用户想买东西、求商品推荐、纠结选购时调用本工具。
 
-        返回选购辅助框架。注意：本工具不能实时比价、不能获取商品实时价格——
-        绝不要编造具体价格和优惠信息。若用户给了商品链接会尽力抓取页面标题，
-        抓不到就明说。价格永远以用户自己打开的页面为准。
+    返回选购辅助框架。注意：本工具不能实时比价、不能获取商品实时价格——
+    绝不要编造具体价格和优惠信息。若用户给了商品链接会尽力抓取页面标题，
+    抓不到就明说。价格永远以用户自己打开的页面为准。
 
-        Args:
-            product(string): 商品名，如「机械键盘」「猫粮」
-            budget(string): 预算（可选，如 300 元 / 1000 以内）
-            priorities(string): 用户最看重的点（可选，如 续航 静音 性价比）
-            urls(string): 用户已看中的商品链接（可选，多个用逗号分隔）
-        """
+    Args:
+    product(string): 商品名，如「机械键盘」「猫粮」
+    budget(string): 预算（可选，如 300 元 / 1000 以内）
+    priorities(string): 用户最看重的点（可选，如 续航 静音 性价比）
+    urls(string): 用户已看中的商品链接（可选，多个用逗号分隔）
+
+"""
         product = (product or "").strip()
         if not product:
             return "商品名为空，请说清想买什么。"
@@ -225,11 +230,12 @@ class UAPIPlugin(Star):
 
     def _register_llm_tools(self):
         """
-        动态注册所有可能的 UAPI 为 LLM Function Tools。
+    动态注册所有可能的 UAPI 为 LLM Function Tools。
 
-        默认注册 API_MAP 中所有不含路径参数的 API。
-        如果配置了 tools_whitelist，则仅注册白名单中指定的 API。
-        """
+    默认注册 API_MAP 中所有不含路径参数的 API。
+    如果配置了 tools_whitelist，则仅注册白名单中指定的 API。
+
+"""
         whitelist_str = self.config.get("tools_whitelist", "").strip()
         logger.info(f"[UAPI] whitelist raw value: {whitelist_str!r} (len={len(whitelist_str)})")
 
@@ -277,7 +283,8 @@ class UAPIPlugin(Star):
 
     @staticmethod
     def _has_path_params(api: dict) -> bool:
-        """检查 API 是否包含路径参数（{param}），这类 API 无法作为 LLM Tool 正确调用"""
+        """检查 API 是否包含路径参数（{param}），这类 API 无法作为 LLM Tool 正确调用
+"""
         for p in api.get("parameters", []):
             if p.get("in") == "path":
                 return True
@@ -290,16 +297,17 @@ class UAPIPlugin(Star):
     @filter.command("uapi")
     async def uapi_command(self, event: AstrMessageEvent):
         """
-        UAPI 百API调用指令。
+    UAPI 百API调用指令。
 
-        用法:
-          /uapi <api名称> <参数值1> <参数值2> ...
-          参数按 API 定义顺序填入，必填参数在前，可选参数在后。
+    用法:
+    /uapi <api名称> <参数值1> <参数值2> ...
+    参数按 API 定义顺序填入，必填参数在前，可选参数在后。
 
-          /uapi help <API名称>      查看 API 详情及参数顺序
-          /uapi list [页码]         列出所有可用 API
-          /uapi search <关键词>     搜索 API
-        """
+    /uapi help <API名称> 查看 API 详情及参数顺序
+    /uapi list [页码] 列出所有可用 API
+    /uapi search <关键词> 搜索 API
+
+"""
         message_str = event.message_str.strip()
         args_str = message_str[len("/uapi"):].strip()
 
@@ -389,7 +397,8 @@ class UAPIPlugin(Star):
     # ─────────────────────────────────────────────
 
     def _parse_args(self, s: str) -> List[str]:
-        """解析参数字符串，支持引号包裹的值"""
+        """解析参数字符串，支持引号包裹的值
+"""
         parts = []
         current = ""
         in_quote = False
@@ -417,7 +426,8 @@ class UAPIPlugin(Star):
         return parts
 
     def _get_ordered_params(self, api: dict) -> List[dict]:
-        """获取 API 参数顺序列表: 必填Query→可选Query→必填Body→可选Body"""
+        """获取 API 参数顺序列表: 必填Query→可选Query→必填Body→可选Body
+"""
         ordered = []
 
         for p in api.get("parameters", []):
@@ -431,7 +441,8 @@ class UAPIPlugin(Star):
         return ordered
 
     def _convert_param_value(self, val: str, ptype: str, param_info: dict) -> Any:
-        """将字符串参数值转换为目标类型"""
+        """将字符串参数值转换为目标类型
+"""
         if ptype == "boolean":
             lower = val.lower()
             if lower in ("true", "1", "yes", "是"):
@@ -466,9 +477,10 @@ class UAPIPlugin(Star):
         self, event: AstrMessageEvent, api: dict, arg_values: List[str]
     ) -> MessageEventResult:
         """
-        按位置参数顺序调用 API。
-        arg_values 为空列表时表示调用无参数 API。
-        """
+    按位置参数顺序调用 API。
+    arg_values 为空列表时表示调用无参数 API。
+
+"""
         ordered_params = self._get_ordered_params(api)
 
         query_args = {}
@@ -543,7 +555,8 @@ class UAPIPlugin(Star):
     async def _send_binary_result(
         self, event: AstrMessageEvent, result: dict
     ) -> MessageEventResult:
-        """处理二进制响应（图片/音频），正确发送到聊天"""
+        """处理二进制响应（图片/音频），正确发送到聊天
+"""
         data = result["data"]
         content_type = result.get("content_type", "application/octet-stream")
 
@@ -578,9 +591,9 @@ class UAPIPlugin(Star):
                     tmp_path = tmp.name
 
                 # 将临时文件生命周期交给框架管理：框架会在 respond 阶段读取文件
-                # 发送完毕后，于 PipelineScheduler.execute() 的 finally 中统一调用
-                # cleanup_temporary_local_files() 清理。
-                # 注意：不能在 finally 中提前 os.unlink()，否则 respond 阶段读取
+                # 发送完毕后，于 PipelineScheduler.execute 的 finally 中统一调用
+                # cleanup_temporary_local_files 清理。
+                # 注意：不能在 finally 中提前 os.unlink，否则 respond 阶段读取
                 # 文件时会因文件已被删除而发送失败（FileNotFoundError）。
                 event.track_temporary_local_file(tmp_path)
 
@@ -655,7 +668,8 @@ class UAPIPlugin(Star):
         )
 
     def _list_apis(self, page: int = 1, per_page: int = 20) -> str:
-        """分页列出所有 API"""
+        """分页列出所有 API
+"""
         total = len(API_DEFINITIONS)
         total_pages = (total + per_page - 1) // per_page
         page = max(1, min(page, total_pages))
@@ -672,7 +686,8 @@ class UAPIPlugin(Star):
         return "\n".join(lines)
 
     def _search_apis(self, keyword: str, limit: int = 20) -> str:
-        """搜索 API"""
+        """搜索 API
+"""
         if not keyword:
             return "请输入搜索关键词。例如: /uapi search 天气"
 
@@ -706,7 +721,8 @@ class UAPIPlugin(Star):
         return "\n".join(lines)
 
     def _fuzzy_find(self, name: str, limit: int = 10) -> List[str]:
-        """模糊匹配 API 名称"""
+        """模糊匹配 API 名称
+"""
         name_lower = name.lower()
         results = []
         for api in API_DEFINITIONS:
@@ -716,7 +732,8 @@ class UAPIPlugin(Star):
         return results[:limit]
 
     def _format_api_info(self, api: dict) -> str:
-        """格式化 API 详情，展示位置参数用法"""
+        """格式化 API 详情，展示位置参数用法
+"""
         lines = [
             f"  {api['short_name']}",
             f"    描述: {api.get('summary', 'N/A')}",
@@ -754,7 +771,8 @@ class UAPIPlugin(Star):
         return "\n".join(lines)
 
     def _format_positional_usage(self, api: dict) -> str:
-        """生成简短的参数用法说明（用于错误提示）"""
+        """生成简短的参数用法说明（用于错误提示）
+"""
         ordered = self._get_ordered_params(api)
         if not ordered:
             return f"  /uapi {api['short_name']}  (此 API 无需参数)"
@@ -784,7 +802,6 @@ class UAPIPlugin(Star):
 # ─────────────────────────────────────────────
 # 工具返回瘦身：结果要进上下文反复重读，体积就是钱
 # ─────────────────────────────────────────────
-# 实测（2026-11-16 09:04）一次抖音热榜把 ctx_chars 从 2,000 顶到 32,588，
 # 单轮 in_other 13,962 + in_cached 6,656 = 20,837 token，一次热搜约 0.05 元。
 # 而模型只念了其中一条。所以：热榜结构化瘦身，其他一律加字符上限兜底。
 _TOOL_RESULT_MAX = 3000
@@ -792,7 +809,8 @@ _HOTBOARD_KEEP = 20
 
 
 def _slim_hotboard(data):
-    """热榜只留序号、标题、热度。50 条的完整 JSON（含 id/desc/extra）模型一个字都用不上。"""
+    """热榜只留序号、标题、热度。50 条的完整 JSON（含 id/desc/extra）模型一个字都用不上。
+"""
     if not isinstance(data, dict):
         return data
     out = {
@@ -816,14 +834,16 @@ def _slim_hotboard(data):
 
 
 def _clip_result(text: str, limit: int = _TOOL_RESULT_MAX) -> str:
-    """超出上限就截断，并写明原长，避免模型误以为结果本来就这么短。"""
+    """超出上限就截断，并写明原长，避免模型误以为结果本来就这么短。
+"""
     if len(text) <= limit:
         return text
     return text[:limit] + f"\n…（已截断，原始 {len(text)} 字符）"
 
 
 def _make_tool_instance(api: dict, client: UAPIClient):
-    """为一个 API 定义动态创建 FunctionTool 实例。"""
+    """为一个 API 定义动态创建 FunctionTool 实例。
+"""
     api_name = api["short_name"]
     summary = api.get("summary", api_name)
     method = api["method"]
@@ -895,7 +915,8 @@ def _make_tool_instance(api: dict, client: UAPIClient):
         async def call(
             self, context: ContextWrapper[AstrAgentContext], **kwargs
         ) -> ToolExecResult:
-            """Execute the API call."""
+            """Execute the API call.
+"""
             query_args = {}
             body_args = {}
             param_names = {p["name"] for p in _query_params}

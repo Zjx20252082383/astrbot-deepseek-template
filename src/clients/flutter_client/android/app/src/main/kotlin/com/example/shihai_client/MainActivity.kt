@@ -34,6 +34,16 @@ class MainActivity : FlutterActivity() {
                 REQ_RECORD_AUDIO
             )
         }
+        // 快递短信要转给 serve.py 才能提醒，RECEIVE_SMS 是运行时权限，得当面要。
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS),
+                REQ_RECEIVE_SMS
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -202,5 +212,6 @@ class MainActivity : FlutterActivity() {
         private const val REQ_RECORD_AUDIO = 10
         private const val REQ_NOTIFY = 11
         private const val REQ_PICK_IMAGE = 12
+        private const val REQ_RECEIVE_SMS = 13
     }
 }

@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """验证"群里刚才发生了什么"这一层能不能真的补进上下文。
 
-打真实库（只读副本），确认 recent() 能按群号取回最近一段群聊原话：
 条数、时间正序、带发言人、包含小满自己的回复。
 """
 import json
@@ -44,7 +43,7 @@ def main():
         if str(g).isdigit():
             gid = str(g)
             break
-    # 基准时间取库内最新一条，而不是 time.time()：库里数据一旦静止
+    # 基准时间取库内最新一条，而不是 time.time：库里数据一旦静止
     # （比如半小时没人说话），拿"现在"当基准会让窗口里本来就没人，
     # 测试就假失败，掩盖真正的代码问题。
     tmax = conn.execute("SELECT MAX(ts) FROM transcript").fetchone()[0] or time.time()

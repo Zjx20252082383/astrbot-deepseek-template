@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""把 [cache-diag] 的真实 token 折算成钱，与百炼账单逐小时对齐，并归因到活动。"""
+"""把 [cache-diag] 的真实 token 折算成钱，与百炼账单逐小时对齐，并归因到活动。
+"""
 import csv
 import io
 import json

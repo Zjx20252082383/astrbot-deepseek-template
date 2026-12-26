@@ -30,7 +30,8 @@ EXPECT_HINT = "下面是用户发的语音转成的文字"
 
 
 def make_wav(src, dst):
-    """把 mp3 转成协议端 get_record(out_format=wav) 风格的文件：16k / 单声道 / 16bit。"""
+    """把 mp3 转成协议端 get_record(out_format=wav) 风格的文件：16k / 单声道 / 16bit。
+"""
     import av
     import numpy as np
 

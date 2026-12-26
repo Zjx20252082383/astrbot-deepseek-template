@@ -23,7 +23,8 @@ def call(path: str, payload: dict | None = None, timeout: float = 6, method: str
 
 
 def fake_phone():
-    """按 note 决定成功还是报错：note 里带 fail 就回错误。"""
+    """按 note 决定成功还是报错：note 里带 fail 就回错误。
+"""
     while not stop_flag.is_set():
         try:
             task = call("/api/phone/next?wait=2&id=fake-phone", None, timeout=6, method="GET")

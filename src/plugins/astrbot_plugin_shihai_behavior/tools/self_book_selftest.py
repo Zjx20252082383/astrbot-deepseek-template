@@ -1,15 +1,13 @@
 """自己的本子自测：她写、代码记账、到点放行。
 
-对应 2026-12-03 鑫鑫那句话：「给我一块自己能写下'想做什么、什么时候再开口'的
 地方，代码只管记账和放行」。
 
 验的是这几条（不是"能跑起来"）：
-  B1 时间写法都认，认不了的当场报错，不默默记成不定时
-  B2 写下的原话原样存，代码不改写、不评价、不加"待办"两个字
-  B3 没到点绝不打扰；到点摆回她眼前一次，最多摆 MAX_SURFACE 次
-  B4 只摆她自己写的，不替她生话；放行≠开聊（这里只拼上下文，不发送）
-  B5 收掉留痕，收掉的不会再冒出来
-  B6 全是追加事件：同一个文件里能回放出 add/surface/close
+    B1 时间写法都认，认不了的当场报错，不默默记成不定时
+    B3 没到点绝不打扰；到点摆回她眼前一次，最多摆 MAX_SURFACE 次
+    B4 只摆她自己写的，不替她生话；放行≠开聊（这里只拼上下文，不发送）
+    B5 收掉留痕，收掉的不会再冒出来
+    B6 全是追加事件：同一个文件里能回放出 add/surface/close
 
 跑法：python tools/self_book_selftest.py（用 SHIHAI_BOOK_DIR 指到临时目录）
 """
@@ -123,7 +121,7 @@ def main() -> int:
     evs = [json.loads(l) for l in sb._p().read_text(encoding="utf-8").splitlines() if l.strip()]
     ops = [e["op"] for e in evs]
     check("三类事件都在", {"add", "surface", "close"} <= set(ops), str(ops))
-    # offer（闲着有空时递给她当由头）是 12-03 与 self_drive 整合后加的第四种
+
     check("只有这四种事件", set(ops) <= {"add", "surface", "close", "offer"}, str(ops))
     check("add 条数 = 本子条数", ops.count("add") == len(sb.rows()), str(ops))
     print("  变量：" + sb.digest())

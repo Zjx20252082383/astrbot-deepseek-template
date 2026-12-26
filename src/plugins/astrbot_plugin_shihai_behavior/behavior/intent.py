@@ -1,19 +1,19 @@
-"""意图包组装与格式化（输出协议：动力学内核 → LLM）。§12.1/§12.5 瘦身版。
+"""意图包组装与格式化（输出协议：动力学内核 → LLM）。/ 瘦身版。
 
-    I_t = { G_active,  E_t,  M*_t,  intent-type }
+    I_t = { G_active, E_t, M*_t, intent-type }
 
-- G_active   : 高激活记忆节点列表（主动开口时锚点排第一；被动 3 条 / 主动 4 条，
-              每条带大概时间——时间纪律与一致性守护 I1 依赖这个标签）。
-              节点 ID 与激活值不再打印：来源可指回由代码校验（锚点闸）保证，
-              打印出来既费 Token 又诱导模型"报数值"。
-- E_t        : 状态断言一行——主导情绪+强度，另带 ≥0.25 的次情绪（≤2 个）。
-              不再给六维全向量：§12.1 意图包不含完整情绪向量，
-              LLM 看得越少，越不容易把"此刻"编成"一直"。
-- M*_t       : 主导动机（主动=行为标签；被动=g 向量最高维）
-- P_t        : 念头强度只留在 dict 里供 Web/审计，不再拼进提示词——
-              开口决策已在内核完成，P_t 对语言生成没有信息量（§12.5）。
+- G_active : 高激活记忆节点列表（主动开口时锚点排第一；被动 3 条 / 主动 4 条，
+    每条带大概时间——时间纪律与一致性守护 I1 依赖这个标签）。
+    节点 ID 与激活值不再打印：来源可指回由代码校验（锚点闸）保证，
+    打印出来既费 Token 又诱导模型"报数值"。
+- E_t : 状态断言一行——主导情绪+强度，另带 ≥0.25 的次情绪（≤2 个）。
+    不再给六维全向量： 意图包不含完整情绪向量，
+    LLM 看得越少，越不容易把"此刻"编成"一直"。
+- M*_t : 主导动机（主动=行为标签；被动=g 向量最高维）
+- P_t : 念头强度只留在 dict 里供 Web/审计，不再拼进提示词——
+    开口决策已在内核完成，P_t 对语言生成没有信息量。
 
-省 Token 口径（§12.5 提示词瘦身）：被动意图包 ≤200 字；指令只留
+省 Token 口径：被动意图包 ≤200 字；指令只留
 "情绪一句、记忆引用一句、边界一句"，由 main.py 的 intent_instruction_* 提供。
 """
 
@@ -32,9 +32,7 @@ _MOTIVE_CN = {
 }
 
 # 关系档位：由 psi.A 与 g_relation 共同决定。
-# "在他面前卸下防备"原来是写死在人格提示词里的强声明，与 psi/g 会分叉——
 # 关系数据往下掉、提示词还在说"卸下防备"，行为叙事就割裂了。
-# 改成：提示词只指路（"看你们此刻有多近"），具体档位由这里按状态算出来。
 # closeness = 0.5*psi.A + 0.5*g_relation：A 是慢变量（人格亲和性），
 # g_relation 是活的关系强度，各占一半，任一边掉下来防备就会变厚。
 _REL_BANDS = (
@@ -46,7 +44,8 @@ _REL_BANDS = (
 
 
 def _relation_band(closeness: float) -> tuple:
-    """closeness ∈ [0,1] → (档位词, 行为含义一句话)。纯映射，无滞回。"""
+    """closeness ∈ [0,1] → (档位词, 行为含义一句话)。纯映射，无滞回。
+"""
     v = max(0.0, min(1.0, float(closeness)))
     for th, label, desc in _REL_BANDS:
         if v >= th:
@@ -71,7 +70,8 @@ def assemble(state: Dict[str, Any], intent_type: str = "被动应答",
 
     baseline 传入 EmotionBaseline 时，档位判断同时看绝对水位与她自己的历史
     （与语音语气共用一条相对标准）；传 None 退化为纯绝对判断。
-    """
+
+"""
     g_active: list = list(state.get("g_active", []) or [])
     # 主动开口时，这次的事由（锚点）排第一位（带时间标签）
     node = str((anchor or {}).get("node", "") or "")
@@ -87,8 +87,8 @@ def assemble(state: Dict[str, Any], intent_type: str = "被动应答",
     e_values = [float(v) for v in e.values()] or [0.0]
     e_dom = max(e, key=lambda k: float(e.get(k, 0.0))) if e else "calm"
     # 情绪场的实际工作区间是 0.01~0.05（happy 平静基线约 0.010、love 约 0.030），
-    # 不是直觉上的 0~1。原来这里按 0.25 卡 secondary、按 2 位小数报 intensity，
-    # 于是 secondary 永远为空、"0.01" 也没法让模型知道这是浓是淡。改成按实测
+
+
     # 量级分档，并让模型看到档位词而不只是一个裸数字。
     # 档位表统一由 _LEVEL_BANDS 提供（六档 + 回差），此处不再重复定义。
     _peak = max(e_values)
@@ -168,7 +168,8 @@ def assemble(state: Dict[str, Any], intent_type: str = "被动应答",
 
 
 def _who(row: Dict[str, Any]) -> str:
-    """给记忆标主语：对方说的话不是"我"的经历，避免生成时把他的话写成自己的。"""
+    """给记忆标主语：对方说的话不是"我"的经历，避免生成时把他的话写成自己的。
+"""
     sender = str(row.get("sender", "owner") or "owner")
     return "我说的：" if sender == "bot" else "鑫鑫说："
 
@@ -178,10 +179,9 @@ def _who(row: Dict[str, Any]) -> str:
 # 像"情绪不稳定"，实际只是阈值噪声。所以降档要回落到 进入阈值 × 0.7 才生效，
 # 升档仍是原阈值。回差 30% 与情绪场自身的日间波动幅度同量级。
 # 档位边界（进入阈值），六档。
-# 2026-11-19 重定标：原先三刀 0.02/0.05/0.15，0.15 以上一律叫"强烈"，分档在高温区失效。
 # 现六档：0.05 / 0.15 / 0.35 / 0.50 / 0.70，加末档"过载"。
-#   "过载"不是一个形容词，是行为阈值：sad/angry 到了就要中断任务先处理情绪，
-#   别一边心里过载一边还在替人查天气。
+# "过载"不是一个形容词，是行为阈值：sad/angry 到了就要中断任务先处理情绪，
+# 别一边心里过载一边还在替人查天气。
 _ABS_BANDS = (("平静", 0.05), ("微起", 0.15), ("明显", 0.35),
               ("很重", 0.50), ("压不住了", 0.70), ("过载", float("inf")))
 _LEVEL_BANDS = _ABS_BANDS      # 兼容旧名：外部仍按 _LEVEL_BANDS 读档名
@@ -204,17 +204,19 @@ def _band_index(label: str) -> int:
 
 
 def _band_of(score: float, bands) -> str:
-    """score < 该档阈值 → 落在该档。"""
+    """score < 该档阈值 → 落在该档。
+"""
     return next(lab for lab, th in bands if score < th)
 
 
 def _abs_level(v: float, key: str = "") -> str:
-    """纯绝对水位定档（含滞回）。"""
+    """纯绝对水位定档（含滞回）。
+"""
     v = float(v)
     prev = _LEVEL_CACHE.get(key) if key else None
     idx = _band_index(prev) if prev else -1
 
-    if idx is None or idx < 0:            # 首次定档：按进入阈值
+    if idx is None or idx < 0:
         label = _band_of(v, _ABS_BANDS)
     else:
         label = _ABS_BANDS[idx][0]
@@ -243,7 +245,8 @@ def _rel_level(z: float, key: str = "") -> str:
     "过载"这一档不从这里产生——只能由 _OVERLOAD_ABS 的绝对水位触发。
     否则一句比平时格外开心的夸奖（z=10）就会被判成"过载"，把
     "开心到需要中断任务先顾自己"这种荒唐结论写进提示词。
-    """
+
+"""
     z = float(z)
     if z <= 0:
         return "平静"
@@ -265,10 +268,11 @@ def _affect_level(v: float, key: str = "",
     """情绪值的语义档位。情绪场常态就在 0.01~0.05，按 0~1 读会误判成"没情绪"。
 
     两条判断叠加，取更严重的那个：
-      · 绝对水位（_abs_level）：她此刻数值本身有多高，防止长期高位被基线吞掉；
-      · 相对水位（_rel_level）：比她自己平时高多少个标准差，提供"今天不一样"的细腻度。
+    · 绝对水位（_abs_level）：她此刻数值本身有多高，防止长期高位被基线吞掉；
+    · 相对水位（_rel_level）：比她自己平时高多少个标准差，提供"今天不一样"的细腻度。
     只给 v 不传 baseline 时退化为纯绝对判断（老调用点行为不变）。
-    """
+
+"""
     v = float(v)
     abs_label = _abs_level(v, key)
 
@@ -306,7 +310,8 @@ def _pos_rename(label: str, dim: str) -> str:
 
 
 def format(pkg: Dict[str, Any]) -> str:
-    """意图包 → 给 LLM 看的固定结构文本（§12.5：五行以内）。"""
+    """意图包 → 给 LLM 看的固定结构文本。
+"""
     g_rows = "；".join(
         f"（{m.get('when', '')}）{_who(m)}{m.get('content', '')}"
         for m in pkg["G_active"]) or "无"
@@ -316,7 +321,7 @@ def format(pkg: Dict[str, Any]) -> str:
     e = pkg["E_t"]
     # 用档位词而不是百分数：百分数会让模型以为 3% 是"几乎没有情绪"，
     # 而这个系统的常态基线本身就只有 1%~3%。
-    # 档位优先取 assemble() 算好的 levels（那里能拿到相对基线），
+    # 档位优先取 assemble 算好的 levels（那里能拿到相对基线），
     # 取不到才退回纯绝对判断，保证老调用路径不报错。
     _lv = e.get("levels") or {}
     _dom_level = _lv.get(e['dominant']) or e.get('level') or _affect_level(e['intensity'])

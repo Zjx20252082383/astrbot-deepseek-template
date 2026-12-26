@@ -3,13 +3,13 @@
 设计原则（跟鑫鑫约定的一致）：
 - 只读"赞"，不读私信、不读评论正文、不回任何东西。
 - 抖音侧只能读系统通知栏，且必须严格按关键词过滤，
-  因为抖音的私信推送也会出现在通知栏里。
+    因为抖音的私信推送也会出现在通知栏里。
 
 用法：
-    python likes_watch.py --qzone          # 只读 QQ 空间
-    python likes_watch.py --douyin         # 只读抖音通知
-    python likes_watch.py --all            # 都读
-    python likes_watch.py --all --json     # 机器可读
+    python likes_watch.py --qzone # 只读 QQ 空间
+    python likes_watch.py --douyin # 只读抖音通知
+    python likes_watch.py --all # 都读
+    python likes_watch.py --all --json # 机器可读
 """
 
 import glob
@@ -25,7 +25,8 @@ ONEBOT_BASE = os.environ.get("SHIHAI_ONEBOT_BASE", "http://127.0.0.1:3000/")
 
 
 def _load_onebot_token() -> str:
-    """OneBot 的 HTTP token 不进版本库：优先环境变量，其次本机协议端配置。"""
+    """OneBot 的 HTTP token 不进版本库：优先环境变量，其次本机协议端配置。
+"""
     tok = (os.environ.get("SHIHAI_ONEBOT_TOKEN") or "").strip()
     if tok:
         return tok
@@ -66,7 +67,8 @@ DOUYIN_DROP = ("私信", "消息", "评论", "回复", "关注了你", "直播",
 # ---------------------------------------------------------------- QQ 空间
 
 def qzone_feeds(count=10):
-    """调 SnowLuma 的 get_qzone_feeds，返回原始 feed 列表。"""
+    """调 SnowLuma 的 get_qzone_feeds，返回原始 feed 列表。
+"""
     import requests
 
     r = requests.post(
@@ -88,7 +90,8 @@ def _strip_html(html):
 
 
 def parse_qzone_feed(feed):
-    """从一条 feed 的 html 里抽出：内容、赞数、点赞人昵称。"""
+    """从一条 feed 的 html 里抽出：内容、赞数、点赞人昵称。
+"""
     html = feed.get("html") or ""
 
     like_cnt = 0
@@ -159,7 +162,8 @@ def adb_shell(cmd, timeout=25):
 
 
 def _notification_blocks():
-    """把 dumpsys notification 的输出按 NotificationRecord 切块。"""
+    """把 dumpsys notification 的输出按 NotificationRecord 切块。
+"""
     raw = adb_shell("dumpsys notification --noredact")
     blocks = re.split(r"(?=NotificationRecord\{)", raw)
     return [b for b in blocks if "com.ss.android.ugc.aweme" in b]
@@ -174,7 +178,8 @@ def _field(block, key):
 
 
 def scan_douyin():
-    """只读通知栏里的"赞"，出现私信/评论类词直接丢弃。"""
+    """只读通知栏里的"赞"，出现私信/评论类词直接丢弃。
+"""
     blocks = _notification_blocks()
     hits = []
     for b in blocks:

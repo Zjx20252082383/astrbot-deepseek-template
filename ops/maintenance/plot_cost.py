@@ -5,7 +5,6 @@
     python scripts\\plot_cost.py
 
 输出到 paper/media/ ，供 paper_build.md 引用。
-数据全部来自 tools/ 下的账单与实测文档，不引入任何推算。
 """
 from __future__ import annotations
 
@@ -20,7 +19,6 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent.parent
 OUT = ROOT / "paper" / "media"
 
-# 账单按日（tools/阿里云百炼账单_2026-11-01至11-11.xlsx 的"按日明细"）
 DAILY = [
     ("11-01", 14.3106, 1760),
     ("11-02", 4.0029, 284),
@@ -35,7 +33,6 @@ DAILY = [
     ("11-11", 1.6997, 89),
 ]
 
-# 缓存实测 7 次（tools/cost_cache_measured_2026-11-11.md 第一节）
 CACHE = [
     (1, 0.0, "冷启动"),
     (2, 40.4, "跨轮"),

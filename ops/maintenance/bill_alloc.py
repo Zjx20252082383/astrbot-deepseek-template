@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""按 5 分钟窗口把账单金额分摊到窗口内调用所属的活动，检验比例是否自洽。"""
+"""按 5 分钟窗口把账单金额分摊到窗口内调用所属的活动，检验比例是否自洽。
+"""
 import bisect
 import csv
 import datetime as dt

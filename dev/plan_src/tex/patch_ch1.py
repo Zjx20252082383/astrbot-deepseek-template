@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""重写第一章（一）缘起，把“养大肥鱼”落到实处。"""
+"""重写第一章（一）缘起，把“养大肥鱼”落到实处。
+"""
 import io, os
 
 BASE = os.path.dirname(os.path.abspath(__file__))

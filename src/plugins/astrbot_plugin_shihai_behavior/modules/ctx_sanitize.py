@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
 """上下文洗涤：把历史里"发了也没用"的部分压掉，其余一个字不动。
 
-实测依据（data_v4.db 最近一段会话，54 条 5,123 字符）：
-  · 4 条 tool 消息里，1 条长返回就占 1,838 字符（网页抓取/榜单这类 JSON）；
-  · assistant 的 content 是 [{type, think, encrypted}]，think 段 125~211 字符，
-    是上一轮的推理草稿，下一轮再带一遍不会让她更聪明。
+    · 4 条 tool 消息里，1 条长返回就占 1,838 字符（网页抓取/榜单这类 JSON）；
+    · assistant 的 content 是 [{type, think, encrypted}]，think 段 125~211 字符，
 
 三条原则：
-  1. 只改内容长度，不改 role / tool_call_id 等结构字段（改了会伤 tool 协议）；
-  2. 省略要"一次性"：同一条消息一旦被压成占位符，后续轮次就一直是一模一样的
-     字符串，不会再变——否则每轮换长度等于每轮把缓存打碎；
-  3. 最后一条（当前用户消息）永远不碰。
+    1. 只改内容长度，不改 role / tool_call_id 等结构字段（改了会伤 tool 协议）；
+    2. 省略要"一次性"：同一条消息一旦被压成占位符，后续轮次就一直是一模一样的
+    字符串，不会再变——否则每轮换长度等于每轮把缓存打碎；
+    3. 最后一条（当前用户消息）永远不碰。
 """
 from __future__ import annotations
 
@@ -36,7 +34,8 @@ def sanitize(contexts: list[dict], keep_tool: int = 3, tool_chars: int = 300,
     keep_tool: 最近几条工具返回保留原文（更早的压成占位符）
     tool_chars: 保留的那几条超过这个长度就截断
     think_chars: assistant 里 think 段保留多少字符；0 = 整段压成占位符
-    """
+
+"""
     stats = {"tool_total": 0, "tool_cut": 0, "tool_trunc": 0,
              "think_total": 0, "think_cut": 0, "saved": 0,
              "tool_saved": 0, "think_saved": 0}

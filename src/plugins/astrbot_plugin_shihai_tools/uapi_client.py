@@ -1,5 +1,4 @@
-"""
-UAPI HTTP Client - Async HTTP client for calling uapis.cn APIs
+"""UAPI HTTP Client - Async HTTP client for calling uapis.cn APIs
 """
 import aiohttp
 import asyncio
@@ -8,7 +7,8 @@ from astrbot.api import logger
 
 
 class UAPIClient:
-    """Async HTTP client for UAPI (uapis.cn) APIs."""
+    """Async HTTP client for UAPI (uapis.cn) APIs.
+"""
 
     def __init__(self, base_url: str = "https://uapis.cn", api_key: str = "", timeout: int = 30):
         self.base_url = base_url.rstrip("/")
@@ -41,18 +41,19 @@ class UAPIClient:
         form_data: Optional[dict] = None,
     ) -> dict:
         """
-        Call a UAPI endpoint.
+    Call a UAPI endpoint.
 
-        Args:
-            path: API path, e.g. "/api/v1/misc/weather"
-            method: HTTP method (GET, POST)
-            params: Query parameters
-            json_body: JSON request body (for POST)
-            form_data: Multipart form data (for file uploads)
+    Args:
+    path: API path, e.g. "/api/v1/misc/weather"
+    method: HTTP method (GET, POST)
+    params: Query parameters
+    json_body: JSON request body (for POST)
+    form_data: Multipart form data (for file uploads)
 
-        Returns:
-            dict with keys: success (bool), data (dict/bytes), error (str)
-        """
+    Returns:
+    dict with keys: success (bool), data (dict/bytes), error (str)
+
+"""
         url = f"{self.base_url}{path}"
         headers = self._get_headers()
 
@@ -93,7 +94,8 @@ class UAPIClient:
             return {"success": False, "error": f"未知错误: {str(e)}"}
 
     async def _handle_response(self, resp: aiohttp.ClientResponse) -> dict:
-        """Handle API response, supporting both JSON and binary."""
+        """Handle API response, supporting both JSON and binary.
+"""
         content_type = resp.headers.get("Content-Type", "")
 
         # Check for binary responses: image, audio, octet-stream

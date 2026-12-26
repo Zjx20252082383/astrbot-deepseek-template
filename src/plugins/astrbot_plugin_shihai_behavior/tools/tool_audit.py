@@ -1,9 +1,6 @@
 """工具调用面全量审计：注册名、方法名、固定集、能不能被总机摸到。
 
-为什么要有这个脚本（2026-12-01）：改签名连着栽了两次，两次都是"名字对不上"，
 但两次的具体原因还不一样（第一次是按注册名 getattr 落空；第二次是"认本插件"
-用了 __module__，而真实模块名是 `modules.toolbox`）。补丁式排查不可靠，所以把
-整个工具调用面摊开一次性核对，让同类问题在装机之前就暴露。
 
 只看源码与 AST，不 import 插件（避免拉起 astrbot、连网、读配置）。运行时那一步
 交给 main.py 启动时的 `[工具网关] 别名 N 个` 日志去证。
@@ -49,7 +46,8 @@ def py_files() -> list[Path]:
 
 
 def decorator_name(dec: ast.AST) -> str | None:
-    """从 @filter.llm_tool("x") / @filter.llm_tool(name="x") 里取注册名。"""
+    """从 @filter.llm_tool("x") / @filter.llm_tool(name="x") 里取注册名。
+"""
     if not isinstance(dec, ast.Call):
         return None
     f = dec.func
@@ -107,7 +105,8 @@ def _owning_class(tree: ast.AST, target: ast.AST) -> str | None:
 
 def class_inherits(cls: str, base: str, bases: dict[str, list[str]],
                    seen: set[str] | None = None) -> bool:
-    """cls 是否（直接或间接）继承自 base。"""
+    """cls 是否（直接或间接）继承自 base。
+"""
     if cls == base:
         return True
     seen = seen or set()
@@ -118,7 +117,8 @@ def class_inherits(cls: str, base: str, bases: dict[str, list[str]],
 
 
 def literal_frozensets(path: Path) -> dict[str, set[str]]:
-    """从源码里静态抠出 NAME = frozenset(("a", "b")) 这类名单。"""
+    """从源码里静态抠出 NAME = frozenset(("a", "b")) 这类名单。
+"""
     out: dict[str, set[str]] = {}
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -143,7 +143,8 @@ def literal_frozensets(path: Path) -> dict[str, set[str]]:
 
 
 def _find_registration(root: Path, name: str) -> str | None:
-    """在 data\\plugins 下找这个工具名是谁注册的（显式命名或函数同名）。"""
+    """在 data\\plugins 下找这个工具名是谁注册的（显式命名或函数同名）。
+"""
     for p in root.rglob("*.py"):
         rel = p.as_posix()
         if "/tools/" in rel or ".bak" in rel:
@@ -170,7 +171,8 @@ def _find_registration(root: Path, name: str) -> str | None:
 
 
 def _find_in_framework(name: str) -> str | None:
-    """AstrBot 框架内建工具（web_search_bocha / send_message_to_user 这类）。"""
+    """AstrBot 框架内建工具（web_search_bocha / send_message_to_user 这类）。
+"""
     try:
         import astrbot
         root = Path(astrbot.__file__).resolve().parent
@@ -189,7 +191,8 @@ def _find_in_framework(name: str) -> str | None:
 
 
 def _call_tool_doc_names() -> set[str]:
-    """从 call_tool 的说明文字里抠出它点名的工具（a=b / a/b=c 两种写法）。"""
+    """从 call_tool 的说明文字里抠出它点名的工具（a=b / a/b=c 两种写法）。
+"""
     out: set[str] = set()
     try:
         tree = ast.parse(MAIN.read_text(encoding="utf-8"))

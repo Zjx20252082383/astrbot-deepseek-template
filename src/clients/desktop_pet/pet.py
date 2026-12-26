@@ -13,7 +13,7 @@
     左键单击 = 打开聊天框（点气泡则收起气泡）
     拖一张图片放到角色身上 = 发给她看（等同「看看这张图」）
     Ctrl+Alt+空格 = 全局热键，按一下开始录音、再按一下发送（不用摸鼠标）
-    右键     = 菜单（说话 / 看屏幕 / 让她说一句 / 只被唤醒时才说话 / 大小 / 换表情 / 回右下角 / 退出）
+    右键 = 菜单（说话 / 看屏幕 / 让她说一句 / 只被唤醒时才说话 / 大小 / 换表情 / 回右下角 / 退出）
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -138,7 +138,8 @@ SHIHAI_BASE = (os.environ.get("SHIHAI_BASE") or "http://127.0.0.1:6191").rstrip(
 
 
 def publish_mood(mood):
-    """把「手动换的表情」写回后端。失败就算了，不耽误桌面这边换脸。"""
+    """把「手动换的表情」写回后端。失败就算了，不耽误桌面这边换脸。
+"""
     try:
         import urllib.request
         req = urllib.request.Request(
@@ -301,11 +302,12 @@ def render_bubble(text, max_w=BUBBLE_MAX_W, max_lines=BUBBLE_MAX_LINES):
 class ReplyHandler(http.server.BaseHTTPRequestHandler):
     """桌宠本机接口（127.0.0.1:8791）
 
-    POST /reply  {text, mood}        —— 桥插件把她的回复送回桌面
-    POST /mood   {mood}              —— 她说「换个表情」，桌面立刻换成那个表情
-    POST /shot   {}                  —— 她说「帮你看看屏幕」，抓一张当前桌面回给她看
-    GET  /ping                       —— 探活
-    """
+    POST /reply {text, mood} —— 桥插件把她的回复送回桌面
+    POST /mood {mood} —— 她说「换个表情」，桌面立刻换成那个表情
+    POST /shot {} —— 她说「帮你看看屏幕」，抓一张当前桌面回给她看
+    GET /ping —— 探活
+
+"""
 
     pet = None
 
@@ -588,10 +590,10 @@ class Pet(QtWidgets.QWidget):
     def place_chat(self, force=False):
         """把聊天框安置好。
 
-        force=True 才贴到她头顶居中（第一次打开时）；平时只做一件事：别让窗口
-        跑到屏幕外。以前每收到一句回复都调一次贴脸定位，于是你把它拖到哪儿都
-        没用，她一说话就跳回原位 —— 现在位置归你自己管。
-        """
+    force=True 才贴到她头顶居中（第一次打开时）；平时只做一件事：别让窗口
+    没用，她一说话就跳回原位 —— 现在位置归你自己管。
+
+"""
         if self.chat is None:
             return
         g = self.geometry()
@@ -616,10 +618,11 @@ class Pet(QtWidgets.QWidget):
                   image_path=None):
         """唤醒：发一句话（可选带当前屏幕截图，或直接指定一张本地图片）。
 
-        placeholder 传 None 表示不先冒占位气泡；silent=True 表示这句只是内部
-        指令（比如「你自己起个话头」），不进 chat_log，免得打开聊天窗时看到一串
-        括号提示词。image_path 用于拖图进来的场景：不抓屏，直接把那张图交上去。
-        """
+    placeholder 传 None 表示不先冒占位气泡；silent=True 表示这句只是内部
+    指令（比如「你自己起个话头」），不进 chat_log，免得打开聊天窗时看到一串
+    括号提示词。image_path 用于拖图进来的场景：不抓屏，直接把那张图交上去。
+
+"""
         text = (text or "").strip()
         if not text and not with_screen and not image_path:
             return
@@ -651,12 +654,7 @@ class Pet(QtWidgets.QWidget):
         threading.Thread(target=self._talk_worker, args=(cli, text, shot), daemon=True).start()
 
     def _talk_worker(self, cli, text, shot):
-        """只走桌宠桥：桥不通就直说，不再偷偷切到另一条 webchat 线。
-
-        以前桥失败会回退到 webchat 会话，那条线是另开的上下文 —— 记忆还在（长期
-        记忆是全局的），但眼前聊到哪儿断了，听起来就像「记忆有、情境不搭」。
-        真要回退，得在 pet_config.json 里显式写 "webchat_fallback": true。
-        """
+        """只走桌宠桥：桥不通就直说，不再偷偷切到另一条 webchat 线。"""
         try:
             cli.bridge_chat(text, shot, self.reply_url(),
                             nickname=str(self.cfg.get("nickname") or "鑫鑫"))
@@ -673,7 +671,8 @@ class Pet(QtWidgets.QWidget):
 
     # ---------- 按住说话 / 全局热键 / 拖图 ----------
     def _hold_fire(self):
-        """按住 0.3 秒还没挪动 → 进入录音；快速点一下则仍然走单击开聊天框。"""
+        """按住 0.3 秒还没挪动 → 进入录音；快速点一下则仍然走单击开聊天框。
+"""
         if self._press_g is not None and not self._moved and self.rec is None:
             self._rec_start()
 
@@ -704,8 +703,9 @@ class Pet(QtWidgets.QWidget):
     def _rec_finish(self, send=True):
         """松手：停录音 → 存 wav → 后台转写 → 回来走 wake_send。
 
-        send=False 只收尾不发送（热键关闭时不会用到，留作取消口子）。
-        """
+    send=False 只收尾不发送（热键关闭时不会用到，留作取消口子）。
+
+"""
         rec, self.rec = self.rec, None
         if rec is None:
             return
@@ -746,9 +746,10 @@ class Pet(QtWidgets.QWidget):
     def _hotkey_worker(self):
         """Ctrl+Alt+空格：按一下开始录音，再按一下发送。
 
-        RegisterHotKey 挂在本线程的消息队列上（hwnd=None），WM_HOTKEY 从这儿收；
-        线程是 daemon，进程退出时系统自动注销热键。
-        """
+    RegisterHotKey 挂在本线程的消息队列上（hwnd=None），WM_HOTKEY 从这儿收；
+    线程是 daemon，进程退出时系统自动注销热键。
+
+"""
         if not user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT, VK_SPACE):
             self.inbox.append(("hotkey_fail", "RegisterHotKey 失败，可能被别的程序占了"))
             return
@@ -834,7 +835,7 @@ class Pet(QtWidgets.QWidget):
         if not text:
             return
         if not (isinstance(mood, str) and mood in MOODS):
-            # 2026-11-23 鑫鑫要两端统一：桥插件没给 mood 时就沿用她上一张脸，
+
             # 不再用本地关键词去猜（猜出来和手机上的球对不上）。
             mood = self.mood if self.mood in MOODS else "calm"
         self.append_log("assistant", text, False, mood)
@@ -861,13 +862,12 @@ class Pet(QtWidgets.QWidget):
     def say_something(self):
         """让她自己起个话头。
 
-        以前这里从 lines.txt 随机抽固定台词，和当下的上下文、情绪、时间全不相干，
-        听着就是背台词。现在把话头交回给她本人。
+    听着就是背台词。现在把话头交回给她本人。
 
-        发出去的内容只有「（自言自语）」四个字，并且 silent=True 不写进聊天记录：
-        这句是给她的暗号，不是一句要对你说的话。以前这里塞的是一整条括号指令，
-        结果它作为「你说的」进了上下文，聊天窗打开还看得到那行提示词。
-        """
+    发出去的内容只有「（自言自语）」四个字，并且 silent=True 不写进聊天记录：
+    结果它作为「你说的」进了上下文，聊天窗打开还看得到那行提示词。
+
+"""
         self.wake_send("（自言自语）", placeholder=("calm", "嗯…"), silent=True)
 
     # ---------- 鼠标 ----------
@@ -982,7 +982,8 @@ class ChatBox(QtWidgets.QDialog):
 
     聊天记录不再只活在这一屏：打开时从 chat_log.jsonl 回放最近几十条，
     桌面说的、QQ 里说的都在里面。
-    """
+
+"""
 
     QQ_TIP = "在线 · 与 QQ 私聊同一条上下文"
 
@@ -1193,7 +1194,7 @@ class ChatBox(QtWidgets.QDialog):
                 "border-radius:14px; padding:9px 13px; font-size:13px;")
             av = QtWidgets.QLabel()
             av.setFixedSize(30, 30)
-            # 每条她的话用她当时挑的那个表情（聊天记录里存了 mood），
+
             # 手机聊天页读的是同一个 mood → 两端看到同一张脸。
             show = mood if (isinstance(mood, str) and mood in MOODS) else self.pet.mood
             av.setPixmap(self._avatar(show, 30, 10))
@@ -1220,7 +1221,8 @@ class ChatBox(QtWidgets.QDialog):
             self.area.verticalScrollBar().maximum()))
 
     def add_line(self, text, mood=None):
-        """兼容旧调用：'你：xxx' 走己方气泡，'小满：xxx' 走对方气泡。"""
+        """兼容旧调用：'你：xxx' 走己方气泡，'小满：xxx' 走对方气泡。
+"""
         text = str(text or "")
         if text.startswith("你："):
             self.add_bubble("user", text[2:])

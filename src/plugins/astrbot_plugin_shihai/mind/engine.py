@@ -1,9 +1,9 @@
-"""MindEngine：把 e/a/θ/ψ/u/g 串成闭环（论文 §5.10 四个耦合回路）。
+"""MindEngine：把 e/a/θ/ψ/u/g 串成闭环。
 
-    回路A  e → s_int → a → E_v → e   情绪染色记忆召回，召回反过来染色情绪
-    回路B  a → M(u,v) → a            共激活增强边权，边权影响后续扩散
-    回路C  e,a → u → 行为 → 反馈 → θ → λ/阈值 → e,a   完整闭环
-    回路D  θ → λ_v → a → s_int → e   慢参数控制快动力学
+    回路A e → s_int → a → E_v → e 情绪染色记忆召回，召回反过来染色情绪
+    回路B a → M(u,v) → a 共激活增强边权，边权影响后续扩散
+    回路C e,a → u → 行为 → 反馈 → θ → λ/阈值 → e,a 完整闭环
+    回路D θ → λ_v → a → s_int → e 慢参数控制快动力学
 
 纯 Python：状态与图谱落盘 JSON，tick 由宿主（main.py 心跳任务）驱动。
 """
@@ -38,7 +38,7 @@ _DIM_CN = {
 
 # 全部可调参数（调参接口的校验面）：key → (min, max, is_int, 说明)
 PARAM_META: Dict[str, Tuple[float, float, bool, str]] = {
-    # —— 情绪场（§5.1/§6）——
+    # —— 情绪场——
     "tau_happy":     (0.5, 48, False, "开心弛豫时间 h"),
     "tau_sad":       (0.5, 48, False, "难过弛豫时间 h"),
     "tau_angry":     (0.5, 48, False, "生气弛豫时间 h"),
@@ -47,7 +47,7 @@ PARAM_META: Dict[str, Tuple[float, float, bool, str]] = {
     "tau_surprise":  (0.5, 48, False, "惊讶弛豫时间 h"),
     "kappa":         (0.0, 3.0, False, "刺激增益 κ：外部/内部刺激对情绪的强度"),
     "eta_relax":     (0.0, 1.0, False, "情绪自相关 η：互激励惯性"),
-    # —— 图谱（§5.3/5.4/5.5、§7.2）——
+    # —— 图谱——
     "lambda_fact":     (0.0, 1.0, False, "事实节点基础衰减率/h"),
     "lambda_emotion":  (0.0, 1.0, False, "情绪节点基础衰减率/h"),
     "lambda_event":    (0.0, 1.0, False, "事件节点基础衰减率/h"),
@@ -63,16 +63,17 @@ PARAM_META: Dict[str, Tuple[float, float, bool, str]] = {
     "prune_edge_below": (0.0, 1.0, False, "梦境修剪：低于此权重的边被剪"),
     "node_retention_days": (1, 3650, True, "死节点保留天数"),
     "dream_hour":      (0, 23, True, "梦境固化时刻（点）"),
-    # —— 念头（§5.6/§9）——
+    # —— 念头——
     "base_rate":        (0.0, 3.0, False, "念头基础增速 du/dt 基线"),
     "rhythm_on":        (0.0, 3.0, False, "作息命中时段增速（论文1.45）"),
     "rhythm_off":       (0.0, 3.0, False, "作息未命中时段增速（论文0.48）"),
     "quiet_start":      (0, 23, True, "安静时段开始（点）"),
     "quiet_end":        (0, 23, True, "安静时段结束（点）"),
     "urge_ceiling":     (1.0, 10.0, False, "念头上限（论文3.0）"),
+    "interest_floor":   (0.0, 0.9, False, "念头兴趣度下限：情绪退潮后的在意底（默认0.30）"),
     "streak_gate_step": (0.0, 1.0, False, "被冷落一次门槛抬升量（论文0.2）"),
     "fire_threshold":   (0.5, 3.0, False, "开口阈值基准 FIRE_THRESHOLD（论文2.10）"),
-    # —— 自我调节 EgoRegulator（整合稿 §5.10）——
+    # —— 自我调节 EgoRegulator——
     "ego_enabled":       (0, 1, True, "自我调节总开关：1=发送须过 r_release>ρ 许可（§5.10a）"),
     "ego_rho":           (0.1, 0.9, False, "释放判定阈值 ρ（论文0.5，严格大于）"),
     "threshold_low_ratio": (0.3, 0.8, False, "低位拦截线比例：FIRE_THRESHOLD_LOW=比例×FIRE_THRESHOLD（论文0.5）"),
@@ -81,7 +82,7 @@ PARAM_META: Dict[str, Tuple[float, float, bool, str]] = {
     "tantrum_threshold": (0.1, 2.0, False, "发脾气阈值基准（§8 实际×(1+A)）"),
     "send_threshold":   (0.0, 3.0, False, "依恋 att：回复一致性调制主动频率"),
     "eff":              (0.0, 1.0, False, "自我效能（成功+0.05/失败-0.1）"),
-    # —— 自适应（§5.7/§5.8/§11）——
+    # —— 自适应——
     "eta_adapt":        (0.0, 1.0, False, "自适应学习率 η_adapt"),
     "threshold_max":    (1.5, 6.0, False, "有效阈值硬饱和上限（自洽报告3.5）"),
     "threshold_floor":  (0.5, 3.0, False, "阈值下限"),
@@ -94,13 +95,13 @@ PARAM_META: Dict[str, Tuple[float, float, bool, str]] = {
     "q_gain":           (0.0, 0.5, False, "Q 值步长（L_adapt）"),
     "eff_gain":         (0.0, 0.3, False, "正反馈自我效能增量"),
     "eff_drop":         (0.0, 0.5, False, "负反馈自我效能减量"),
-    # —— 人格 ψ（§8）——
+    # —— 人格 ψ——
     "O": (0.0, 1.0, False, "开放性 O"),
     "C": (0.0, 1.0, False, "尽责性 C"),
     "E": (0.0, 1.0, False, "外向性 E：调制主动开口概率"),
     "A": (0.0, 1.0, False, "宜人性 A：调制发脾气阈值"),
     "N": (0.0, 1.0, False, "神经质 N：调制恐惧弛豫时间"),
-    # —— 目标 g（§10）——（β 目标-策略耦合属行为插件 shihai_behavior）
+    # —— 目标 g——（β 目标-策略耦合属行为插件 shihai_behavior）
     "g_relation": (0.0, 1.0, False, "目标：维持亲密关系"),
     "g_memory":   (0.0, 1.0, False, "目标：整理巩固记忆"),
     "g_self":     (0.0, 1.0, False, "目标：自我认知成长"),
@@ -111,12 +112,12 @@ PARAM_META: Dict[str, Tuple[float, float, bool, str]] = {
 class MindEngine:
     def __init__(self, state_path: str, graph_path: str, cfg: Dict[str, Any]):
         self.cfg = cfg
-        # 首次初始化（还没有状态文件）才应用配置里的 g 初值；
+
         # 已有状态时尊重续存的目标向量，避免每次重启把 g 拉回配置值。
         state_exists = os.path.exists(state_path)
         self.state = MindState(state_path)
         self.graph = MemoryGraph(graph_path, self._graph_cfg())
-        # 关系子系统（§10.6）：与图谱同目录落盘，按人分开维护关系强度
+        # 关系子系统：与图谱同目录落盘，按人分开维护关系强度
         rel_path = os.path.join(os.path.dirname(graph_path) or ".", "relations.json")
         self.relations = RelationshipMap(rel_path)
         self._last_sender: str = ""
@@ -136,6 +137,7 @@ class MindEngine:
             quiet_start=int(cfg.get("quiet_start", 1)),
             quiet_end=int(cfg.get("quiet_end", 8)),
             urge_ceiling=float(cfg.get("urge_ceiling", 3.0)),
+            interest_floor=float(cfg.get("interest_floor", 0.30)),
             psi_ref=self.state.psi,
         )
         self.adapt = AdaptEngine(
@@ -148,7 +150,7 @@ class MindEngine:
             reengage_step=float(cfg.get("reengage_step", 0.05)),
             streak_gate_step=float(cfg.get("streak_gate_step", 0.2)),
         )
-        # EgoRegulator（整合稿 §5.10 自我调节 + §17 受控回流）
+        # EgoRegulator
         self.ego = EgoRegulator(
             rho=float(cfg.get("ego_rho", RHO)),
             low_ratio=float(cfg.get("threshold_low_ratio", 0.5)),
@@ -211,7 +213,8 @@ class MindEngine:
 
     @staticmethod
     def _w_from_cfg(cfg: Dict[str, Any]) -> Optional[Dict[str, Dict[str, float]]]:
-        """配置里的 w_matrix 是 6×6 互激励矩阵的 JSON 字符串；空/坏值回退内置默认。"""
+        """配置里的 w_matrix 是 6×6 互激励矩阵的 JSON 字符串；空/坏值回退内置默认。
+"""
         import json as _json
         raw = str(cfg.get("w_matrix", "") or "")
         if not raw:
@@ -230,10 +233,11 @@ class MindEngine:
                           feedback: bool = True, is_owner: bool = True) -> Dict[str, Any]:
         """一条用户消息进来：s_ext 注入 → 反馈检测 → 图谱写入 → 扩散召回 → s_int → 情绪子步。
 
-        feedback=False（非主人消息且开启 owner_only_feedback）时只做感知与记忆，
-        不动 θ/Q —— 论文 §11 的适配只对主人生效。
-        is_owner：消息主体归属（§9.1(c) 主体相关校验的数据基础，写入图谱节点）。
-        """
+    feedback=False（非主人消息且开启 owner_only_feedback）时只做感知与记忆，
+    不动 θ/Q —— 的适配只对主人生效。
+    is_owner：消息主体归属。
+
+"""
         now = now or time.time()
         text = (text or "").strip()[:500]
         s_ext = estimate_emotion(text)
@@ -250,7 +254,7 @@ class MindEngine:
             text, s_ext, now,
             sender="owner" if is_owner else (f"other:{sender}" if sender else "other"))
         self.graph.hebbian(touched, now)
-        # 关系边推进（§10.6）：按发送者分开记，广度=话题、深度=自述
+        # 关系边推进：按发送者分开记，广度=话题、深度=自述
         self._last_sender = "owner" if is_owner else (sender or "")
         self.relations.observe(
             self._last_sender, text, _extract_keywords(text, 4), now,
@@ -260,7 +264,7 @@ class MindEngine:
         self._last_recall = recalled
         self._last_recall_at = now
         s_int = self.graph.recall_emotion_injection(recalled)
-        # 每条消息按"持续刺激 12 分钟"积分（论文弛豫测试即为小时级持续刺激；
+        # 每条消息按"持续刺激 12 分钟"积分（弛豫测试即为小时级持续刺激；
         # 单条消息若只积分消息间隙的几秒，情绪场永远抬不起来）
         e_next = self.emotion.step(self.state.e, s_ext, s_int, 0.2)
         # 事件脉冲地板：一条消息只能按 0.2h 积分，强情绪也只留下 0.05；
@@ -283,16 +287,15 @@ class MindEngine:
             "e": {d: round(v, 3) for d, v in self.state.e.items()},
         }
 
-    # ---------- 开火判定审计（2026-12-11 加） ----------
 
     def _log_fire_eval(self, kind: str, u: float, thr: float,
                        extra: Optional[Dict[str, Any]] = None) -> None:
         """每次开火评估都留一行：越线没有、差多少、卡在哪一道闸。
 
-        此前这里一行日志都不写——"她为什么没开口"在系统里完全不可查，
-        只能在 decisions.jsonl 里看到放行的那一次（12-02 之后连这个都没有）。
-        同类 under 20 分钟内不重复写，避免心跳把账本刷成噪音。
-        """
+    此前这里一行日志都不写——"她为什么没开口"在系统里完全不可查，
+    同类 under 20 分钟内不重复写，避免心跳把账本刷成噪音。
+
+"""
         try:
             now = time.time()
             last = getattr(self, "_fire_eval_last", None)
@@ -321,7 +324,9 @@ class MindEngine:
     def tick(self, now: float = 0.0, proactive_enabled: bool = False,
              psyche_path: str = "") -> None:
         """每 tick_seconds 调一次。念头攒满时写 state.fire_pending，
-        由行为插件（shihai_behavior）取走并执行——核心不决定说什么。"""
+    由行为插件（shihai_behavior）取走并执行——核心不决定说什么。
+
+"""
         now = now or time.time()
         try:
             self._theta_mtime = theta_params.reload_if_changed(self, self._theta_mtime)
@@ -347,31 +352,30 @@ class MindEngine:
         # 图谱衰减（回路D：e_dom 经 α 调制 λ_v）
         e_dom, e_val = EmotionField.dominant(self.state.e)
         self.graph.decay_step(e_val, dt_h)
-        # 念头积累（§5.6）
+        # 念头积累
         recent_max_a = max((a for _, a in self._last_recall), default=0.0)
         suppressed = now < self.state.suppress_until
         hour = time.localtime(now).tm_hour
         self.state.urge = self.urge.step(
             self.state.urge, self.state.e, recent_max_a, hour, dt_h, suppressed)
-        # 目标漂移（§10）
+        # 目标漂移
         interaction_recent = (now - self.state.last_user_msg_at) < 2 * 3600
         negative_recent = (now - self._last_negative_at) < 6 * 3600
-        # 上次自我表达：主动开口只更新了 state.last_bot_proactive_at，
-        # 内存里的 _last_self_expression_at 从来没被写过（原实现恒 0），
-        # 所以取两者较大值，重启后也能续上。
+        # 上次自我表达：主动开口更新 state.last_bot_proactive_at，
+        # 进程内的 _last_self_expression_at 另记一份，取两者较大值，重启后也能续上。
         self_expr_age = (now - max(self._last_self_expression_at,
                                    self.state.last_bot_proactive_at)) / 3600.0
-        # 关系衰减（§10.6：30 天半衰期，与 ψ 同为月级慢变量）
+        # 关系衰减
         self.relations.decay_all(now)
         goal_drift(self.state, dt_h, hour, interaction_recent,
                    negative_recent, self_expr_age,
                    relation_strength=self._relation_strength())
-        # 静默惩罚（§11 第3行）
+        # 静默惩罚
         self.adapt.on_silence(self.state, now)
-        # 冲突窗口衰减（§5.10.2(b)：conflict_steps 每决策步 -1）
+        # 冲突窗口衰减
         if self.state.conflict_steps > 0:
             self.state.conflict_steps -= 1
-        # 开火判定（整合稿 §5.10a：u > 有效阈值(含 r_delay 抬升) ∧ r_release > ρ）
+        # 开火判定
         if proactive_enabled and not suppressed and not self.state.fire_pending:
             over = self.urge.should_fire(
                 self.state.urge,
@@ -379,7 +383,7 @@ class MindEngine:
                 self.state.streak_gate,
                 min(float(self.adapt.threshold_max),
                     float(self.urge.urge_ceiling) - 0.01))
-            # r_delay 抬升判定阈值（§5.10b：FIRE ← FIRE + δ·r_delay）
+            # r_delay 抬升判定阈值
             # 有效阈值永远不能顶到念头天花板：urge_ceiling=3.0 而
             # threshold_max=3.5 时，u 被钳在 3.0 就永远跨不过 3.5，
             # 会形成"越攒越沉默"的死锁。留 0.01 的余量保证高位可开口。
@@ -389,7 +393,7 @@ class MindEngine:
                 + self.delta_delay * self._pending_r_delay(),
                 ceiling - 0.01)
             if over:
-                over = self.state.urge > eff_thr  # 严格大于（论文口径）
+                over = self.state.urge > eff_thr  # 严格大于
             if over:
                 r_top1 = self._last_recall[0][1] if self._last_recall else 0.0
                 decision = self.ego.decide(
@@ -415,7 +419,7 @@ class MindEngine:
                 }
                 if self.ego_enabled and decision.r_release <= self.ego.rho:
                     # 自我不许可：displacement → 替代行为（内部消化，绝不对外发送）；
-                    # 其余防御 + §17 回流（可选）→ 记审计轨迹。u 不清零（§5.10 转移规则）
+                    # 其余防御 + 回流（可选）→ 记审计轨迹。u 不清零
                     self._log_fire_eval(
                         "ego_block", self.state.urge, eff_thr,
                         {"r_release": round(float(decision.r_release), 3),
@@ -445,18 +449,16 @@ class MindEngine:
         self.graph.save()
 
     def _pending_r_delay(self) -> float:
-        """r_delay 生成规则（§5.10.1 末）：冲突或 streak≥2 → 0.15，否则 0。"""
+        """r_delay 生成规则：冲突或 streak≥2 → 0.15，否则 0。
+"""
         return 0.15 if (self.state.conflict_steps > 0
                         or self.state.streak_count >= 2) else 0.0
 
     def _relation_strength(self) -> Optional[float]:
-        """实测关系强度 R（memory_v2 的 RelationshipMap），供 g_relation 向它收敛。
+        """聊过"的布尔推拉，永远在 0.7 上下打转，关系档位也就永远"很近"。
+    这里按 data/plugin_data 下的兄弟插件目录找文件，5 分钟缓存一次；
 
-        之前 tick 调 goal_drift 时没传这个参数，g_relation 只能靠"2 小时内是否
-        聊过"的布尔推拉，永远在 0.7 上下打转，关系档位也就永远"很近"。
-        这里按 data/plugin_data 下的兄弟插件目录找文件，5 分钟缓存一次；
-        取不到就返回 None，退回原来的布尔推拉，不影响核心启动。
-        """
+"""
         now = time.time()
         cached_at, cached_val = getattr(self, "_rel_cache", (0.0, None))
         if now - cached_at < 300 and cached_val is not None:
@@ -478,12 +480,13 @@ class MindEngine:
             return None
 
     def _ego_intervene(self, decision, r_top1: float, now: float) -> None:
-        """自我否决后的落点（整合稿 §5.10 转移规则 + §17 受控回流）。
+        """自我否决后的落点。
 
-        - displacement：替代行为 = 反思节点写入图谱（p₄，零 LLM，不对外输出，表 17-3）
-        - u 不钳位不清零：念头保留在累积路径上，等 URGE_CEILING 高位分支放行
-        - reflux_enabled 时按看门狗规则调一个快原语（p₁/p₂/p₃），全部写 ego_trace
-        """
+    - displacement：替代行为 = 反思节点写入图谱（p₄，零 LLM，不对外输出，表 17-3）
+    - u 不钳位不清零：念头保留在累积路径上，等 URGE_CEILING 高位分支放行
+    - reflux_enabled 时按看门狗规则调一个快原语（p₁/p₂/p₃），全部写 ego_trace
+
+"""
         entries = []
         if decision.defense == "displacement":
             # p₄ 图谱写入（慢，小时级）：把这次冲动固化为反思记忆
@@ -511,7 +514,7 @@ class MindEngine:
                     decision.defense, self.state.urge,
                     "，回流已执行" if self.ego.reflux_enabled else "")
 
-    # ---------- Behavior API（论文 §13.1：核心发抽象指令，适配器执行） ----------
+    # ---------- Behavior API ----------
 
     _ANCHOR_REASON = {
         "revisit": "旧事在我心里又浮上来了",
@@ -529,10 +532,9 @@ class MindEngine:
     def _bigrams(cls, text: str) -> set[str]:
         """取干净的中文双字片段。
 
-        原实现用 `range(0, 20)` 直接切片，短句必然切出空串；任何含"了"
-        的句子都会共享 `""` 与 `"了"` 两个二元组，于是"惊讶的时刻"被
-        "我已经说过了"误判成同一件事而删除——由头被清空，fire_pending
-        永远写不进去。这里先去掉标点，再剔除空串和停用字片段。
+        直接按 `range(0, 20)` 切片时，短句会切出空串；含"了"的句子都会共享
+        `""` 与 `"了"` 两个二元组，于是不同的两件事会被判成同一件而删掉，由头
+        被清空、fire_pending 写不进去。这里先去掉标点，再剔除空串和停用字片段。
         """
         raw = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", str(text or ""))
         if len(raw) < 2:
@@ -545,11 +547,12 @@ class MindEngine:
                       now: float) -> List[Dict[str, Any]]:
         """剔除已被后续事实了结的由头（一致性守护 I1 的写入侧延伸）。
 
-        旧事本身没错，但"明天考试"这类事由若已被更晚的"已经考完了"覆盖，
-        再拿它当开口理由就会重现 F1（记忆错乱）。判据只用词表与时间，不调用模型。
-        与 graph 层的指代时间词过期闸（_promise_expired）互补：
-        一个管"语义上被新事实推翻"，一个管"指代词本身过期"。
-        """
+    旧事本身没错，但"明天考试"这类事由若已被更晚的"已经考完了"覆盖，
+    再拿它当开口理由就会重现 F1（记忆错乱）。判据只用词表与时间，不调用模型。
+    与 graph 层的指代时间词过期闸（_promise_expired）互补：
+    一个管"语义上被新事实推翻"，一个管"指代词本身过期"。
+
+"""
         keep: List[Dict[str, Any]] = []
         nodes = getattr(graph, "nodes", {}) or {}
         for c in candidates:
@@ -578,15 +581,18 @@ class MindEngine:
 
     @classmethod
     def _anchor_reason(cls, kind: str, content: str = "") -> str:
-        """把锚点类型翻译成第一人称理由（纯查表，不调用模型）。"""
+        """把锚点类型翻译成第一人称理由（纯查表，不调用模型）。
+"""
         base = cls._ANCHOR_REASON.get(str(kind or ""), "想起一件事")
         text = str(content or "").strip()
         return f"{base}（{text[:24]}）" if text else base
 
     def _emit_fire_pending(self, now: float) -> None:
         """念头攒满且自我许可 → 把"该说话了"+由头锚点候选写进状态，等行为插件取走。
-        核心不做策略选择（π 属行为层），只提供动力学事实。
-        §9.1：候选在 anchor_candidates 源头已过三校验（节点绑定/时间明确/主体相关）。"""
+    核心不做策略选择（π 属行为层），只提供动力学事实。
+    候选在 anchor_candidates 源头已过三校验（节点绑定/时间明确/主体相关）。
+
+"""
         candidates = self.graph.anchor_candidates(now)
         # 每个候选附带节点元数据，供行为插件生成时引用原文细节（修复上下文割裂）
         for c in candidates:
@@ -605,7 +611,7 @@ class MindEngine:
         # 候选单一化兜底：图谱里带承诺词的节点源源不断，而 promise 锚点分是
         # 0.5+a，恒在 0.4 之上 —— low 这一档判据就永远不成立，will 永远进不来。
         # 而 greeting / care_inquiry / proactive_chat / sing_cover / draw_share /
-        # post_feed 六个行为的 anchor 全指向 will 或 recent。实测 7 天 18 次
+
         # 主动开口里 15 次是承诺跟进，其余六个一次没露面。
         if low:
             # 没有像样的外部由头（或候选只剩两天前一个很淡的旧影），
@@ -634,9 +640,9 @@ class MindEngine:
             "intent_id": f"intent:{int(now * 1000)}",
             "reason": reason,
             "self_view": (
-                # 2026-12-11：原来是「我在 09:49 决定主动向鑫鑫靠近……u=2.27，
+
                 # 已越过有效阈值」。他问"你为什么这么做"，她就照着这段答"我自愿"。
-                # 换成当时那一下的体验：不报强度、不说"决定"，理由直接做句子主干。
+
                 "这会儿"
                 + (lambda r: (r[2:] if r.startswith("此刻") else r))(
                     reason.replace("对方", "他").replace("它", "他")
@@ -661,7 +667,8 @@ class MindEngine:
                     self.state.urge, 1.0, len(candidates), reason[:30])
 
     def consume_fired(self, sig: Dict[str, Any]) -> bool:
-        """行为插件发完消息后的回执：清 pending、念头清零、锚点一生一次、记账待验证行为。"""
+        """行为插件发完消息后的回执：清 pending、念头清零、锚点一生一次、记账待验证行为。
+"""
         if not self.state.fire_pending:
             return False
         try:
@@ -681,12 +688,11 @@ class MindEngine:
         self.state.fire_pending = {}
         # A：只有真的发出去了才把念头清零。失败/跳过（音源拿不到、锚点校验未过）
         # 只压到有效阈值的 95%——否则一次外部故障就把攒到 u=2.1 的冲动抹成 0，
-        # 得重攒 6 小时（实测爬升速率仅 0.00297/min），表现就是"意愿值骤降且起不来"。
+
         # 留 95% 意味着约半小时后自然重试，配合出口熔断换一个能发的出口去发。
         if sent:
             self.state.urge = 0.0
-            # 自我表达欲被这次开口满足：记时间戳（原实现从未更新过它，
-            # g_self 才会一路顶到 1.0），并把目标压回中位。
+            # 自我表达欲被这次开口满足：记时间戳，并把目标压回中位。
             self._last_self_expression_at = now
             self.state.goals["g_self"] = min(
                 float(self.state.goals.get("g_self", 0.0)), 0.35)
@@ -719,9 +725,9 @@ class MindEngine:
         if node and node in self.graph.nodes:
             self.graph.mark_anchor_used(node, now)
         if text:
-            # §18.3 语料积累：她发出去的话存为语录（风格 few-shot 源，不进记忆时序）
+            # 语料积累：她发出去的话存为语录（风格 few-shot 源，不进记忆时序）
             self.graph.add_quote(text, self.state.e, now)
-            # §7.5 bot 侧时序锚：主动行动同时入记忆（进 R_t）——
+            # bot 侧时序锚：主动行动同时入记忆（进 R_t）——
             # 被动对话的她也要"在场"，知道刚才是自己做了这件事。
             # 说说已经由 _toolbox_record 写进 action_log（避免重复入账），
             # 其余出口按动作类型写正确的主语，不能一律说成"对主人说"。
@@ -740,7 +746,7 @@ class MindEngine:
         self.graph.save()
         return True
 
-    # ---------- 梦境固化（§7.3，g_memory 驱动） ----------
+    # ---------- 梦境固化 ----------
 
     def dream(self, now: float = 0.0) -> Dict[str, Any]:
         now = now or time.time()
@@ -757,7 +763,9 @@ class MindEngine:
 
     def g_active(self, anchor_node: str = "", limit: int = 5) -> List[Dict[str, Any]]:
         """当前高激活记忆节点（附记忆 ID + 相对时间标签）——意图包 I_t 的 G_active 字段数据源。
-        when 标签让 LLM 分清记忆的过去式/现在式（修复"考完没"类时序割裂）。"""
+    when 标签让 LLM 分清记忆的过去式/现在式（修复"考完没"类时序割裂）。
+
+"""
         now = time.time()
         out: List[Dict[str, Any]] = []
         seen = set()
@@ -801,9 +809,10 @@ class MindEngine:
     def sync_psyche(self, psyche_path: str) -> None:
         """单向同步心理插件（shihai_psyche）的 psyche_state.json → z(t)。
 
-        心理插件拥有 ψ/效能/依恋的取值权；核心每个 tick 读一次并应用。
-        文件缺失或损坏时静默跳过（心理插件未安装也完全不影响核心）。
-        """
+    心理插件拥有 ψ/效能/依恋的取值权；核心每个 tick 读一次并应用。
+    文件缺失或损坏时静默跳过（心理插件未安装也完全不影响核心）。
+
+"""
         try:
             with open(psyche_path, "r", encoding="utf-8-sig") as fh:
                 data = json.load(fh)
@@ -835,7 +844,8 @@ class MindEngine:
     # ---------- 调参接口（参数面：WebUI 配置 + shihai_tune 工具共用） ----------
 
     def set_param(self, key: str, value: float) -> float:
-        """校验并应用一个参数，返回钳位后的值。只处理数值参数；非法 key 抛 KeyError。"""
+        """校验并应用一个参数，返回钳位后的值。只处理数值参数；非法 key 抛 KeyError。
+"""
         if key not in PARAM_META:
             raise KeyError(key)
         lo, hi, is_int, _ = PARAM_META[key]
@@ -892,9 +902,11 @@ class MindEngine:
             self.urge.quiet_end = int(val)
         elif key == "urge_ceiling":
             self.urge.urge_ceiling = val
+        elif key == "interest_floor":
+            self.urge.interest_floor = val
         elif key == "streak_gate_step":
             self.adapt.streak_gate_step = val
-        # EgoRegulator（整合稿 §5.10/§17）
+        # EgoRegulator
         elif key == "ego_enabled":
             self.ego_enabled = bool(int(val))
         elif key == "ego_rho":
@@ -947,8 +959,8 @@ class MindEngine:
         snap["threshold_effective"] = round(
             self.adapt.threshold_effective(self.state), 3)
         # 开口闸的双闸真值（与 tick 里的判定逐字同源）：
-        #   闸1 = min(fire_threshold + streak_gate, min(threshold_max, ceiling-0.01)) —— u >= 它
-        #   闸2 = min(threshold_effective + δ·r_delay, ceiling-0.01)                  —— u >  它
+        # 闸1 = min(fire_threshold + streak_gate, min(threshold_max, ceiling-0.01)) —— u >= 它
+        # 闸2 = min(threshold_effective + δ·r_delay, ceiling-0.01) —— u > 它
         r_delay = self._pending_r_delay()
         gate_cap = min(float(self.adapt.threshold_max),
                        float(self.urge.urge_ceiling) - 0.01)
@@ -967,8 +979,8 @@ class MindEngine:
         }
         snap["g_active"] = self.g_active()
         snap["recent_talks"] = self.graph.recent_events()  # 最近聊过（带时间标签）
-        snap["relations"] = self.relations.snapshot()      # §10.6 按人分开的关系强度
-        snap["bot_quotes"] = self.graph.bot_quotes()  # 自我语录（§18.3 说话示例）
+        snap["relations"] = self.relations.snapshot()      # 按人分开的关系强度
+        snap["bot_quotes"] = self.graph.bot_quotes()  # 自我语录
         snap["graph"] = {
             "nodes": len(self.graph.nodes),
             "edges": len(self.graph.edges),

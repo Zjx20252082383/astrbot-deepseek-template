@@ -1,15 +1,12 @@
-"""Q 表归因复位（2026-12-11）。
-
-为什么不能写成 {"value": 0.3, ...}：`mind/state.py` 的加载是
-    {k: clamp(float(v), -0.2, 0.2) for k, v in data["q_table"].items()
-     if isinstance(v, (int, float))}
+"""为什么不能写成 {"value": 0.3, ...}：`mind/state.py` 的加载是
+    {k: clamp(float(v), -0.2, 0.2) for k, v in data["q_table"].items
+    if isinstance(v, (int, float))}
 dict 会被 `isinstance` 直接过滤掉 —— 不是报错，是这一项静默消失，Q 表缺键。
 而且 clamp 域是 [-0.2, 0.2]，写 0.3 也会被静默钳成 0.2。
 所以：状态只存数值 0.2（域上界），归因写进旁路账本 q_reset_log.jsonl。
 
 用法：
-    python ops/apply_q_reset.py           # 真写（需先停 AstrBot，否则会被 tick 覆盖）
-    python ops/apply_q_reset.py --dry     # 只看会改成什么
+    python ops/apply_q_reset.py # 真写（需先停 AstrBot，否则会被 tick 覆盖）
 """
 import json
 import os

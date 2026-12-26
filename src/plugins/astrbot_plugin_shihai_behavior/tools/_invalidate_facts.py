@@ -4,11 +4,11 @@
 默认 dry-run，只打印要改什么；加 --apply 才写盘，写前先备份 fact.json。
 
 用法：
-    python tools/_invalidate_facts.py                       # 看会改哪两条
+    python tools/_invalidate_facts.py # 看会改哪两条
     python tools/_invalidate_facts.py --ids fact:aaa,fact:bbb --reason "..." --apply
-    python tools/_invalidate_facts.py --base <dir> --apply  # 对副本演练
+    python tools/_invalidate_facts.py --base <dir> --apply # 对副本演练
 
-注意：AstrBot 活着的时候 FactBank.tick() 每 ≥5 分钟整库 save 一次，
+注意：AstrBot 活着的时候 FactBank.tick 每 ≥5 分钟整库 save 一次，
 会把外部对 fact.json 的写入覆盖掉。所以 --apply 必须在机器人停着的时候跑
 （跟重启攒成同一批），或者只对副本跑做演练。
 """

@@ -16,7 +16,6 @@ IdentityGraph 想注入三样东西：昵称、`relation_to_owner`（"他是鑫�
 ## 数据源与为什么不能直接用 R
 
 `relational.py` 的 R 本来就在算、本来就在衰减。但它**衰减到 R_MIN 而非到 0**，
-速率是 `ALPHA+BETA = 0.374 h⁻¹`，实测（`step_once`，步长 0.5 h，无互动）：
 
     0.90 出发 → 0.5h 后 0.741 → 1.5h 跌破 0.6 → 3h 跌破 0.35 → 6h 到 0.150
 
@@ -27,17 +26,17 @@ IdentityGraph 想注入三样东西：昵称、`relation_to_owner`（"他是鑫�
 ## 三条硬规则
 
 1. **群里不注入**。私人关系的温度在群里说出来就是公告。
-   附带好处：群聊里发言人（B）和回应接收者（A）可能不同（`@` 场景：
-   "A 你周末来不来"由 B 发出、由 A 接收），而 R 记的是「AI ↔ 发言人」。
-   此时注入"AI 对 B 有多熟"和这句话毫无关系，还会让 A 看到一个
-   不属于他的熟络。群里不注入天然规避了这个归属错配。
+    附带好处：群聊里发言人（B）和回应接收者（A）可能不同（`@` 场景：
+    "A 你周末来不来"由 B 发出、由 A 接收），而 R 记的是「AI ↔ 发言人」。
+    此时注入"AI 对 B 有多熟"和这句话毫无关系，还会让 A 看到一个
+    不属于他的熟络。群里不注入天然规避了这个归属错配。
 2. **不注入数字**。R 是 0.62 这种话进 prompt，LLM 有可能直接说出来。只给词，不给量。
 3. **隐私门判了 `mute` 时不注入**。这一轮本该沉默，加温只会让它更想说话。
 
 关于 `gate_action`：只挡 `mute`，不挡 `safe`。这两个档位的语义完全不同——
 
 - `safe` 是「这句与本系统无关」（`privacy_gate.py:34`），指令不注入，但
-  **对话照常进行**，语气当然要给。
+    **对话照常进行**，语气当然要给。
 - `mute` 是「群里不表态」，这一轮的主旋律是不开口，加温会跟它打架。
 
 规则放在本模块里（`_NO_BOOST_ACTIONS`），调用方只透传档位名，不用自己
@@ -70,7 +69,8 @@ def band(r_value: float) -> str:
     None 视为"还没有数据"，静默返回空；其他非数值一律抛错——
     上游 `_mem_relation` 只会返回 float，收到别的东西说明关系层坏了，
     不能在这里被静默吞掉。
-    """
+
+"""
     if r_value is None:
         return ""
     if isinstance(r_value, bool) or not isinstance(r_value, (int, float)):
@@ -87,10 +87,11 @@ def band(r_value: float) -> str:
 def build(r_value: float, is_private: bool, gate_action: str = "") -> str:
     """返回要拼进 prompt 的一行；不该注入时返回空串。
 
-    r_value      熟悉度（`Familiarity.value(tag)`，不是瞬时 R）
-    is_private   是否私聊（`event.is_private_chat()`）
-    gate_action  这一轮隐私门判出的档位（assure/content/confirm/deflect/mute/safe）
-    """
+    r_value 熟悉度（`Familiarity.value(tag)`，不是瞬时 R）
+    is_private 是否私聊（`event.is_private_chat`）
+    gate_action 这一轮隐私门判出的档位（assure/content/confirm/deflect/mute/safe）
+
+"""
     if not is_private:
         return ""
     if str(gate_action or "") in _NO_BOOST_ACTIONS:
@@ -110,15 +111,9 @@ class Familiarity:
     只升不降是它的核心：瞬时 R 会因为几小时没说话掉到 0.15，
     但"我们曾经很熟"这件事不该跟着消失。回落足够慢，用户才不会觉得她隔夜失忆。
 
-    两种备选方案被否掉的理由：
-
-    - **`_MIN_R_FOR_BAND` 下限保护**（掉到 0.70 才降档）：只是一层迟滞，
-      一天不聊仍会掉档，只是掉得晚一点。它治的是"抖"，不是"忘"。
-    - **每次 update 乘 0.999**：这个衰减只在有互动时才发生，等于"不聊就不衰减"。
-      一年不联系回来仍然很熟，也说不过去。
-
     按时间算、7 天半衰是折中：隔夜不变、一周缓降、两周回到陌生人。
-    这个 168 小时是拍的，没有标定——等真实使用一段后再看要不要调。
+    不做下限迟滞（掉到某档才降）——那只是把抖动推后，一天不聊仍会掉档；
+    也不做"每次互动乘 0.999"——那个衰减只在有互动时发生，等于不聊就不衰减。
 
     ## 已知局限：不感知负面事件
 
@@ -130,9 +125,10 @@ class Familiarity:
     两者在数值上一样。要区分必须拿到 `wins` 里的 valence，而那一层
     `relational.py` 没有向外暴露。
 
-    所以这里只留一个显式口子 `cool()`，给人工干预用（鑫鑫说"别跟他太热络"）。
+    所以这里只留一个显式口子 `cool`，给人工干预用（鑫鑫说"别跟他太热络"）。
     不做自动检测——用 R 猜"是不是闹翻了"会误伤，代价比漏掉更高。
-    """
+
+"""
 
     HALF_LIFE_H = 168.0  # 7 天
 
@@ -160,7 +156,8 @@ class Familiarity:
             pass
 
     def value(self, tag: str, now: float | None = None) -> float:
-        """当前熟悉度（按时间回落后）。没有记录返回 None 语义上的 0。"""
+        """当前熟悉度（按时间回落后）。没有记录返回 None 语义上的 0。
+"""
         row = self.items.get(str(tag or ""))
         if not isinstance(row, dict):
             return 0.0
@@ -176,10 +173,11 @@ class Familiarity:
     def observe(self, tag: str, r_value: float, now: float | None = None) -> float:
         """用瞬时 R 更新熟悉度：取 max（只升不降）。返回更新后的值。
 
-        纠错冷却期（§社交深度）：如果 30 分钟内刚 cool 过，
-        这段时间的 r_value 增益 ×0.3——恢复变慢，不是直接压绝对值。
-        这样惩罚体现在"恢复速度"上，不会出现"cool 压下去、observe 立刻弹回来"的震荡。
-        """
+    纠错冷却期：如果 30 分钟内刚 cool 过，
+    这段时间的 r_value 增益 ×0.3——恢复变慢，不是直接压绝对值。
+    这样惩罚体现在"恢复速度"上，不会出现"cool 压下去、observe 立刻弹回来"的震荡。
+
+"""
         tag = str(tag or "")
         if not tag:
             return 0.0
@@ -188,9 +186,9 @@ class Familiarity:
         except (TypeError, ValueError):
             return self.value(tag, now)
         now = float(now or time.time())
-        # 纠错冷却期（§社交深度）：如果 30 分钟内刚 cool 过，
+        # 纠错冷却期：如果 30 分钟内刚 cool 过，
         # 这段时间的 r_value 增益乘以减速因子。
-        # 减速因子由 cool() 设置：第一次 0.3，第二次 0.5，第三次 0.7。
+        # 减速因子由 cool 设置：第一次 0.3，第二次 0.5，第三次 0.7。
         row = self.items.get(tag, {})
         cool_until = float(row.get("_cool_until", 0) or 0)
         if cool_until > now:
@@ -204,12 +202,13 @@ class Familiarity:
     def cool(self, tag: str, to: float = 0.35, now: float | None = None) -> float:
         """显式降温：启动纠错冷却期，30 分钟内 observe 增益减速。
 
-        设计选择（论文 §6.1 参数可解释）：
-        - **固定窗口不刷新**：第一次 cool 设 30 分钟窗口，之后再 cool 不延长。
-          否则用户连续纠错 5 次，窗口会被拉到 2.5 小时，变成永久惩罚。
-        - **重复纠错边际递减**：第一次 ×0.3，第二次 ×0.5，第三次 ×0.7，
-          之后不再加深。否则"总犯错却总被原谅"会显得关系没有记忆。
-        """
+    设计选择：
+    - **固定窗口不刷新**：第一次 cool 设 30 分钟窗口，之后再 cool 不延长。
+    否则用户连续纠错 5 次，窗口会被拉到 2.5 小时，变成永久惩罚。
+    - **重复纠错边际递减**：第一次 ×0.3，第二次 ×0.5，第三次 ×0.7，
+    之后不再加深。否则"总犯错却总被原谅"会显得关系没有记忆。
+
+"""
         tag = str(tag or "")
         if not tag:
             return 0.0

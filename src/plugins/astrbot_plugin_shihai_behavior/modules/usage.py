@@ -3,7 +3,7 @@
 她会自己看 DeepSeek 的钱包：还剩多少、今天花了多少、照这个花法还能撑几天。
 
 - LLM 工具通道（主路径）：有人问她「你还剩多少钱」「今天花了多少」，
-  调用 deepseek_money，插件把真实数字给她，她按自己的口吻说出来。
+    调用 deepseek_money，插件把真实数字给她，她按自己的口吻说出来。
 - 斜杠指令通道：/用量 看完整报告，/余额 只看余额，默认仅管理员。
 - 低余额预警：后台定时查一次，低于阈值时主动私聊鑫鑫，一天最多提醒一次。
 
@@ -57,7 +57,8 @@ DEFAULT_ALERT_TEMPLATES = [
 
 
 def money(value: Any) -> float:
-    """接口里的金额是字符串，转成两位小数的浮点。"""
+    """接口里的金额是字符串，转成两位小数的浮点。
+"""
     return round(to_float(value, 0.0), 2)
 
 
@@ -146,7 +147,8 @@ class UsageMixin(SuiteBase):
         }
 
     async def _balance(self, force: bool = False) -> dict[str, Any]:
-        """带短缓存地取余额，成功后顺手记一条快照。"""
+        """带短缓存地取余额，成功后顺手记一条快照。
+"""
         gap = max(0, to_int(self._usage_cfg("cache_seconds", 60), 60))
         now = time.monotonic()
         if not force and self._cache and now - self._cache_ts < gap:
@@ -185,7 +187,8 @@ class UsageMixin(SuiteBase):
         return shots[-3000:]
 
     async def _snapshot(self, info: dict[str, Any]) -> None:
-        """余额没变且半小时内已记过，就不重复写盘。"""
+        """余额没变且半小时内已记过，就不重复写盘。
+"""
         async with self._usage_lock:
             state = self._usage_load()
             shots = [
@@ -337,11 +340,13 @@ class UsageMixin(SuiteBase):
 
     @staticmethod
     def _days(value: float) -> str:
-        """天数念起来自然点：超过 10 天不带小数，否则留一位。"""
+        """天数念起来自然点：超过 10 天不带小数，否则留一位。
+"""
         return f"{value:.0f}" if value >= 10 else f"{value:.1f}"
 
     def _token_price(self) -> float:
-        """每百万 token 的综合单价，用来把花销换算成 token 数。"""
+        """每百万 token 的综合单价，用来把花销换算成 token 数。
+"""
         return max(0.0, to_float(self._usage_cfg("token_price", 4.0), 4.0))
 
     @staticmethod
@@ -499,7 +504,8 @@ class UsageMixin(SuiteBase):
     async def _llm_alert_text(
         self, info: dict[str, Any], rep: dict[str, Any], threshold: float
     ) -> str:
-        """让她自己用当前人格写一句求充值的提醒，失败就退回模板。"""
+        """让她自己用当前人格写一句求充值的提醒，失败就退回模板。
+"""
         umo = str(self._usage_cfg("alert_umo", "") or "").strip()
         try:
             try:
@@ -620,13 +626,14 @@ class UsageMixin(SuiteBase):
     @filter.llm_tool(name="deepseek_money")
     async def tool_money(self, event: AstrMessageEvent, part: str = "all"):
         '''看看自己 DeepSeek 钱包的真实情况：还剩多少钱、今天花了多少、大概用了多少 token、照这个花法还能撑几天。
-        有人问你「你还剩多少钱」「今天花了多少」「你用了多少 token」时调用；
-        你自己心疼钱、想算账时也可以看一眼。数字以返回结果为准，不要自己编。
-        token 数是用花销除以单价估出来的，问到就报这个估算值，别回答「看不到 token」。
+    有人问你「你还剩多少钱」「今天花了多少」「你用了多少 token」时调用；
+    你自己心疼钱、想算账时也可以看一眼。数字以返回结果为准，不要自己编。
+    token 数是用花销除以单价估出来的，问到就报这个估算值，别回答「看不到 token」。
 
-        Args:
-            part(string): 想看哪部分：balance（只剩多少）、spend（花了多少 / 用了多少 token）、all（都看），默认 all
-        '''
+    Args:
+    part(string): 想看哪部分：balance（只剩多少）、spend（花了多少 / 用了多少 token）、all（都看），默认 all
+
+'''
         if not self._usage_cfg("enabled", True):
             return "用量功能关着，这次说一句「先不看了」带过就行，别解释设置。"
         if not self._api_key():

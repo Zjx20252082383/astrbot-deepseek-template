@@ -1,4 +1,5 @@
-"""打印 uiautomator dump 里所有带文字/描述的节点，便于定位。"""
+"""打印 uiautomator dump 里所有带文字/描述的节点，便于定位。
+"""
 import sys
 import xml.etree.ElementTree as ET
 

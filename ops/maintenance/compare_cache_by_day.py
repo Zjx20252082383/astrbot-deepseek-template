@@ -3,9 +3,6 @@
 """按日统计 [cache-diag] 的输入 token，用来看"方案 A 上线前后"的上下文规模差。
 
     python scripts\\compare_cache_by_day.py
-
-只读日志，不推断。方案 A（逐字归档）在 2026-11-12 晚上线，
-在此之前历史整段塞进上下文，之后原话落本地库、上下文只留窗口与检索片段。
 """
 from __future__ import annotations
 

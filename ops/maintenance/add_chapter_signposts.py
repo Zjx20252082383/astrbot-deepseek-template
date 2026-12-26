@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""给论文每章标题下加一行路标（`> **线名** ｜ 一句话`）。
+"""给每章标题下加一行路标（`> **线名** ｜ 一句话`）。
 
     python scripts\\add_chapter_signposts.py
 

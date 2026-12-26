@@ -2,7 +2,7 @@
 """本地语音识别测试（离线、不花钱、不碰线上进程）。
 
 用法：
-  python scripts/stt_local_test.py <音频1> [音频2 ...] [--model small] [--backend fw|funasr]
+    python scripts/stt_local_test.py <音频1> [音频2 ...] [--model small] [--backend fw|funasr]
 
 目的：在没有 MiMo/Breeze key 的情况下，验证「本机能否把一段中文语音转成文字」，
 以及转写耗时，为 eval 语音理解链路是否可切到本地 ASR 提供依据。

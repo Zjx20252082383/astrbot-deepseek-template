@@ -5,8 +5,8 @@
     # 默认监听 0.0.0.0:6192，Streamable HTTP 端点是 http://<电脑IP>:6192/mcp
 
 它不自己存东西，全部转给正在跑的 serve.py（127.0.0.1:6191）：
-    POST /api/memory/ingest   写一条
-    GET  /api/memory/recall   按关键词取
+    POST /api/memory/ingest 写一条
+    GET /api/memory/recall 按关键词取
 这样手机端和小满后端看到的是同一份 dshgo_memory.jsonl，不会各存一份。
 
 dsh-Go 那边装 dsh-mcp-center（设置 → MCP Center → ＋ Add MCP server →
@@ -45,9 +45,9 @@ def memory_ingest(text: str, role: str = "assistant") -> str:
     """把这段对话存进小满（识海）的记忆，两边共用一份。
 
     Args:
-        text: 要记住的原话，一问一答各调一次，别把两个人的话揉成一段。
-        role: "user" 是鑫鑫说的，"assistant" 是小满/你自己说的。
-    """
+    role: "user" 是鑫鑫说的，"assistant" 是小满/你自己说的。
+
+"""
     body = str(text or "").strip()
     if not body:
         return "没写东西，跳过。"
@@ -66,10 +66,11 @@ def memory_recall(query: str = "", limit: int = 10, hours: float = 0.0) -> str:
     """取小满这边记得的事：按关键词捞，空关键词就是最近几条。
 
     Args:
-        query: 关键词，空格分隔多个，命中任一即可；留空取最近的。
-        limit: 最多几条，1–50。
-        hours: 只看最近这么多小时，0 表示不限。
-    """
+    query: 关键词，空格分隔多个，命中任一即可；留空取最近的。
+    limit: 最多几条，1–50。
+    hours: 只看最近这么多小时，0 表示不限。
+
+"""
     try:
         lim = max(1, min(50, int(limit or 10)))
         data = _get("/api/memory/recall",

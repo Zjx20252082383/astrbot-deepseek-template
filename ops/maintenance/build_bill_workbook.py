@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""生成《两天花费明细》工作簿：结论 / 按天 / 按小时 / 按活动 / 贵调用。"""
+"""生成《两天花费明细》工作簿：结论 / 按天 / 按小时 / 按活动 / 贵调用。
+"""
 import bisect
 import csv
 import datetime as dt

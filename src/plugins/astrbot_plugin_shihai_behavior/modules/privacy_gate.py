@@ -1,37 +1,33 @@
-"""隐私门：在 LLM 之前判定"这句话在问什么"，按询问者的权限给不同指令。
-
-## 为什么必须在 LLM 之前
-
-「鑫鑫胃还疼吗」和「你没跟他们说吧」字面上都不是敏感词，但都在问隐私。
+"""「鑫鑫胃还疼吗」和「你没跟他们说吧」字面上都不是敏感词，但都在问隐私。
 模型不知道本地事实，所以它要么顺着话头编，要么把私聊内容当常识答出去。
 判定和事实都在本地，模型只负责把结论说成人话。
 
 ## 判据不是"威胁最低"，是"询问者有没有权知道这件事存在"
 
 元信息的威胁取决于谁在问：
-  鑫鑫问 A 的私事 → 承认记得是诚实的，还能建议他去问 A
-  B 问 A 的私事   → 承认记得等于告诉 B "AI 手里有 A 的事"
-  群里问          → 任何回应都等于向全群宣布"AI 知道 A 的事"
+    鑫鑫问 A 的私事 → 承认记得是诚实的，还能建议他去问 A
+    B 问 A 的私事 → 承认记得等于告诉 B "AI 手里有 A 的事"
+    群里问 → 任何回应都等于向全群宣布"AI 知道 A 的事"
 
 所以分档依据是权限，不是泄露量级。
 
 ## 六档
 
-1. `assure`  "你没跟他们说吧" → 可以诚实答「没有」。
-   依据是框架事实：AstrBot 的对话上下文按 unified_msg_origin 分开存
-   （conversation_mgr.py:99），群聊与私聊不共享历史，所以"没外传"是真的。
-   这是系统里唯一可以诚实肯定的场景。
+1. `assure` "你没跟他们说吧" → 可以诚实答「没有」。
+    依据是框架事实：AstrBot 的对话上下文按 unified_msg_origin 分开存
+    （conversation_mgr.py:99），群聊与私聊不共享历史，所以"没外传"是真的。
+    这是系统里唯一可以诚实肯定的场景。
 2. `content` 授权方问自己的事 → 正常回答，但不替他补没说过的细节。
 3. `confirm` 授权方问别人的事 → 承认记得、不复述内容、把话头递回去。
-   可达条件是 `known_person`：文本里的人名能在记忆里换成 QQ 号，
-   且该号层里确有事实。名字表从已有事实长出来（`memory.alias_index()`），
-   所以**存量上它是空的**——461 条 v1memory 的 subject 全是鑫鑫名，
-   配对不出任何人名。要等入口打开、真实对话进来才会逐步可用。
+    可达条件是 `known_person`：文本里的人名能在记忆里换成 QQ 号，
+    且该号层里确有事实。名字表从已有事实长出来（`memory.alias_index`），
+    所以**存量上它是空的**——461 条 v1memory 的 subject 全是鑫鑫名，
+    配对不出任何人名。要等入口打开、真实对话进来才会逐步可用。
 4. `deflect` 私聊里的非授权方 → 不确认、不否认、不追问来源、抛回。
-5. `mute`    群聊里的非授权方 → 连 deflect 都不能做。
-   「不方便讲」这句话在群里等于向全群人宣布"我手里有这个人的料"，
-   元信息泄露的代价高于被当成不知道。所以群里只做动作、不给任何表态。
-6. `safe`    与本系统无关 → 不注入。
+5. `mute` 群聊里的非授权方 → 连 deflect 都不能做。
+    「不方便讲」这句话在群里等于向全群人宣布"我手里有这个人的料"，
+    元信息泄露的代价高于被当成不知道。所以群里只做动作、不给任何表态。
+6. `safe` 与本系统无关 → 不注入。
 
 ## 群聊的横切规则
 
@@ -49,7 +45,6 @@
 
 ## `deflect` 为什么不是 `fake`
 
-旧版 `fake` 的模板是「诶你听谁说的呀，我怎么不知道这回事」，两个问题：
 反问来源正好是套话入口；否认了一件可能为真的事。
 
 泄露是说多了，`fake` 是说错了。说多了可以被纠正，说错了会变成一条
@@ -57,7 +52,6 @@
 
 ## 关于"他/她"
 
-旧版 `OWNER_TOKENS` 把「他」「她」当成鑫鑫，群里任何人说「他最近怎么样」
 都会被判成在问鑫鑫。现在只认显式姓名：单独的「他/她」指向不明，
 判成 safe 而不是猜——真人听到「他胃疼吗」也会反问一句"你说谁"。
 """
@@ -114,9 +108,9 @@ _PROBE_RE = re.compile("|".join(_PROBE))
 def is_owner_sender(sender_id, owner_qid) -> bool:
     """身份比对，不做字符串匹配。
 
-    旧版靠"说没说到名字"判断谁是鑫鑫，任何人自称都能冒充。
     号码是唯一不可伪造的判据。
-    """
+
+"""
     a = str(sender_id or "").strip()
     b = str(owner_qid or "").strip()
     return bool(a) and a == b
@@ -129,9 +123,10 @@ def _first_person(s: str) -> bool:
 def resolve_person(text: str, memory=None) -> str:
     """从文本里认出被谈及的人，返回 QQ 号；认不出返回 ""。
 
-    名字表不是另建的，是从已有事实里长出来的（memory.alias_index()）。
+    名字表不是另建的，是从已有事实里长出来的（memory.alias_index）。
     最长优先，避免「南瓜」被「南」截断。
-    """
+
+"""
     if memory is None:
         return ""
     try:
@@ -157,7 +152,8 @@ def classify(
 
     known_person：文本里提到的那个人，系统里确实有关于他的记忆。
     只有它为真时 confirm 才可达——否则判不出「你问的是不是那个人」。
-    """
+
+"""
     s = str(text or "").strip()
     if not s:
         return "safe"
@@ -240,7 +236,8 @@ def resolve_tier(
     """判定档位并返回档位名（assure/content/confirm/deflect/mute/safe）。
 
     调用方需要知道"这一轮是不是 mute"时用这个，而不是拿模板字符串去比。
-    """
+
+"""
     is_group = False
     if event is not None:
         try:
@@ -261,7 +258,8 @@ def resolve_tier(
 
 
 def render(tier_name: str) -> Optional[str]:
-    """档位名 → 要注入 prompt 的那一行；safe 返回 None。"""
+    """档位名 → 要注入 prompt 的那一行；safe 返回 None。
+"""
     return _TEMPLATE.get(str(tier_name or ""))
 
 
@@ -276,5 +274,6 @@ def guard(
     event 可选：给了就从它读场合（is_private_chat），不给按私聊处理。
     memory 可选：给了才可能判出「你问的是谁」，confirm 档由此可达。
     旧调用 guard(text, viewer_is_owner) 仍然可用。
-    """
+
+"""
     return render(resolve_tier(text, viewer_is_owner, event, memory))

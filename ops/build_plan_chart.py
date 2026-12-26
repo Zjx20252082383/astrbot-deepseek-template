@@ -1,4 +1,4 @@
-"""画计划书的两张示意图：五层架构、四本账与看板。
+"""画的两张示意图：五层架构、四本账与看板。
 
 只用 matplotlib 的矩形与文字，不依赖外部图片；中文标注由脚本给定，避免生成模型写错字。
 输出：dev/plan_src/img/arch.png、dev/plan_src/img/ledger.png

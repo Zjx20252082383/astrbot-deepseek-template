@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""账单概览：按天/小时/分钟聚合扣费流水。"""
+"""账单概览：按天/小时/分钟聚合扣费流水。
+"""
 import csv
 import io
 import pathlib

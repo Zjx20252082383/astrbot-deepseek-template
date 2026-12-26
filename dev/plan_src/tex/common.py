@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""LaTeX 渲染层：与 v2/common.py 同 API，输出可交给 xelatex 的主文件。"""
+"""LaTeX 渲染层：与 v2/common.py 同 API，输出可交给 xelatex 的主文件。
+"""
 import os, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,7 +33,7 @@ _MATH_MAP = [('θ\\_eff', '$\\theta_{\\mathrm{eff}}$'), ('θ\\_adapt', '$\\theta
 
 
 def esc(t):
-    # 先占位上标，避免 _TBL 把 \textsuperscript 的反斜杠转义掉（旧版 10⁻⁴/h⁻¹ 会原样漏出）
+
     _sups = []
 
     def _sup(m):
@@ -73,7 +74,8 @@ TEXMATH = {
 
 
 class _Doc(object):
-    """占位：章节里未被调用的 doc.* 分支需要一个同名对象。"""
+    """占位：章节里未被调用的 doc.* 分支需要一个同名对象。
+"""
 
     def add_paragraph(self, *a, **k):
         class _P:

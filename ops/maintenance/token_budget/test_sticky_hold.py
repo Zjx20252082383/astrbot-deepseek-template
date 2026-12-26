@@ -46,8 +46,8 @@ def main():
         got = r._sticky_merge("s1", ["new_tool"], ["new_tool"], 0.30)
         check("第 %d 轮仍复用旧集" % (i + 1), got, a)
     got = r._sticky_merge("s1", ["new_tool"], ["new_tool"], 0.30)
-    # 2026-11-20 改：换集不再整体重排，而是"旧成员顺序不动 + 新成员追加尾部"，
-    # 这样工具块前缀的那一大段仍逐字相同、缓存继续命中。所以断言改成：
+
+
     # 旧集原样保留在前、新工具落在末尾。
     check("第 7 轮尾部追加", got[:len(a)], a)
     check("第 7 轮新工具在末尾", got[-1], "new_tool")

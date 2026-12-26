@@ -1,7 +1,6 @@
 """大肥鱼合集插件：四个模块共用的底座。
 
 把四个原插件里重复的东西收拢到这里：
-- 配置查找（按模块命名空间隔离，兼容旧版扁平配置）
 - 数据目录 / JSON 读写
 - OneBot 客户端获取
 - 数值转换
@@ -23,7 +22,8 @@ MISSING = object()
 
 
 def plugin_root() -> str:
-    """插件根目录（main.py 所在目录）。"""
+    """插件根目录（main.py 所在目录）。
+"""
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -56,7 +56,8 @@ def to_bool(value: Any, default: bool = False) -> bool:
 
 
 def find_key(node: Any, key: str, max_depth: int = 4) -> Any:
-    """在（可能分组的）配置里递归找某个键；找不到返回 MISSING。"""
+    """在（可能分组的）配置里递归找某个键；找不到返回 MISSING。
+"""
     if not isinstance(node, dict):
         return MISSING
     if key in node:
@@ -72,7 +73,8 @@ def find_key(node: Any, key: str, max_depth: int = 4) -> Any:
 
 
 def flatten_dict(node: Any, out: dict[str, Any] | None = None) -> dict[str, Any]:
-    """把任意层级的分组配置拍平成一层的键值表（同名键后面的覆盖前面的）。"""
+    """把任意层级的分组配置拍平成一层的键值表（同名键后面的覆盖前面的）。
+"""
     flat: dict[str, Any] = {} if out is None else out
     if not isinstance(node, dict):
         return flat
@@ -125,7 +127,8 @@ def save_json(path: str, data: Any) -> None:
 
 
 def resolve_data_dir(plugin_name: str) -> str:
-    """数据目录：优先 AstrBot 的插件数据目录，失败时落到插件目录下的 data/。"""
+    """数据目录：优先 AstrBot 的插件数据目录，失败时落到插件目录下的 data/。
+"""
     try:
         from astrbot.api.star import StarTools
 
@@ -141,7 +144,8 @@ def resolve_data_dir(plugin_name: str) -> str:
 
 
 class SuiteBase:
-    """四个 Mixin 的公共父类（不注册为插件类）。"""
+    """四个 Mixin 的公共父类（不注册为插件类）。
+"""
 
     config: dict
 
@@ -150,10 +154,10 @@ class SuiteBase:
     def cfg(self, module: str, key: str, default: Any = None) -> Any:
         """读取某个模块命名空间下的配置键。
 
-        先在自己的模块分组里递归找；分组已经存在但键缺失时直接返回默认值，
-        避免串到别的模块的同名键（例如 owner_session / max_length / enabled）。
-        只有在完全没有该模块分组（旧版扁平配置）时才回退到全局查找。
-        """
+    先在自己的模块分组里递归找；分组已经存在但键缺失时直接返回默认值，
+    避免串到别的模块的同名键（例如 owner_session / max_length / enabled）。
+
+"""
         config = getattr(self, "config", None)
         if not isinstance(config, dict):
             return default
@@ -193,7 +197,8 @@ class SuiteBase:
 
     @staticmethod
     def onebot_client(event: Any) -> Any:
-        """从当前事件上拿 OneBot v11 客户端（协议端）。"""
+        """从当前事件上拿 OneBot v11 客户端（协议端）。
+"""
         bot = getattr(event, "bot", None)
         if bot is not None:
             api = getattr(bot, "api", None) or bot
@@ -202,7 +207,8 @@ class SuiteBase:
         return None
 
     def platform_client(self) -> Any:
-        """从平台管理器里拿第一个支持 call_action 的客户端（无事件时用）。"""
+        """从平台管理器里拿第一个支持 call_action 的客户端（无事件时用）。
+"""
         try:
             for platform in self.context.platform_manager.platform_insts:
                 getter = getattr(platform, "get_client", None)

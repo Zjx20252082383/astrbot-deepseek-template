@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""大肥鱼的扩展权限插件：查资料 / 戳一戳，仅鑫鑫可用。发说说/改签名已迁移到 dafeiyu_toolbox。"""
+"""大肥鱼的扩展权限插件：查资料 / 戳一戳，仅鑫鑫可用。发说说/改签名已迁移到 dafeiyu_toolbox。
+"""
 from ._paths import REPO
 import asyncio
 import base64
@@ -23,13 +24,11 @@ from astrbot.api.message_components import Image, Plain, Record
 from .persona_loader import voice_prompt
 
 # 鑫鑫号/自身号一律不写进源码：由插件配置 owner_qid / bot_qid 在启动时注入，
-# 见本文件末尾的 configure_identity()。未配置时身份判定退化为「所有人都是非鑫鑫」。
+# 见本文件末尾的 configure_identity。未配置时身份判定退化为「所有人都是非鑫鑫」。
 OWNER_QID = ""
 OWNER_QIDS: set[str] = set()
 
-# --- 缓存诊断的生命周期与指纹标记（2026-11-13）---
 # 目的：把"冷启动"和"前缀断裂"从数据里直接读出来，不再靠人工比对重启时间表。
-# 之所以要 ctx_hash，是因为实测定位后发现：命中率掉到"只剩固定前缀"的那些轮，
 # 与重启无必然关系，而与"这一轮是否改写了历史"（长文档瘦身 / 窗口裁剪 / 打断补录）有关。
 # 只有首条消息的指纹，才能判定断裂是否从第 1 条就开始。
 BOOT_ID = int(time.time()) % 100000
@@ -46,7 +45,8 @@ _CJK_RE = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\u3400-\u4dbf\uff01-\uff5e]")
 
 
 def _cjk(s) -> int:
-    """返回字符串里的「中文类字符」个数（汉字 + 中文标点 + 全角符号）。"""
+    """返回字符串里的「中文类字符」个数（汉字 + 中文标点 + 全角符号）。
+"""
     try:
         return len(_CJK_RE.findall(str(s or "")))
     except Exception:
@@ -59,7 +59,7 @@ def _ctx_fingerprint(ctxs) -> tuple[str, str]:
     只取哈希不取内容：日志要能长期保留而不泄露对话正文。
     首条指纹用于判定"前缀是否从第 1 条就变了"——变了说明历史整体错位，
     前缀缓存必然全失；首条没变而命中率仍低，说明断裂点在中间某条。
-    """
+"""
     def _sig(c):
         if not isinstance(c, dict):
             return ""
@@ -87,7 +87,7 @@ _META_LINE_PREFIXES = (
 )
 
 
-# 由 configure_identity() 按运行时注入的号动态编译；未配置时为 None（不拦截）
+# 由 configure_identity 按运行时注入的号动态编译；未配置时为 None（不拦截）
 _QID_LEAK: re.Pattern | None = None
 
 
@@ -96,9 +96,7 @@ def mask_qids(text: str, extra: tuple = ()) -> str:
 
     代码层拦截，不依赖模型"答应过不报"——她承诺过，但没有实现载体。
 
-    extra 用于补当前对方自己的号：实测她把熟人的号直接念了出来，
-    而这些号不在鑫鑫/自身名单里，原来的正则拦不住。
-    """
+"""
     s = _QID_LEAK.sub("那个号", str(text or "")) if _QID_LEAK else str(text or "")
     for q in extra:
         q = str(q or "").strip()
@@ -110,11 +108,10 @@ def mask_qids(text: str, extra: tuple = ()) -> str:
 # 熟人：认识的人，不是鑫鑫。名字要能叫出来，号码一律不报——熟人之间不会念
 # 数字号，报号是最明显的"我是程序"信号。
 # 不在源码里写死名单：配置项 known_people 形如
-#   {"<QQ号>": ["<名字>", "<跟鑫鑫的关系>"]}，启动时由 configure_identity() 注入。
+# {"<QQ号>": ["<名字>", "<跟鑫鑫的关系>"]}，启动时由 configure_identity 注入。
 # 关系必须写清楚——只给名字会让模型把所有"熟人"归成一类，猜错关系。
 KNOWN_PEOPLE: dict[str, tuple[str, str]] = {}
 
-# 昵称里出现这些字，一律不用昵称（任何人把昵称改成「鑫鑫」就能冒充鑫鑫）
 _NICK_BLOCK = ("鑫鑫", "郑伟", "鑫鑫")
 
 _QID_RE = re.compile(r"\d{5,12}")
@@ -127,7 +124,8 @@ def configure_identity(owner_qid: str = "", self_qid: str = "",
     源码里不保留任何真实号码：这三个来源全部来自插件配置
     （owner_qid / bot_qid / known_people）。配置缺失时按「无鑫鑫、无熟人」
     运行——宁可功能退化，也不让未配置的部署把别人的号当鑫鑫。
-    """
+
+"""
     global OWNER_QID, OWNER_QIDS, SELF_QID, KNOWN_PEOPLE, _QID_LEAK
     OWNER_QID = str(owner_qid or "").strip()
     SELF_QID = str(self_qid or "").strip()
@@ -157,12 +155,12 @@ def identity_anchor(sid: str, name: str = "") -> str:
 
     旧写法只有负向定义（"只有某个号是鑫鑫"），模型拿不到
     "当前这个号是不是鑫鑫"这个正向事实，于是任何会话都默认对面是鑫鑫，
-    对着别人的号报出鑫鑫的 QQ 号（11-02 实例）。
 
     name 传对方昵称：名单里查不到的新人也能叫得出名字，不用每次往
     KNOWN_PEOPLE 里手加号码。昵称只能给"叫什么"，不能给"是谁的人"——
     所以名单外的人明确要求她别猜关系。
-    """
+
+"""
     sid = str(sid or "").strip()
     if sid and sid in OWNER_QIDS:
         return ("【身份锚点】这条消息来自鑫鑫，是你的鑫鑫。"
@@ -193,24 +191,26 @@ def identity_anchor(sid: str, name: str = "") -> str:
 
 
 def sanitize_meta_lines(text: str) -> str:
-    """保留的旧入口：实现已收归 exit_gate.gate_text（报告第 10 章单一出口闸）。
+    """保留的旧入口：实现已收归 exit_gate.gate_text。
 
     历史上本文件与 sanitize.py 各存一份规则，改一处漏一处；现在这里只是转发，
-    规则只存在于 exit_gate / sanitize 一处。调用点不必改。"""
+    规则只存在于 exit_gate / sanitize 一处。调用点不必改。
+"""
     from .exit_gate import gate_text
 
     return gate_text(text)
 
 
 def _sanitize_meta_lines_legacy(text: str) -> str:
-    """旧实现（已不再被调用，留档便于对照回归）。"""
+    """旧实现（已不再被调用，留档便于对照回归）。
+"""
     if not text:
         return text
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I)
     text = re.sub(r"^\s*</?think>\s*$", "", text, flags=re.I | re.M)
     text = text.replace("[Conversa主动发起对话]", "")
-    # 2026-11-21：上下文里每条消息开头的〔月-日 时:分〕是给模型算间隔用的，
-    # 不是话。她 12:25 的语音开头就带了「〔11-21 12:25〕」，12:24 还单独发过一条只有时间戳。
+
+
     text = re.sub(r"(?m)^[ \t]*〔\d{1,2}-\d{1,2} \d{1,2}:\d{1,2}〕[ \t]*", "", text)
     text = re.sub(r"〔\d{1,2}-\d{1,2} \d{1,2}:\d{1,2}〕", "", text)  # STAMP_STRIP_V1
     # 括号里的内心独白是"想"不是"说"。12:29 她把「（他这是在提醒我…）」和
@@ -237,8 +237,8 @@ def _sanitize_meta_lines_legacy(text: str) -> str:
 def merge_known_people(base: dict | None) -> dict:
     """配置基线 + 她自己在对话里加的人（known_people_learned.json）。
 
-    2026-11-21：鑫鑫说“我给她介绍人，让她自己加”。基线走配置，新增走学习层，
-    两边不混写——手改配置不会把她自己记的人冲掉，她记错了也能单独删。"""
+    两边不混写——手改配置不会把她自己记的人冲掉，她记错了也能单独删。
+"""
     from pathlib import Path  # 局部导入：本模块此前没引 Path
 
     out: dict = {}
@@ -259,9 +259,9 @@ def merge_known_people(base: dict | None) -> dict:
     return out
 
 
-
 class DafeiyuCoreMixin:
-    """平台适配核心（原 astrbot_plugin_dafeiyu 整体迁入，无 @register，由合并类加载）。"""
+    """平台适配核心（原 astrbot_plugin_dafeiyu 整体迁入，无 @register，由合并类加载）。
+"""
 
     def setup_dafeiyu_core(self, context: Context):
         # 身份来源：插件配置（owner_qid / bot_qid / known_people），源码零号码
@@ -278,7 +278,6 @@ class DafeiyuCoreMixin:
         self._last_diary_write_at = 0.0  # write_diary 幂等：上次写入时间戳
         self._install_mface_patch()
 
-    # ---------- mface 动态表情包补丁 ----------
 
     # 经典QQ黄脸编号 → 名字（0-54 为官方经典表情，高置信；其余显示编号）
     FACE_NAMES = {
@@ -296,7 +295,8 @@ class DafeiyuCoreMixin:
     # 大肥鱼完全收不到。所以必须在消息转换后立刻把 mface 补回消息链。
 
     def _install_mface_patch(self):
-        """给 aiocqhttp 适配器的 convert_message 打补丁（幂等）"""
+        """给 aiocqhttp 适配器的 convert_message 打补丁（幂等）
+"""
         try:
             for inst in self.context.platform_manager.get_insts():
                 if inst.__class__.__name__ != "AiocqhttpAdapter":
@@ -322,7 +322,7 @@ class DafeiyuCoreMixin:
     @filter.on_astrbot_loaded()
     async def _on_astrbot_loaded(self):
         self._install_mface_patch()
-        # 这里所有插件都注册完了，再核一遍工具网关名单。init 阶段跑的那次，
+
         # shihai_phone / web_searcher 还没载入，phone_control、web_search* 会被
         # 误报成"不存在"——那是时序假象，不是工具失效。
         try:
@@ -331,7 +331,8 @@ class DafeiyuCoreMixin:
             logger.warning("[工具网关] 加载后自检没跑成: %s %s", type(e).__name__, e)
 
     def _inject_mface(self, raw_event, abm):
-        """把被适配器丢弃的 mface 段补回消息链：有 url 补 Image，没 url 补文字备注"""
+        """把被适配器丢弃的 mface 段补回消息链：有 url 补 Image，没 url 补文字备注
+"""
         if abm is None:
             return
         segments = None
@@ -371,7 +372,8 @@ class DafeiyuCoreMixin:
 
     @staticmethod
     def _sniff_image(data: bytes) -> str | None:
-        """通过文件头判断真实图片格式，非图片返回 None"""
+        """通过文件头判断真实图片格式，非图片返回 None
+"""
         if data[:3] == b"\xff\xd8\xff":
             return "jpeg"
         if data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -385,9 +387,10 @@ class DafeiyuCoreMixin:
     async def _extract_mface_urls(self, event: AstrMessageEvent) -> list[str]:
         """从原始消息(raw_message)中提取 QQ 动态表情包（mface 商城表情）链接。
 
-        AstrBot 适配器会把不认识的 mface 段直接丢弃，转换后的消息链里没有它，
-        所以必须去 raw_message 里找原始 OneBot 消息段。
-        """
+    AstrBot 适配器会把不认识的 mface 段直接丢弃，转换后的消息链里没有它，
+    所以必须去 raw_message 里找原始 OneBot 消息段。
+
+"""
         urls = []
         try:
             raw = getattr(event.message_obj, "raw_message", None)
@@ -433,9 +436,9 @@ class DafeiyuCoreMixin:
     async def _extract_quoted_image_urls(self, event: AstrMessageEvent) -> list[str]:
         """从引用消息里提取图片链接，让肥鱼能看见被引用的图。
 
-        不再只读 Reply.chain（实测那里往往只有一个 Plain，图片段被适配器丢掉），
-        改走 _get_quoted_segments：它会用 get_msg 去问原始消息。
-        """
+    改走 _get_quoted_segments：它会用 get_msg 去问原始消息。
+
+"""
         urls = []
         try:
             segs = await self._get_quoted_segments(event)
@@ -456,7 +459,8 @@ class DafeiyuCoreMixin:
         return urls
 
     async def _download_image(self, u: str) -> bytes | None:
-        """下载图片，mface 用宽松的请求头"""
+        """下载图片，mface 用宽松的请求头
+"""
         import os as _os
         from urllib.parse import unquote
         candidate = unquote(u)
@@ -472,7 +476,8 @@ class DafeiyuCoreMixin:
 
     @staticmethod
     def _safe_sender_name(event) -> str:
-        """取对方昵称：identity_anchor 用它叫名字，省掉手工维护号码名单。"""
+        """取对方昵称：identity_anchor 用它叫名字，省掉手工维护号码名单。
+"""
         try:
             return str(event.get_sender_name() or "").strip()
         except Exception:  # noqa: BLE001 - 拿不到昵称就退回陌生分支
@@ -480,7 +485,8 @@ class DafeiyuCoreMixin:
 
     @filter.on_llm_response()
     async def _scrub_llm_output(self, event: AstrMessageEvent, resp):
-        """最终出口兜底：剥掉模型漏出来的系统指令行/思考行（文本和语音共用这条链）。"""
+        """最终出口兜底：剥掉模型漏出来的系统指令行/思考行（文本和语音共用这条链）。
+"""
         try:
             t = getattr(resp, "completion_text", None)
             if t:
@@ -535,7 +541,8 @@ class DafeiyuCoreMixin:
 
     @filter.on_llm_request()
     async def convert_images_to_b64(self, event: AstrMessageEvent, req: ProviderRequest):
-        """下载转base64（校验真实格式），并清理历史消息里的旧图片，避免坏图导致 DeepSeek 400。"""
+        """下载转base64（校验真实格式），并清理历史消息里的旧图片，避免坏图导致 DeepSeek 400。
+"""
         # [diag] 只读诊断：每请求打一次，抓真实请求的输入构成。任何异常都不影响请求。
         if not getattr(req, "_diag_done", False):
             try:
@@ -613,7 +620,7 @@ class DafeiyuCoreMixin:
                     tail.append(str(ct)[:80])
                 # 生命周期 + 前缀指纹：seq 是本进程内第几次请求，seq=1 必为冷启动
                 # （可直接从统计里剔除）；ctxh 是本轮首条历史消息的指纹，ctxprev 是
-                # 上一轮的，两者不等即说明前缀从第 1 条就变了，缓存不可能命中。
+
                 global REQ_SEQ, LAST_CTX_HASH
                 REQ_SEQ += 1
                 ctx_head, ctx_tail = _ctx_fingerprint(ctxs)
@@ -624,8 +631,8 @@ class DafeiyuCoreMixin:
                                    ctxprev=_cur[4], ctxz=_cur[3],
                                    ctx_msgs=len(ctxs), ctx_chars=ctx_chars)
                 # request_type 客观标记（供分类型打点，不靠时间猜）：
-                #   last_role = 历史最后一条的角色，'tool' 即为工具调用后的续轮；
-                #   sid_kind  = cron（数字型会话，定时/后台任务）或 chat（真人会话）。
+                # last_role = 历史最后一条的角色，'tool' 即为工具调用后的续轮；
+                # sid_kind = cron（数字型会话，定时/后台任务）或 chat（真人会话）。
                 sid_raw = str(getattr(req, "session_id", "") or "")
                 last_role = "none"
                 for c in reversed(ctxs):
@@ -699,7 +706,7 @@ class DafeiyuCoreMixin:
         anchor = identity_anchor(
             str(event.get_sender_id() or ""),
             self._safe_sender_name(event))
-        # 身份补丁（2026-11-21）：鑫鑫本名只在「私聊 + owner」补进锚点，
+
         # 群聊与别人一律不加，避免露出姓名。锚点在 user 侧，本来每轮随人变，
         # 不动 system 常量块，前缀缓存不受影响。OWNER_NAME_HINT_V1
         try:
@@ -731,11 +738,19 @@ class DafeiyuCoreMixin:
             "别整张罗列，挑一条最离谱或最好玩的用自己的话两三句讲清楚。"
             "【承诺必须落账】说了\"明早七点半喊你\"就等于上了闹钟，当场 remember_commitment 记下事情和时间；"
             "只有一个具体时刻加一个你答应做的动作才记，\"改天\"\"下次\"不算。只答应不落账就是骗他。"
+            "【闹钟/手机上的事：说了必须真做】凡是要动他手机（定闹钟、开应用、点屏幕、在闹钟上留话），"
+            "一律先调 phone_control，拿到返回值再说结果。返回值是\"执行成功\"才可以说\"定好了\"；"
+            "返回\"手机没来取这条指令\"就必须说\"手机没连上，没定成\"，并且不要换个说法糊过去。"
+            "绝对禁止没调用工具就宣布\"闹钟定好了/留言写上了\"——2026-12-21 就是这么空口说定了一个闹钟，"
+            "第二天什么响都没有。想做但没说成，就直说没做成，别用\"到点我喊你\"顶替。"
+            "【时间类问题按此刻算，不背旧句子】他问\"还有多久上课/现在几点/来不来得及\"，"
+            "必须按现在这个时刻跟课表算一遍再答；对话里出现过的那句\"还有20分钟\"是当时那分钟说的话，"
+            "不是现在的事实，照抄就是把过期的话当新的说。算不清就说\"我看一眼课表\"，别猜一个整十分钟的数。"
             "【回复速度】纯闲聊直接回话，不调工具——每调一次鑫鑫要多等好几秒。"
             "【语音】只有调 send_voice 时，才在文本开头写一个【】语气标注再换行说话"
             "（如【语气：开心带笑，语速快】），系统会用它配真实叹息和节奏；普通文字回复一律不要写【语气】。"
         )
-        # 前缀验收打点：必须放在赋值之后。上面 diag 那行的 sys_chars 打在追加之前，
+
         # 无论 system 后面加多少它都显示框架原值，是个天然的死数字，不能拿它验收。
         try:
             _sid_now = str(getattr(req, "session_id", "") or "")
@@ -874,7 +889,8 @@ class DafeiyuCoreMixin:
 
     @filter.command("查资料", alias={"chaziliao", "查人"})
     async def chaziliao(self, event: AstrMessageEvent, qq: str):
-        """直接调用接口查询QQ资料（不走LLM决策，保底命令）。用法：/查资料 QQ号"""
+        """直接调用接口查询QQ资料（不走LLM决策，保底命令）。用法：/查资料 QQ号
+"""
         try:
             res = await self._call(event, "get_stranger_info", user_id=str(qq), no_cache=False)
             if isinstance(res, dict):
@@ -896,7 +912,8 @@ class DafeiyuCoreMixin:
         return "唔……这个只有鑫鑫才能使唤我，你是不是冒充的？我要验牌。"
 
     async def _call(self, event: AstrMessageEvent, action: str, **params):
-        """通过 OneBot 扩展接口调用"""
+        """通过 OneBot 扩展接口调用
+"""
         client = event.bot
         return await client.call_action(action, **params)
 
@@ -904,9 +921,10 @@ class DafeiyuCoreMixin:
     async def poke(self, event: AstrMessageEvent, user_id: str):
         """戳一戳某人。任何人都可以让我戳人玩。
 
-        Args:
-            user_id (str): 要戳的QQ号
-        """
+    Args:
+    user_id (str): 要戳的QQ号
+
+"""
         try:
             if event.get_group_id():
                 await self._call(event, "send_poke", group_id=str(event.get_group_id()), user_id=str(user_id))
@@ -930,14 +948,16 @@ class DafeiyuCoreMixin:
 
     @staticmethod
     def _split_voice_tag(text: str) -> tuple[str, str]:
-        """拆出句首的【语气】标注：返回 (语气指令, 去掉标注后的正文)"""
+        """拆出句首的【语气】标注：返回 (语气指令, 去掉标注后的正文)
+"""
         m = re.match(r"^\s*【([^】]*)】\s*", text or "")
         if m:
             return m.group(1).strip(), (text or "")[m.end():].strip()
         return "", (text or "").strip()
 
     def _volc_key(self) -> str:
-        """从 clonetts 插件配置读火山引擎 API Key（单一来源）"""
+        """从 clonetts 插件配置读火山引擎 API Key（单一来源）
+"""
         try:
             p = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -948,7 +968,8 @@ class DafeiyuCoreMixin:
             return ""
 
     async def _volc_tts_dafeiyu(self, text: str, context: str, out_path: str) -> str:
-        """豆包大模型TTS（seed-tts-2.0）：生成音频文件，失败抛异常"""
+        """豆包大模型TTS（seed-tts-2.0）：生成音频文件，失败抛异常
+"""
         headers = {
             "X-Api-Key": self._volc_key(),
             "X-Api-Resource-Id": "seed-tts-2.0",
@@ -982,7 +1003,8 @@ class DafeiyuCoreMixin:
         return out_path
 
     async def _tts_to_file(self, text: str, out_path: str) -> str:
-        """主链路：豆包大模型音色 + 句首【语气】标注演出；失败降级 edge-tts 晓伊"""
+        """主链路：豆包大模型音色 + 句首【语气】标注演出；失败降级 edge-tts 晓伊
+"""
         text = sanitize_meta_lines(text) or text
         directive, spoken = self._split_voice_tag(text)
         spoken = spoken or text
@@ -997,7 +1019,8 @@ class DafeiyuCoreMixin:
             return out_path
 
     def _voice_archive_dir(self) -> str:
-        """语音归档根目录：每条发出去的语音都留一份，攒着给 RVC 当训练集。"""
+        """语音归档根目录：每条发出去的语音都留一份，攒着给 RVC 当训练集。
+"""
         d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice_archive")
         os.makedirs(d, exist_ok=True)
         return d
@@ -1005,12 +1028,10 @@ class DafeiyuCoreMixin:
     def _cleanup_later(self, path: str, delay: float = 60.0):
         """发完 delay 秒把缓存文件挪进 voice_archive/<日期>/，不再删。
 
-        2026-11-16 鑫鑫定：原来这里是 os.remove —— 每发一条语音就销毁一条
-        （两处调用：:1095 自动语音、:1130 send_voice 工具）。结果是 voice_cache
-        里只剩删失败（文件被 QQ 占着）的零星幸存者，想拿语音训 RVC 一条都攒不
-        下来。改成归档后 QQ 侧行为完全不变（Record.fromFileSystem 早就读完文件了），
-        单条 13-80KB，攒满 30 分钟训练集约 20-40MB。
-        """
+    （两处调用，1095 自动语音，1130 send_voice 工具）。结果是 voice_cache
+    里只剩删失败（文件被 QQ 占着）的零星幸存者，想拿语音训 RVC 一条都攒不
+
+"""
         async def _job():
             await asyncio.sleep(delay)
             try:
@@ -1031,7 +1052,8 @@ class DafeiyuCoreMixin:
         asyncio.create_task(_job())
 
     async def _group_ai_voice(self, event: AstrMessageEvent, text: str) -> str:
-        """降级方案：借群 QQ AI 语音生成，返回语音URL（会在群里出现，需配合撤回）"""
+        """降级方案：借群 QQ AI 语音生成，返回语音URL（会在群里出现，需配合撤回）
+"""
         gid, char = self._voice_settings()
         if not gid:
             raise RuntimeError("未配置转发群号 ship_gid")
@@ -1045,7 +1067,8 @@ class DafeiyuCoreMixin:
         return audio_url
 
     def _voice_settings(self) -> tuple[str, str]:
-        """从 record_converter 插件配置读取 (ship_gid, character_id)，读不到用默认值"""
+        """从 record_converter 插件配置读取 (ship_gid, character_id)，读不到用默认值
+"""
         gid, char = "", "lucy-voice-f36"
         try:
             cfg_path = os.path.join(
@@ -1060,7 +1083,8 @@ class DafeiyuCoreMixin:
         return gid, char
 
     def _recall_group_voice(self, event: AstrMessageEvent, group_id: str, delay: float = 1.5):
-        """借群生成语音后，延时撤回群里那条语音"""
+        """借群生成语音后，延时撤回群里那条语音
+"""
         async def _job():
             await asyncio.sleep(delay)
             try:
@@ -1078,15 +1102,15 @@ class DafeiyuCoreMixin:
 
         asyncio.create_task(_job())
 
-    _AUTO_VOICE_PROB = 0.3      # 回退值；实际以配置 voice.speak.speak_prob_percent 为准
+    _AUTO_VOICE_PROB = 0.3
     _AUTO_VOICE_MAXLEN = 100    # 只自动转这么短的回复
 
     def _auto_voice_prob(self) -> float:
         """读配置里的自动语音概率（0-100 → 0-1）。
 
-        以前这里写死 _AUTO_VOICE_PROB=0.3，配置里的 speak_prob_percent 改 0 也不生效，
-        语音照发；而语音回复不进对话历史，会把多轮上下文截断，所以必须真的可关。
-        """
+    语音照发；而语音回复不进对话历史，会把多轮上下文截断，所以必须真的可关。
+
+"""
         try:
             p = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -1101,8 +1125,9 @@ class DafeiyuCoreMixin:
     def _log_voice(self, event, sent: bool, reason: str, e_z: float = 0.0):
         """语音触发埋点。48 小时后要回答"声音跟状态走"是变好还是变吵。
 
-        一次一行，失败静默 —— 埋点绝不能影响回复本身。
-        """
+    一次一行，失败静默 —— 埋点绝不能影响回复本身。
+
+"""
         try:
             root = os.path.dirname(os.path.dirname(os.path.dirname(
                 os.path.abspath(__file__))))
@@ -1121,14 +1146,15 @@ class DafeiyuCoreMixin:
 
     @filter.on_decorating_result()
     async def auto_voice_reply(self, event: AstrMessageEvent):
-        """回复修饰：剥离句首【语气】标注；按概率把短回复转成豆包大模型音色的语音"""
+        """回复修饰：剥离句首【语气】标注；按概率把短回复转成豆包大模型音色的语音
+"""
         result = event.get_result()
         if not result or not getattr(result, "chain", None):
             return
         chain = result.chain
         # 1) 无论是否转语音，先剥离【语气】标注（文字里不该显示）
-        #    旧逻辑只看句首、只处理第一个含【的组件（还带 break），多段回复里第二段的
-        #    标注会原样发到用户侧。这里改成遍历全部 Plain、剥干净所有语气标注块。
+        # 旧逻辑只看句首、只处理第一个含【的组件（还带 break），多段回复里第二段的
+
         directive = ""
         for comp in chain:
             if not isinstance(comp, Plain) or not comp.text:
@@ -1163,8 +1189,8 @@ class DafeiyuCoreMixin:
         except Exception:
             pass
         # 3) 触发：情绪显著偏离基线时必发，平时才抽签。
-        #    原来是无条件 5% 抽签，跟她开心还是低落毫无关系 —— 等于把
-        #    "声音能表达情绪"这一半能力丢掉了。
+
+        # "声音能表达情绪"这一半能力丢掉了。
         import random as _random
         e_z = 0.0
         local_tone = ""
@@ -1246,9 +1272,10 @@ class DafeiyuCoreMixin:
     async def send_voice(self, event: AstrMessageEvent, text: str):
         """主动用语音说话：把想说的话变成QQ语音发出去。文本开头先写【语气：……】标注情绪和节奏（如【语气：开心带笑，语速快】【语气：委屈，带叹息和哭腔】），再写要说的话。想用声音表达情绪、念点东西给鑫鑫听、活跃气氛时主动用，但别每句话都用。
 
-        Args:
-            text (str): 以【语气】标注开头 + 要说的话，建议50字以内
-        """
+    Args:
+    text (str): 以【语气】标注开头 + 要说的话，建议50字以内
+
+"""
         try:
             from astrbot.api.message_components import Record
             text = sanitize_meta_lines(text)
@@ -1291,9 +1318,10 @@ class DafeiyuCoreMixin:
     async def get_user_info(self, event: AstrMessageEvent, user_id: str):
         """查询一个QQ号的基本资料（昵称、等级等）。查QQ资料【必须且只能】用这个工具，不要扫端口、不要调HTTP接口、不要执行代码。
 
-        Args:
-            user_id (str): 要查询的QQ号
-        """
+    Args:
+    user_id (str): 要查询的QQ号
+
+"""
         try:
             res = await self._call(event, "get_stranger_info", user_id=str(user_id), no_cache=False)
             if isinstance(res, dict):
@@ -1310,18 +1338,17 @@ class DafeiyuCoreMixin:
     @filter.llm_tool("dafeiyu_get_mood")
     async def dafeiyu_get_mood(self, event: AstrMessageEvent):
         """看一眼自己此刻的「识海心境」：情绪场、想念鑫鑫的程度、最近激活的记忆（来自识海动力系统——情绪是连续积累的，不是这轮对话才有的）。在决定要不要撒娇、发脾气、道歉、主动关心之前，或鑫鑫问"你现在心情怎么样/你想我吗"时先用这个看一眼；回复中用自然的话表达，禁止提到工具名、数值或"识海"两个字。
-
-        """
+"""
         try:
             from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
             base = str(get_astrbot_plugin_data_path())
 
             # 情绪（e）只有一套本体：shihai/mind_state.json 的 ODE——它含记忆染色的
-            # s_int、情绪惯性 W、人格调制 τ_eff，是论文 §5.1 的运行时实现。
-            # 2026-11-20 收口后，行为层 session_state 不再独立积分，它的 e 只是本体
+            # s_int、情绪惯性 W、人格调制 τ_eff，是 的运行时实现。
+
             # 投影，两处读哪个都一样。行为调度量（urge / streak_gate / theta.eff）
             # 也在这个文件里，所以一次读全。
-            # 历史教训：11-19 曾把 session_state 当"真实情绪"、把 mind_state 判成
+
             # "不是情绪源"。结果是工具报 82% 难过、过载判据说平静——同一系统两种说法。
             e: dict = {}
             urge = gate = eff = None
@@ -1407,10 +1434,11 @@ class DafeiyuCoreMixin:
     async def share_webpage_snapshot(self, event: AstrMessageEvent, url: str, comment: str):
         """把一个网页截图发给鑫鑫并附上自己的看法。当看到有趣的东西、查到有用的资料时用这个分享给鑫鑫。
 
-        Args:
-            url (str): 网页地址（https:// 开头）
-            comment (str): 大肥鱼自己的一句话点评
-        """
+    Args:
+    url (str): 网页地址（https:// 开头）
+    comment (str): 大肥鱼自己的一句话点评
+
+"""
         screenshot = f"https://image.thum.io/get/width/800/{url}"
         try:
             await self._call(event, "send_private_msg", user_id=OWNER_QID, message=[
@@ -1431,9 +1459,10 @@ class DafeiyuCoreMixin:
     async def get_weather_meme(self, event: AstrMessageEvent, city: str):
         """查询某个城市今天的天气（简单版）。
 
-        Args:
-            city (str): 城市名，如 北京
-        """
+    Args:
+    city (str): 城市名，如 北京
+
+"""
         try:
             url = f"https://wttr.in/{city}?format=j1"
             async with aiohttp.ClientSession() as s:
@@ -1486,11 +1515,12 @@ class DafeiyuCoreMixin:
     @filter.llm_tool("write_diary")
     async def write_diary(self, event: AstrMessageEvent, content: str):
         """在自己的私密日记本里写一篇日记，记录今天发生的事、心情或想法。
-        同一轮对话里不要就同一件事重复写；如果本次已经写过，就不要再调本工具。
+    同一轮对话里不要就同一件事重复写；如果本次已经写过，就不要再调本工具。
 
-        Args:
-            content (str): 日记正文（一段完整的话，可以用自己的语气写得活泼一点）
-        """
+    Args:
+    content (str): 日记正文（一段完整的话，可以用自己的语气写得活泼一点）
+
+"""
         try:
             now_ts = time.time()
             last = getattr(self, "_last_diary_write_at", 0.0)
@@ -1501,8 +1531,8 @@ class DafeiyuCoreMixin:
             now = datetime.now()
             fname = now.strftime("%Y-%m-%d") + ".md"
             ts = now.strftime("%H:%M")
-            # 2026-12-09：正文开头的「几月几号、周几」是模型自己写的，没人喂它真实
-            # 日期（12-08 那篇写成「12 月 8 号，周一」，12-08 其实是周二）。这里按
+
+
             # 系统时钟把开头那半句直接改正；本来没有日期开头的，就补一句。
             _wd = "一二三四五六日"[now.weekday()]
             _canon = f"{now.month} 月 {now.day} 号，周{_wd}"
@@ -1526,11 +1556,10 @@ class DafeiyuCoreMixin:
 
     @filter.llm_tool("read_diary")
     async def read_diary(self, event: AstrMessageEvent, count: int):
-        """翻看自己最近写的日记，回忆之前发生的事。
+        """Args:
+    count (int): 想看最近几条日记，比如 3
 
-        Args:
-            count (int): 想看最近几条日记，比如 3
-        """
+"""
         try:
             return await self._read_diary_impl(count)
         except Exception as e:
@@ -1538,7 +1567,8 @@ class DafeiyuCoreMixin:
 
     @filter.command("日记", alias={"看日记", "riji"})
     async def kanriji(self, event: AstrMessageEvent):
-        """鑫鑫专用：查看大肥鱼最近写的日记。用法：/日记"""
+        """鑫鑫专用：查看大肥鱼最近写的日记。用法：/日记
+"""
         if not self._check_owner(event):
             yield event.plain_result(self._deny())
             return
@@ -1551,7 +1581,8 @@ class DafeiyuCoreMixin:
     # ---------- 表情包 ----------
 
     def _data_dir(self) -> str:
-        """表情资产统一放 plugin_data（插件目录重装/同步会被覆盖，数据会丢）。"""
+        """表情资产统一放 plugin_data（插件目录重装/同步会被覆盖，数据会丢）。
+"""
         try:
             from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
             d = os.path.join(str(get_astrbot_plugin_data_path()), "shihai_behavior")
@@ -1563,7 +1594,7 @@ class DafeiyuCoreMixin:
     def _sticker_dir(self) -> str:
         d = os.path.join(self._data_dir(), "stickers")
         os.makedirs(d, exist_ok=True)
-        # 旧版图库在插件目录下：存在则整体搬迁（一次性迁移）
+
         old = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stickers")
         try:
             if os.path.isdir(old):
@@ -1580,7 +1611,8 @@ class DafeiyuCoreMixin:
         return os.path.join(self._data_dir(), name)
 
     def _migrate_db(self, name: str) -> None:
-        """旧版 json 在插件目录下：存在则搬到 plugin_data（一次性迁移）。"""
+        """旧版 json 在插件目录下：存在则搬到 plugin_data（一次性迁移）。
+"""
         old = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
         new = self._db_path(name)
         try:
@@ -1607,7 +1639,8 @@ class DafeiyuCoreMixin:
             return []
 
     def _sticker_tags(self) -> dict:
-        """从文件名抽中文标签：文件名形如 开心_卖萌_deepseek-xxx.jpg。"""
+        """从文件名抽中文标签：文件名形如 开心_卖萌_deepseek-xxx.jpg。
+"""
         counts = {}
         for name in self._sticker_image_files():
             for seg in os.path.splitext(name)[0].split("_"):
@@ -1629,9 +1662,9 @@ class DafeiyuCoreMixin:
     def _sticker_fuzzy(candidates: list, kw: str) -> list:
         """关键词没直接命中时，按字重合度挑最接近的几张。
 
-        要挡住"只沾一个字"的误配：以前 kw=生日 会挑中"生气"（都含"生"），
-        kw=圣诞节 会挑中"节日"（都含"节"）。要求命中字数 ≥ min(2, 字数)。
-        """
+    kw=圣诞节 会挑中"节日"（都含"节"）。要求命中字数 ≥ min(2, 字数)。
+
+"""
         chars = {c for c in kw if not c.isascii()}
         if not chars:
             return []
@@ -1649,7 +1682,8 @@ class DafeiyuCoreMixin:
         return [f for s, f in scored if s == best]
 
     async def _tag_and_rename(self, path: str, fallback: str):
-        """让视觉模型给表情包打内容标签，用标签重命名文件。返回 (新路径, 标签串)"""
+        """让视觉模型给表情包打内容标签，用标签重命名文件。返回 (新路径, 标签串)
+"""
         tags = fallback
         try:
             with open(path, "rb") as f:
@@ -1684,13 +1718,14 @@ class DafeiyuCoreMixin:
             return path, tags
 
     # 场合类标签：带这些词的图是特定日子/场景的祝福图（元宵、生日、劳动节…）。
-    # 用情绪词（开心/得意/卖萌）抽图时不该抓到它们 —— 实测"开心"抽出了
+
     # 元宵节汤圆图，她只能事后解释"挑岔了"。除非关键词本身就是场合词。
     OCCASION_TAGS = ("节日", "元宵", "生日", "毕业", "春节", "新年", "圣诞",
                      "中秋", "劳动节", "度假", "国庆", "周年", "情人节", "洗澡")
 
     def _sticker_pool(self, candidates, kw):
-        """按标签命中挑候选：整词命中优先于子串命中，且情绪词不抽场合图。"""
+        """按标签命中挑候选：整词命中优先于子串命中，且情绪词不抽场合图。
+"""
         kw = str(kw or "").strip()
         if not kw:
             return []
@@ -1720,9 +1755,9 @@ class DafeiyuCoreMixin:
         # 结果就是贴纸永远只出现在 QQ，手机上从来收不到。这类事件把表情挂到
         # event extra 上，交给 desk_bridge 一起回传（图存成 URL，表情存成小字）。
         from_desk = bool(getattr(event, "_desk_bridge", None))
-        # ① 真图优先（2026-11-25 改）：图库里有这个主题就直接发图库那张。
-        #    原顺序是先查文字表情，「惊讶」这类词会被 QQ 黄脸截胡，只 return
-        #    一句"表情甩过去啦！"，图库里那张真图根本没发出去（15:44 实测）。
+
+        # 原顺序是先查文字表情，「惊讶」这类词会被 QQ 黄脸截胡，只 return
+
         pool = self._sticker_pool(candidates, kw)
         if not pool and kw:
             pool = self._sticker_fuzzy(candidates, kw)
@@ -1791,7 +1826,7 @@ class DafeiyuCoreMixin:
             pool = self._sticker_fuzzy(candidates, kw)
         if not pool:
             # 图库里没有该主题：这次就不发，只把可用标签告诉她。
-            # 原来这里会"随机甩一张"，于是一个"生日"能抽到元宵灯笼图，
+
             # 发出去还得靠自己圆场——比不发更糟。
             top = sorted(self._sticker_tags().items(), key=lambda kv: -kv[1])[:10]
             avail = "、".join(t for t, _ in top)
@@ -1811,9 +1846,10 @@ class DafeiyuCoreMixin:
     async def send_sticker(self, event: AstrMessageEvent, keyword: str):
         """发一张表情包活跃气氛。keyword 必须是图库里有的主题词（如 开心、生气、卖萌、委屈、摸鱼），从自己的表情包图库里挑最匹配的发送；不确定有哪些词时先调 sticker_tags 看清单。
 
-        Args:
-            keyword (str): 表情包主题关键词，如 开心
-        """
+    Args:
+    keyword (str): 表情包主题关键词，如 开心
+
+"""
         try:
             return await self._send_sticker_impl(event, keyword)
         except Exception as e:
@@ -1821,7 +1857,8 @@ class DafeiyuCoreMixin:
 
     @filter.llm_tool("sticker_tags")
     async def sticker_tags(self, event: AstrMessageEvent):
-        """查自己表情包图库里现有哪些可用的主题关键词、各有多少张。想发图但不确定关键词时先调这个。"""
+        """查自己表情包图库里现有哪些可用的主题关键词、各有多少张。想发图但不确定关键词时先调这个。
+"""
         try:
             return self._sticker_inventory()
         except Exception as e:
@@ -1829,7 +1866,8 @@ class DafeiyuCoreMixin:
 
     @filter.command("表情包", alias={"bqb", "来张表情包"})
     async def bqb(self, event: AstrMessageEvent, keyword: str = ""):
-        """手动要一张表情包。用法：/表情包 开心（关键词可省略）"""
+        """手动要一张表情包。用法：/表情包 开心（关键词可省略）
+"""
         try:
             result = await self._send_sticker_impl(event, keyword)
             yield event.plain_result(f"🐟 {result}")
@@ -1838,7 +1876,8 @@ class DafeiyuCoreMixin:
 
     @filter.command("整理表情包")
     async def zhenglibqb(self, event: AstrMessageEvent):
-        """鑫鑫专用：给图库里所有表情包重新打内容标签。用法：/整理表情包"""
+        """鑫鑫专用：给图库里所有表情包重新打内容标签。用法：/整理表情包
+"""
         if not self._check_owner(event):
             yield event.plain_result(self._deny())
             return
@@ -1893,7 +1932,8 @@ class DafeiyuCoreMixin:
             json.dump(items, f, ensure_ascii=False, indent=1)
 
     def _find_emote_in_raw(self, event: AstrMessageEvent):
-        """从原始 OneBot 段里找 face(黄脸) 和 mface(超级表情)。返回 (face_id, mface_data)"""
+        """从原始 OneBot 段里找 face(黄脸) 和 mface(超级表情)。返回 (face_id, mface_data)
+"""
         face_id, mface_data = None, None
         try:
             raw = getattr(event.message_obj, "raw_message", None)
@@ -1912,12 +1952,12 @@ class DafeiyuCoreMixin:
     async def _get_quoted_segments(self, event: AstrMessageEvent) -> list:
         """取被引用消息的原始 OneBot 段（Reply.chain 有就用，没有调 get_msg）。
 
-        返回形如 [{"type": "face"/"mface"/"image", "data": {...}}] 的列表。
-        实测：aiocqhttp 适配器把引用消息解析成 Reply 时，chain 里常常只有一个
-        Plain（图片段被丢掉）、且 Reply.id 为空，于是 get_msg 从来没被调用过，
-        表现为"引用一张图让我收，我答这条消息里没有图片"。所以这里补一条
-        从 raw_message 的 reply 段取 id 的兜底。
-        """
+    返回形如 [{"type": "face"/"mface"/"image", "data": {...}}] 的列表。
+    Plain（图片段被丢掉）、且 Reply.id 为空，于是 get_msg 从来没被调用过，
+    表现为"引用一张图让我收，我答这条消息里没有图片"。所以这里补一条
+    从 raw_message 的 reply 段取 id 的兜底。
+
+"""
         try:
             for seg in (event.message_obj.message or []):
                 if type(seg).__name__ != "Reply":
@@ -1953,7 +1993,8 @@ class DafeiyuCoreMixin:
 
     @staticmethod
     def _reply_id_from_raw(event: AstrMessageEvent):
-        """从原始 OneBot 消息段里取 reply 段的 id（Reply.id 为空时的兜底）。"""
+        """从原始 OneBot 消息段里取 reply 段的 id（Reply.id 为空时的兜底）。
+"""
         try:
             raw = getattr(event.message_obj, "raw_message", None)
             segs = raw.get("message") if isinstance(raw, dict) else getattr(raw, "message", None)
@@ -2102,9 +2143,10 @@ class DafeiyuCoreMixin:
     async def add_sticker(self, event: AstrMessageEvent, tag: str):
         """把当前这条消息里的表情收进自己的图库。支持普通图片、QQ黄脸、超级表情。tag 为情绪词标签。必须在表情同一条消息（或引用该表情）时调用。
 
-        Args:
-            tag (str): 给这张表情打的标签（情绪词，如 狗头、开心、无语）
-        """
+    Args:
+    tag (str): 给这张表情打的标签（情绪词，如 狗头、开心、无语）
+
+"""
         try:
             return await self._add_sticker_impl(event, tag)
         except Exception as e:
@@ -2112,7 +2154,8 @@ class DafeiyuCoreMixin:
 
     @filter.command("收表情包", alias={"收藏表情包"})
     async def shoubqb(self, event: AstrMessageEvent, tag: str = "收藏"):
-        """把表情收进大肥鱼图库。用法：表情+本命令同条消息，或引用一个表情发本命令。如：/收表情包 狗头"""
+        """把表情收进大肥鱼图库。用法：表情+本命令同条消息，或引用一个表情发本命令。如：/收表情包 狗头
+"""
         try:
             result = await self._add_sticker_impl(event, tag)
             yield event.plain_result(f"🐟 {result}")
@@ -2125,7 +2168,8 @@ class DafeiyuCoreMixin:
     SELF_PLUGIN = "astrbot_plugin_dafeiyu"
 
     def _pm(self):
-        """拿到 AstrBot 的 PluginManager"""
+        """拿到 AstrBot 的 PluginManager
+"""
         return getattr(self.context, "_star_manager", None)
 
     def _market_cache_path(self) -> str:
@@ -2133,7 +2177,8 @@ class DafeiyuCoreMixin:
 
     @staticmethod
     def _norm_market_items(raw) -> list:
-        """把市场数据统一成字典列表（兼容新版 dict 格式和旧版 list 格式）"""
+        """把市场数据统一成字典列表（兼容新版 dict 格式和旧版 list 格式）
+"""
         if isinstance(raw, dict):
             if isinstance(raw.get("data"), (dict, list)):
                 return DafeiyuCoreMixin._norm_market_items(raw["data"])
@@ -2160,7 +2205,8 @@ class DafeiyuCoreMixin:
         return out
 
     async def _get_market(self) -> list:
-        """拉取插件市场列表：内存缓存10分钟 → 远程API → 本地文件缓存"""
+        """拉取插件市场列表：内存缓存10分钟 → 远程API → 本地文件缓存
+"""
         ts, cached = self._market_mem
         if cached and time.time() - ts < 600:
             return cached
@@ -2226,7 +2272,8 @@ class DafeiyuCoreMixin:
 
     @staticmethod
     def _compat_block_reason(compat: str) -> str | None:
-        """插件声明的 AstrBot 版本要求高于当前框架时返回原因，否则 None"""
+        """插件声明的 AstrBot 版本要求高于当前框架时返回原因，否则 None
+"""
         import re
         compat = (compat or "").strip()
         if not compat:
@@ -2244,7 +2291,8 @@ class DafeiyuCoreMixin:
         return None
 
     def _find_installed(self, keyword: str):
-        """按 插件名/目录名/显示名 模糊定位一个已安装插件"""
+        """按 插件名/目录名/显示名 模糊定位一个已安装插件
+"""
         kw = (keyword or "").strip().lower()
         if not kw:
             return None
@@ -2343,9 +2391,10 @@ class DafeiyuCoreMixin:
     async def search_plugins(self, event: AstrMessageEvent, keyword: str):
         """搜索AstrBot官方插件市场，看看有什么现成插件可以装。返回插件ID、功能简介和版本。
 
-        Args:
-            keyword (str): 搜索关键词，比如 表情包、签到、点歌
-        """
+    Args:
+    keyword (str): 搜索关键词，比如 表情包、签到、点歌
+
+"""
         try:
             matches = await self._search_market_items(keyword)
             if not matches:
@@ -2358,7 +2407,8 @@ class DafeiyuCoreMixin:
 
     @filter.llm_tool("list_installed_plugins")
     async def list_installed_plugins(self, event: AstrMessageEvent):
-        """查看机器人当前装了哪些插件以及启用状态，无参数。"""
+        """查看机器人当前装了哪些插件以及启用状态，无参数。
+"""
         try:
             return self._list_installed_impl()
         except Exception as e:
@@ -2366,7 +2416,8 @@ class DafeiyuCoreMixin:
 
     @filter.command("插件市场", alias={"搜插件", "pluginmarket"})
     async def chajianshichang(self, event: AstrMessageEvent, keyword: str = ""):
-        """搜索AstrBot官方插件市场。用法：/插件市场 关键词"""
+        """搜索AstrBot官方插件市场。用法：/插件市场 关键词
+"""
         try:
             matches = await self._search_market_items(keyword)
             if not matches:
@@ -2380,7 +2431,8 @@ class DafeiyuCoreMixin:
 
     @filter.command("装插件", alias={"installplugin"})
     async def zhuangchajian(self, event: AstrMessageEvent, *, target: str = ""):
-        """鑫鑫专用：安装插件。用法：/装插件 插件ID或名字或GitHub链接"""
+        """鑫鑫专用：安装插件。用法：/装插件 插件ID或名字或GitHub链接
+"""
         if not self._check_owner(event):
             yield event.plain_result(self._deny())
             return
@@ -2393,7 +2445,8 @@ class DafeiyuCoreMixin:
 
     @filter.command("卸插件", alias={"xiechajian"})
     async def xiechajian(self, event: AstrMessageEvent, *, name: str = ""):
-        """鑫鑫专用：卸载插件。用法：/卸插件 插件ID"""
+        """鑫鑫专用：卸载插件。用法：/卸插件 插件ID
+"""
         if not self._check_owner(event):
             yield event.plain_result(self._deny())
             return
@@ -2402,12 +2455,14 @@ class DafeiyuCoreMixin:
 
     @filter.command("已装插件", alias={"yizhuangchajian"})
     async def yizhuangchajian(self, event: AstrMessageEvent):
-        """查看已安装的插件列表。用法：/已装插件"""
+        """查看已安装的插件列表。用法：/已装插件
+"""
         yield event.plain_result("🐟 已装插件：\n" + self._list_installed_impl())
 
     @filter.command("更新插件")
     async def gengxinchajian(self, event: AstrMessageEvent, *, name: str = ""):
-        """鑫鑫专用：更新一个插件到最新版。用法：/更新插件 插件ID"""
+        """鑫鑫专用：更新一个插件到最新版。用法：/更新插件 插件ID
+"""
         if not self._check_owner(event):
             yield event.plain_result(self._deny())
             return

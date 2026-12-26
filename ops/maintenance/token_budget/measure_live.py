@@ -1,18 +1,13 @@
 # -*- coding: utf-8 -*-
-"""实测单轮 Token 构成（清理后对照用）。
+"""用法：
+    python measure_live.py # 分析当前会话历史（data_v4.db）
+    python measure_live.py --log # 抓 astrbot.log 里最近的 [diag] 逐轮统计
+    python measure_live.py --both
+    python measure_live.py --log -n 12
 
-用法：
-  python measure_live.py             # 分析当前会话历史（data_v4.db）
-  python measure_live.py --log       # 抓 astrbot.log 里最近的 [diag] 逐轮统计
-  python measure_live.py --both
-  python measure_live.py --log -n 12
-
-估算口径（2026-11-16 修正）：
-  旧版对所有"工具 schema"统一按 0.28 token/字符，而工具 schema 实际是
-  「英文 JSON 结构 + 中文 description」的混合体，中文部分密度接近 0.75。
-  结果是工具被严重低估——这正是「1,700 字符差只换来 0.55% token 差」那个
-  假象的根因。现在改为按 [diag]/[toolrag] 里新报的中文类字符数分算：
-      中文类字符(汉字+中文标点+全角) × CN_CHAR  +  其余 × EN_CHAR
+    「英文 JSON 结构 + 中文 description」的混合体，中文部分密度接近 0.75。
+    结果是工具被严重低估——这正是「1,700 字符差只换来 0.55% token 差」那个
+    中文类字符(汉字+中文标点+全角) × CN_CHAR + 其余 × EN_CHAR
 """
 from __future__ import annotations
 
@@ -55,7 +50,8 @@ def parse_blocks(s):
 
 
 def plain_text(msg) -> str:
-    """一条消息里所有 text 块拼起来；think 块单独标注出来。"""
+    """一条消息里所有 text 块拼起来；think 块单独标注出来。
+"""
     blocks = parse_blocks(msg.get("content"))
     if not isinstance(blocks, list):
         return str(msg.get("content") or "")
@@ -123,7 +119,6 @@ DIAG_RE = re.compile(
     r"(?: tool_cn=(?P<tcn>\d+))?"
 )
 
-# [diag] 打在 Tool RAG 裁剪之前，它报的 tool_n/tool_chars 是「裁剪前」全量。
 # 真正下发给模型的是 [toolrag] 这一行里的数字，必须用它覆盖。
 TOOLRAG_RE = re.compile(
     r"\[toolrag\] 动态裁剪 \d+→(?P<tn>\d+)，schema \d+→(?P<tc>\d+)"
@@ -131,21 +126,18 @@ TOOLRAG_RE = re.compile(
 )
 LINE_TS_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]")
 
-# 系数（2026-11-16 用真实 usage 反推，不是拍的）：
-#   08:09 full  轮：中文类 4,947 / 非中文 7,013 → 实测 8,149 token
-#   08:25 light 轮：中文类 4,030 / 非中文 4,231 → 实测 6,061 token
 # 联立解得 α≈1.10、β≈0.39，回代两轮误差均 < 1%。
 # 旧的 0.75/0.28 是「凭经验拍的」，对含中文标点与 JSON 符号的文本严重低估。
 CN_CHAR = 1.10
 EN_CHAR = 0.39
 
-# skills_like 实测：同一批工具下，light schema 约为 full 的 41.4%
 # （19 个工具 8,714 → 3,605 字符）。用它可以先做一次「若切换会是多少」的预告。
 LIGHT_RATIO = 0.414
 
 
 def est(chars: int, cn: int) -> int:
-    """字符数 + 其中中文类字符数 → token 估算。"""
+    """字符数 + 其中中文类字符数 → token 估算。
+"""
     chars = int(chars or 0)
     cn = int(cn or 0)
     if cn > chars:
@@ -156,7 +148,8 @@ def est(chars: int, cn: int) -> int:
 
 
 def _secs(ts: str) -> int:
-    """把 "2026-11-15 22:14:07" 变成秒数，用于把 diag 和 toolrag 配对。"""
+    """把 "2026-11-15 22:14:07" 变成秒数，用于把 diag 和 toolrag 配对。
+"""
     import datetime
     try:
         return int(datetime.datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").timestamp())

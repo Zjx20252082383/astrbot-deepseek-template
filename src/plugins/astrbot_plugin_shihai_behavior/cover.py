@@ -1,4 +1,5 @@
-"""AstrBot front end for the RVC AI-cover service."""
+"""AstrBot front end for the RVC AI-cover service.
+"""
 
 from __future__ import annotations
 
@@ -40,13 +41,15 @@ INVALID_FILENAME_CHARS = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')
 
 
 def _safe_filename_part(value: str, fallback: str) -> str:
-    """Return a platform-safe value for one part of an attachment filename."""
+    """Return a platform-safe value for one part of an attachment filename.
+"""
     cleaned = INVALID_FILENAME_CHARS.sub("_", str(value or "")).strip(" .")
     return cleaned or fallback
 
 
 def _cover_filename(model: str, original_name: str) -> str:
-    """Build an MP3 attachment name from the role and source filename."""
+    """Build an MP3 attachment name from the role and source filename.
+"""
     source_name = str(original_name or "").replace("\\", "/").rsplit("/", 1)[-1]
     source_stem = Path(source_name).stem
     role = _safe_filename_part(model, "未知角色")
@@ -55,7 +58,8 @@ def _cover_filename(model: str, original_name: str) -> str:
 
 
 class OriginalFormatRecord(Record):
-    """A Record that preserves the source audio instead of converting it to WAV."""
+    """A Record that preserves the source audio instead of converting it to WAV.
+"""
 
     @staticmethod
     def fromFileSystem(path: str | Path, **kwargs) -> OriginalFormatRecord:
@@ -77,7 +81,8 @@ class OriginalFormatRecord(Record):
 
 
 class CoverMixin:
-    """RVC 翻唱模块（原 astrbot_plugin_ai_cover 整体迁入，无 @register）。"""
+    """RVC 翻唱模块（原 astrbot_plugin_ai_cover 整体迁入，无 @register）。
+"""
 
     def setup_cover(self, config):
         self.config = config
@@ -93,7 +98,7 @@ class CoverMixin:
         self.download_dir.mkdir(parents=True, exist_ok=True)
         # 最近收到的音频（时间戳, 路径, 文件名）：支持"先发音频再说翻唱"的跨消息记忆
         self._recent_audio: list[tuple[float, str, str]] = []
-        # 后台翻唱作业：任务句柄留强引用，避免被 GC 回收；同时给台账里上一轮
+
         # 没跑完的作业收尾——进程重启后它们已经没有归宿，不能一直装成"进行中"。
         self._cover_tasks: set[asyncio.Task] = set()
         stale = cover_jobs.mark_interrupted()
@@ -146,14 +151,16 @@ class CoverMixin:
         return await self._service_json(path)
 
     async def page_cache_status(self):
-        """Expose service cache entries to the plugin management page."""
+        """Expose service cache entries to the plugin management page.
+"""
         try:
             return await self._service_json("/cache")
         except Exception as error:  # noqa: BLE001 - Web API boundary
             return {"status": "error", "message": str(error)}, 502
 
     async def page_clear_cache(self):
-        """Clear the service-side cache from the plugin management page."""
+        """Clear the service-side cache from the plugin management page.
+"""
         try:
             payload = await self._service_json("/cache", "DELETE")
             return {
@@ -164,7 +171,8 @@ class CoverMixin:
             return {"status": "error", "message": str(error)}, 502
 
     async def page_delete_cache(self):
-        """Delete selected service-side cache entries from the management page."""
+        """Delete selected service-side cache entries from the management page.
+"""
         try:
             body = await web_request.json(default={})
             ids = body.get("ids") if isinstance(body, dict) else None
@@ -210,7 +218,7 @@ class CoverMixin:
                 path = await component.get_file()
                 if path:
                     return path, component.name or Path(path).name
-        # 回退：用户可能先单独发了音频、再发"翻唱"，取最近 1 小时内的音频
+
         now = time.time()
         for ts, path, name in reversed(self._recent_audio):
             if now - ts <= 3600 and Path(path).exists():
@@ -219,7 +227,8 @@ class CoverMixin:
 
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def remember_audio(self, event: AstrMessageEvent):
-        """记录所有消息里的音频组件，供后续"翻唱"跨消息取用。"""
+        """记录所有消息里的音频组件，供后续"翻唱"跨消息取用。
+"""
         try:
             for component in event.get_messages():
                 if isinstance(component, Record):
@@ -256,7 +265,8 @@ class CoverMixin:
                 continue
 
     def _configured_gain(self, key: str, default: float) -> float:
-        """Read a gain safely so configs created before v1.1 still work."""
+        """Read a gain safely so configs created before v1.1 still work.
+"""
         try:
             gain = float(self.config.get(key, default))
         except (TypeError, ValueError):
@@ -264,7 +274,8 @@ class CoverMixin:
         return gain if math.isfinite(gain) and 0.0 <= gain <= MAX_GAIN else default
 
     def _configured_model(self) -> str:
-        """Return a non-empty default model for commands that omit it."""
+        """Return a non-empty default model for commands that omit it.
+"""
         configured = self.config.get("default_model", DEFAULT_MODEL)
         model = str(configured or "").strip()
         return model or DEFAULT_MODEL
@@ -382,7 +393,8 @@ class CoverMixin:
 
     @filter.command("翻唱模型")
     async def cover_models(self, event: AstrMessageEvent):
-        """列出当前 RVC 服务可用的翻唱模型。"""
+        """列出当前 RVC 服务可用的翻唱模型。
+"""
         try:
             payload = await self._get_json("/models")
             rows = payload.get("models", [])
@@ -414,7 +426,8 @@ class CoverMixin:
         speed: float,
         force_file: bool,
     ):
-        """Run one cover job and optionally force MP3 file delivery."""
+        """Run one cover job and optionally force MP3 file delivery.
+"""
         model = model.strip() or self._configured_model()
         if not -24 <= vocal_transpose <= 24:
             yield event.plain_result("人声变调必须在 -24 到 24 之间。")
@@ -455,8 +468,8 @@ class CoverMixin:
         yield event.plain_result(self._cover_kickoff(title))
 
     # ─── 本地曲库（自己丢进来的原曲/伴奏）─────────────────
-    #
-    # 2026-12-03 鑫鑫问"能唱的歌太少"。在线只有网易云 + QQ 两家的版权池，
+
+
     # VIP 锁和抖音热歌经常两边都拿不到；他把文件丢进下面这个目录就一定能唱，
     # 也绕开版权问题。文件名包含歌名即可，如「晴天 周杰伦.mp3」。
     LIBRARY_SUBDIR = ("shihai", "cover_library")
@@ -470,10 +483,11 @@ class CoverMixin:
             return None
 
     def _local_song(self, song_name: str):
-        """在本地曲库里按文件名找歌，返回 (路径, 文件名) 或 None。"""
-        root = self._local_library_root()
-        if root is None or not root.is_dir():
-            return None
+        """downloads 缓存——两份清单各看一处，于是"缓存里明明有《晴天》，唱的时候又
+    找不到音源"。现在两处都扫，并按文件名做双向子串匹配
+    （「小美满」能命中「小美满 周深」，反过来也行）。
+
+"""
         key = re.sub(r"\s+", "", str(song_name or "")).lower()
         for ext in self._AUDIO_EXT:  # 用户可能连后缀一起丢过来
             if key.endswith(ext):
@@ -482,25 +496,40 @@ class CoverMixin:
         if not key:
             return None
         head = key.split("-")[0]
-        hit = None
+        roots = [self._local_library_root()]
         try:
-            for p in root.rglob("*"):
-                if not p.is_file() or p.suffix.lower() not in self._AUDIO_EXT:
-                    continue
-                stem = re.sub(r"\s+", "", p.stem).lower()
-                if key in stem or (head and head in stem):
-                    if hit is None or len(p.name) < len(hit.name):
+            from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+            roots.append(Path(str(get_astrbot_plugin_data_path()))
+                         / "astrbot_plugin_ai_cover" / "downloads")
+        except Exception:  # noqa: BLE001
+            pass
+        hit = None
+        for root in roots:
+            if root is None or not Path(root).is_dir():
+                continue
+            try:
+                for p in Path(root).rglob("*"):
+                    if not p.is_file() or p.suffix.lower() not in self._AUDIO_EXT:
+                        continue
+                    stem = re.sub(r"\s+", "", p.stem).lower()
+                    # 下载来的文件名尾部带资源 id（_2668397359 / _00256shB4BZSui），
+                    # 匹配前先剥掉，否则「晴天」永远撞不上「晴天 (原唱 周杰伦)_…」。
+                    stem = re.sub(r"_[0-9][0-9A-Za-z]{5,}$", "", stem)
+                    matched = (key in stem or (head and head in stem)
+                               or (stem and stem in key))
+                    if matched and (hit is None or len(p.name) < len(hit.name)):
                         hit = p
-        except OSError as e:  # noqa: BLE001
-            logger.warning(f"[ai_cover] 扫本地曲库失败: {e}")
-            return None
+            except OSError as e:  # noqa: BLE001
+                logger.warning(f"[ai_cover] 扫本地曲库失败: {e}")
+                continue
         if hit:
-            logger.info(f"[ai_cover] 本地曲库命中：{hit.name}")
+            logger.info(f"[ai_cover] 本地命中：{hit.name}")
             return str(hit), hit.name
         return None
 
     async def _netease_search(self, keyword: str) -> list[dict]:
-        """网易云歌曲搜索，返回全部候选（含 id/name/artists）。"""
+        """网易云歌曲搜索，返回全部候选（含 id/name/artists）。
+"""
         url = "https://music.163.com/api/search/get"
         headers = {
             "Referer": "https://music.163.com",
@@ -523,7 +552,8 @@ class CoverMixin:
         return songs[:5]
 
     async def _netease_download(self, song_id, song_name: str) -> tuple[str, str] | None:
-        """通过网易云外链下载歌曲，返回 (本地路径, 文件名)。无版权/试听片段返回 None。"""
+        """通过网易云外链下载歌曲，返回 (本地路径, 文件名)。无版权/试听片段返回 None。
+"""
         url = f"https://music.163.com/song/media/outer/url?id={song_id}.mp3"
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
@@ -557,13 +587,14 @@ class CoverMixin:
         return str(path), path.name
 
     # ─── QQ 音乐备源 ─────────────────────────────────────
-    #
+
     # 网易云对缺版权的歌（抖音热歌、周杰伦等）连音频文件都没有，酷狗/酷我的免费
     # 接口已死。qqmusic-api（含签名算法）可用：搜索全通，付费歌需要登录凭据，
     # 普通账号能下"可完整试听"的歌，绿针权限更大。凭据从插件配置 qqmusic_cookie 读。
 
     def _qq_credential(self):
-        """从配置的 QQ 音乐 cookie 构造凭据；未配置返回 None（匿名）。"""
+        """从配置的 QQ 音乐 cookie 构造凭据；未配置返回 None（匿名）。
+"""
         raw = str(self.config.get("qqmusic_cookie", "") or "").strip()
         if not raw:
             return None
@@ -593,7 +624,8 @@ class CoverMixin:
             return None
 
     async def _qq_search(self, keyword: str) -> list[dict]:
-        """QQ 音乐歌曲搜索，返回与网易云同形状的候选（{id,name,artists}），失败返回 None。"""
+        """QQ 音乐歌曲搜索，返回与网易云同形状的候选（{id,name,artists}），失败返回 None。
+"""
         try:
             from qqmusic_api import Client
         except ImportError as error:
@@ -615,7 +647,8 @@ class CoverMixin:
             return None
 
     async def _qq_download(self, song_mid, song_name: str) -> tuple[str, str] | None:
-        """通过 QQ 音乐获取播放链接并下载，返回 (本地路径, 文件名)；无权限返回 None。"""
+        """通过 QQ 音乐获取播放链接并下载，返回 (本地路径, 文件名)；无权限返回 None。
+"""
         try:
             from qqmusic_api import Client
             from qqmusic_api.modules.song import SongFileType, SongFileInfo
@@ -669,9 +702,8 @@ class CoverMixin:
     def _match_candidate(songs: list[dict], song_name: str) -> tuple[dict | None, str]:
         """从候选里选歌：优先"搜索词里的歌手名"命中的候选。
 
-        返回 (候选, 第一个像歌手名却没匹配上的词)。匹配不上时候选为 None，
-        由调用方决定回退到第一结果还是报无版权。
-        """
+    返回 (候选, 第一个像歌手名却没匹配上的词)。匹配不上时候选为 None，
+"""
         def _artists_of(s: dict) -> str:
             return "/".join(a.get("name", "") for a in (s.get("artists") or []))
 
@@ -691,10 +723,11 @@ class CoverMixin:
     async def cover_tune(self, event: AstrMessageEvent, key: str, value: str):
         """调整AI翻唱插件的参数（调参接口，改完立即生效并保存到配置）。可调参数：default_model(默认翻唱音色模型名)、index_rate(RVC特征索引占比,0~1)、vocal_gain(人声音量倍率,0~2)、instrumental_gain(伴奏音量倍率,0~2)、send_as_record(true=发语音/false=发MP3文件)、output_retention_hours(结果保留小时数,1~168)。鑫鑫说"唱歌声音大一点""换个默认音色""下次发文件别发语音"这类要求时用。
 
-        Args:
-            key (str): 参数名
-            value (str): 目标值（数字或 true/false）
-        """
+    Args:
+    key (str): 参数名
+    value (str): 目标值（数字或 true/false）
+
+"""
         key = str(key or "").strip()
         ranges = {"index_rate": (0.0, 1.0), "vocal_gain": (0.0, 2.0),
                   "instrumental_gain": (0.0, 2.0)}
@@ -731,10 +764,9 @@ class CoverMixin:
     async def _netease_take(self, songs, song_name, tries=3):
         """按匹配顺序挨个试前几首。
 
-        2026-12-03：QQ 源现在整片风控（"触发风控, 需登录或者安全验证"），实际只剩
-        网易云一家。原来只试第一首，它没版权就直接宣告没音源——现在往后多试两首，
-        同名不同版本/不同歌手的候选常有能下的。
-        """
+    同名不同版本/不同歌手的候选常有能下的。
+
+"""
         picked, missing_artist = self._match_candidate(songs, song_name)
         order = ([picked] if picked else []) + [s for s in songs if s is not picked]
         for cand in order[: max(1, int(tries))]:
@@ -746,14 +778,14 @@ class CoverMixin:
         return None, None, missing_artist
 
     # ─── 后台翻唱作业 ─────────────────────────────────────
-    #
-    # 翻唱要下载 + 人声分离 + RVC 转换，一次 3~5 分钟。原先整条链挂在一轮回复的
-    # 协程上：鑫鑫几十秒就来一条新消息，框架按设计取消上一轮，转换跑到一半就被
-    # 掐断，于是她只能嘴上说"我去翻"，成品永远发不出来。现在改成进程级独立任务：
-    # 工具一调就落台账、当场回一句"开唱了"，任务自己跑完、自己把成品发出去。
+
+    # 翻唱要下载 + 人声分离 + RVC 转换，一次 3~5 分钟，挂在回复里等不起。
+    # 所以整条链丢进后台作业：工具一调就落台账、当场回一句"开唱了"，
+    # 任务自己跑完、自己把成品发出去。
 
     def _cover_target(self, event: AstrMessageEvent) -> str:
-        """成品发回哪：优先这条消息来的会话，取不到退回主通道目标。"""
+        """成品发回哪：优先这条消息来的会话，取不到退回主通道目标。
+"""
         try:
             umo = str(getattr(event, "unified_msg_origin", "") or "").strip()
         except Exception:  # noqa: BLE001
@@ -761,7 +793,8 @@ class CoverMixin:
         return umo or str(getattr(self.sender, "target", "") or "")
 
     def _cover_async(self, coro) -> None:
-        """把协程挂成独立任务：调用方不等它，也不随这一轮被取消。"""
+        """把协程挂成独立任务：调用方不等它，也不随这一轮被取消。
+"""
         task = asyncio.create_task(coro)
         self._cover_tasks.add(task)
 
@@ -777,7 +810,8 @@ class CoverMixin:
         task.add_done_callback(_done)
 
     def _cover_busy(self, title: str) -> bool:
-        """同一首歌已经在做时不再开第二个作业。"""
+        """同一首歌已经在做时不再开第二个作业。
+"""
         key = re.sub(r"\s+", "", str(title or "")).lower()
         for running in cover_jobs.running_titles():
             if re.sub(r"\s+", "", running).lower() == key:
@@ -785,7 +819,8 @@ class CoverMixin:
         return False
 
     def _cover_kickoff(self, title: str) -> str:
-        """开唱时立刻回的那一句：说的是"我去做"，不是"做好了"。"""
+        """开唱时立刻回的那一句：说的是"我去做"，不是"做好了"。
+"""
         return (f"行，《{title}》我这就去弄，弄好直接发你，不用催。"
                 "已经开做，不要重复调用本工具。")
 
@@ -793,7 +828,8 @@ class CoverMixin:
                      speed: float, target: str, song_query: str = "",
                      audio_path: str = "", original_name: str = "",
                      source_label: str = "", force_file: bool = False) -> dict:
-        """登记一次翻唱作业并立刻开跑，不等结果。"""
+        """登记一次翻唱作业并立刻开跑，不等结果。
+"""
         job = cover_jobs.create(
             kind="song" if song_query else "audio",
             title=title, model=model, target=target,
@@ -807,7 +843,8 @@ class CoverMixin:
         return job
 
     async def _cover_job_run(self, job: dict, params: dict) -> None:
-        """作业本体：找源 → 转换 → 发送，全程自己收口，不依赖任何 event。"""
+        """作业本体：找源 → 转换 → 发送，全程自己收口，不依赖任何 event。
+"""
         job_id = str(job.get("id") or "")
         title = str(params["title"] or "这首歌")
         target = str(params["target"] or "")
@@ -856,8 +893,8 @@ class CoverMixin:
     async def _resolve_song_source(self, song_name: str):
         """按歌名找音源：网易云 → QQ 音乐 → 本地曲库。
 
-        返回 (音频路径, 原始文件名, 伴奏标注, 失败说明)；成功时失败说明为空。
-        """
+    返回 (音频路径, 原始文件名, 伴奏标注, 失败说明)；成功时失败说明为空。
+"""
         def _artists_of(item: dict) -> str:
             return "/".join(a.get("name", "") for a in (item.get("artists") or []))
 
@@ -914,7 +951,8 @@ class CoverMixin:
 
     async def _render_cover(self, audio_path: str, original_name: str, model: str,
                             vt: int, it: int, speed: float):
-        """清理旧产物 → 交给 RVC 服务 → 拿回成品。"""
+        """清理旧产物 → 交给 RVC 服务 → 拿回成品。
+"""
         await asyncio.to_thread(self._cleanup_outputs_sync)
         return await self._request_cover(
             audio_path, original_name, model, vt, it,
@@ -924,7 +962,8 @@ class CoverMixin:
 
     async def _cover_deliver(self, output: Path, filename: str, target: str,
                              caption: str, as_record: bool) -> bool:
-        """把成品投递出去：先发音频/文件，再补一句结果。"""
+        """把成品投递出去：先发音频/文件，再补一句结果。
+"""
         if as_record:
             chain = MessageChain(chain=[OriginalFormatRecord.fromFileSystem(output)])
         else:
@@ -944,7 +983,8 @@ class CoverMixin:
         return True
 
     async def _cover_say(self, target: str, text: str) -> bool:
-        """作业里的单句汇报：整条一次发出，不拆泡。"""
+        """作业里的单句汇报：整条一次发出，不拆泡。
+"""
         if not text:
             return False
         try:
@@ -964,15 +1004,16 @@ class CoverMixin:
         speed: str = "1",
     ):
         """按歌名搜索歌曲、自动下载并制作成 AI 翻唱语音（完整歌曲、带原曲伴奏）发给用户。当用户想听一首完整的、有伴奏的歌时调用——包括"翻唱一首XX"、"用你的声音唱XX"、"来一首XX"、"唱首XX"这类想听整首歌的请求（用户没说"清唱/哼两句"就优先用本工具）。
-        随口清唱几句请用 dafeiyu_sing；用户已经发来了音频文件时不要用本工具，改用 cover_audio。
-        重要：song_name 必须带上你知道的原唱歌手名；如果第一首因版权下载失败，换其他歌手的版本重试后，回复里必须明确告诉用户"原唱版曲库没版权，这次用的是XX版伴奏"。
-        Args:
-            song_name(string): 歌曲名，尽量写成"歌名 原唱歌手"，如"晴天 周杰伦"。带原唱歌手名能避免搜到翻唱/山寨版；不带时可能搜到别人的版本。
-            model(string): 音色模型名，如 大肥鱼（你自己的声音）、芙宁娜；留空使用默认音色（大肥鱼）。
-            vocal_transpose(string): 人声变调半音数（-24~24 的整数），不写为 0。
-            instrumental_transpose(string): 背景音乐变调半音数（-24~24 的整数），一般与人声相同。
-            speed(string): 变速倍率 0.5~2.0 的数字，1 为原速。
-        """
+    随口清唱几句请用 dafeiyu_sing；用户已经发来了音频文件时不要用本工具，改用 cover_audio。
+    重要：song_name 必须带上你知道的原唱歌手名；如果第一首因版权下载失败，换其他歌手的版本重试后，回复里必须明确告诉用户"原唱版曲库没版权，这次用的是XX版伴奏"。
+    Args:
+    song_name(string): 歌曲名，尽量写成"歌名 原唱歌手"，如"晴天 周杰伦"。带原唱歌手名能避免搜到翻唱/山寨版；不带时可能搜到别人的版本。
+    model(string): 音色模型名，如 大肥鱼（你自己的声音）、芙宁娜；留空使用默认音色（大肥鱼）。
+    vocal_transpose(string): 人声变调半音数（-24~24 的整数），不写为 0。
+    instrumental_transpose(string): 背景音乐变调半音数（-24~24 的整数），一般与人声相同。
+    speed(string): 变速倍率 0.5~2.0 的数字，1 为原速。
+
+"""
         try:
             vt = int(str(vocal_transpose).strip() or 0)
             it = int(str(instrumental_transpose).strip() or 0)
@@ -997,7 +1038,8 @@ class CoverMixin:
         return self._cover_kickoff(song_name)
 
     def _log_cover_action(self, text: str) -> None:
-        """把翻唱动作追加给识海核心（core 每 tick 消费成图谱 bot 节点）。"""
+        """把翻唱动作追加给识海核心（core 每 tick 消费成图谱 bot 节点）。
+"""
         try:
             from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
             p = os.path.join(str(get_astrbot_plugin_data_path()),
@@ -1020,16 +1062,16 @@ class CoverMixin:
         protect: str = "",
     ):
         """查看或调整自己的翻唱音质参数。鑫鑫反馈"声音沙哑/有毛刺/人声太小/伴奏太响/不像你的声音"时调用。
-        不带任何参数 = 只查看当前参数值；带参数 = 修改对应项（只改传入的项，其他项不动）。
-        修改成功后，主动用 cover_song_by_name 重翻同一首歌发给鑫鑫对比效果。
+    不带任何参数 = 只查看当前参数值；带参数 = 修改对应项（只改传入的项，其他项不动）。
 
-        Args:
-            vocal_gain(string): 人声音量 0~2（当前1.0），嫌人声小调大、嫌刺耳调小。不调整就留空。
-            instrumental_gain(string): 伴奏音量 0~2（当前1.0），嫌伴奏吵就调小。不调整就留空。
-            index_rate(string): 音色检索强度 0~1（当前0.75），毛刺/电流感多就调低（如0.6），不够像自己就调高。不调整就留空。
-            rms_mix_rate(string): 响度融合 0~1（当前0.25），值越大气口越平稳但声音越平。不调整就留空。
-            protect(string): 清辅音保护 0~0.5（当前0.25），齿音嘶哑就调大（如0.45），咬字含糊就调小。不调整就留空。
-        """
+    Args:
+    vocal_gain(string): 人声音量 0~2（当前1.0），嫌人声小调大、嫌刺耳调小。不调整就留空。
+    instrumental_gain(string): 伴奏音量 0~2（当前1.0），嫌伴奏吵就调小。不调整就留空。
+    index_rate(string): 音色检索强度 0~1（当前0.75），毛刺/电流感多就调低（如0.6），不够像自己就调高。不调整就留空。
+    rms_mix_rate(string): 响度融合 0~1（当前0.25），值越大气口越平稳但声音越平。不调整就留空。
+    protect(string): 清辅音保护 0~0.5（当前0.25），齿音嘶哑就调大（如0.45），咬字含糊就调小。不调整就留空。
+
+"""
         ranges = {
             "vocal_gain": (0.0, 2.0),
             "instrumental_gain": (0.0, 2.0),
@@ -1104,14 +1146,15 @@ class CoverMixin:
         speed: str = "1.0",
     ):
         """把鑫鑫发来的语音/歌曲文件制作成 AI 翻唱并发送。鑫鑫发完音频后说"翻唱"、"帮我翻唱这首歌"时调用。
-        鑫鑫还没发音频时不要调用本工具，先提醒鑫鑫把歌曲（MP3/语音）发过来。
+    鑫鑫还没发音频时不要调用本工具，先提醒鑫鑫把歌曲（MP3/语音）发过来。
 
-        Args:
-            model(string): 翻唱音色模型名，如 大肥鱼（你自己的声音）、芙宁娜；留空使用默认音色（大肥鱼）。
-            vocal_transpose(string): 人声变调半音数（-24~24 的整数），女转男建议 -12，男转女建议 +12，不写为 0。
-            instrumental_transpose(string): 背景音乐变调半音数（-24~24 的整数），一般与人声相同。
-            speed(string): 变速倍率 0.5~2.0 的数字，1 为原速。
-        """
+    Args:
+    model(string): 翻唱音色模型名，如 大肥鱼（你自己的声音）、芙宁娜；留空使用默认音色（大肥鱼）。
+    vocal_transpose(string): 人声变调半音数（-24~24 的整数），女转男建议 -12，男转女建议 +12，不写为 0。
+    instrumental_transpose(string): 背景音乐变调半音数（-24~24 的整数），一般与人声相同。
+    speed(string): 变速倍率 0.5~2.0 的数字，1 为原速。
+
+"""
         try:
             vt = int(str(vocal_transpose).strip() or 0)
             it = int(str(instrumental_transpose).strip() or 0)
@@ -1151,7 +1194,8 @@ class CoverMixin:
         instrumental_gain: float = -1.0,
         speed: float = 1.0,
     ):
-        """制作 AI 翻唱，省略模型时使用插件配置的默认模型。"""
+        """制作 AI 翻唱，省略模型时使用插件配置的默认模型。
+"""
         async for result in self._run_cover(
             event,
             model,
@@ -1175,7 +1219,8 @@ class CoverMixin:
         instrumental_gain: float = -1.0,
         speed: float = 1.0,
     ):
-        """制作 AI 翻唱并始终发送 MP3 文件。"""
+        """制作 AI 翻唱并始终发送 MP3 文件。
+"""
         async for result in self._run_cover(
             event,
             model,
@@ -1190,7 +1235,8 @@ class CoverMixin:
 
     @filter.command("翻唱状态")
     async def cover_status(self, event: AstrMessageEvent):
-        """检查 RVC 服务状态。"""
+        """检查 RVC 服务状态。
+"""
         try:
             payload = await self._get_json("/health")
             state = "正在处理任务" if payload.get("busy") else "空闲"

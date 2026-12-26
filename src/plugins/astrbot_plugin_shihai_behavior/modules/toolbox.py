@@ -2,10 +2,10 @@
 
 双通道设计：
 1. LLM 工具通道（主路径）：把改昵称、改签名、发说说、点赞/评论/回复/删除说说、名片赞做成
-   function calling 工具，由模型用大白话触发，返回的是「人格化提示语」而不是
-   固定模板，因此对话里没有人机感。
+    function calling 工具，由模型用大白话触发，返回的是「人格化提示语」而不是
+    固定模板，因此对话里没有人机感。
 2. 斜杠指令通道（兜底）：/改头像 /改昵称 /改签名 /名片赞 /发说说 /说说列表
-   /赞说说 /评说说 /回复评论 /删说说，方便手动操作。
+    /赞说说 /评说说 /回复评论 /删说说，方便手动操作。
 
 空间接口部分参考了 Zhalslar/astrbot_plugin_qzone 的实现：
 - Cookie 上下文缓存（uin / skey / p_skey），按 TTL 自动刷新
@@ -92,9 +92,10 @@ class _SelfBotEvent:
     """主动发说说时的最小 event 替身。
 
     _post_feed -> _get_session -> _call 链路只用到
-    event.bot / event.get_self_id() / event.unified_msg_origin 三样东西，
+    event.bot / event.get_self_id / event.unified_msg_origin 三样东西，
     这里用鸭子类型补齐，避免为定时任务伪造完整 AstrMessageEvent。
-    """
+
+"""
 
     unified_msg_origin = ""
 
@@ -120,7 +121,8 @@ HELP_TEXT = """QQ 工具箱指令（也可以直接用大白话跟她说，不�
 
 
 def hash33(seed: str) -> int:
-    """QQ 空间 g_tk 计算。"""
+    """QQ 空间 g_tk 计算。
+"""
     value = 5381
     for char in seed:
         value += (value << 5) + ord(char)
@@ -128,7 +130,8 @@ def hash33(seed: str) -> int:
 
 
 def parse_cookies(raw: Any) -> dict[str, str]:
-    """把字符串 / 列表 / 字典形态的 Cookie 统一成字典。"""
+    """把字符串 / 列表 / 字典形态的 Cookie 统一成字典。
+"""
     jar: dict[str, str] = {}
     if not raw:
         return jar
@@ -153,7 +156,8 @@ def parse_cookies(raw: Any) -> dict[str, str]:
 
 
 def extract_cookies(resp: Any) -> str:
-    """从 get_cookies / get_credentials 的返回中取出 Cookie 字符串。"""
+    """从 get_cookies / get_credentials 的返回中取出 Cookie 字符串。
+"""
     if not isinstance(resp, dict):
         return ""
     data = resp.get("data", resp)
@@ -176,7 +180,8 @@ def extract_cookies(resp: Any) -> str:
 
 
 def parse_json(text: str) -> dict:
-    """解析 JSONP / 非标准 JSON 响应。"""
+    """解析 JSONP / 非标准 JSON 响应。
+"""
     text = (text or "").strip()
     if not text:
         raise RuntimeError("空间接口返回内容为空")
@@ -202,12 +207,14 @@ def parse_json(text: str) -> dict:
 
 
 def split_sources(raw: str) -> list[str]:
-    """把逗号/空格/换行分隔的图片地址拆开。"""
+    """把逗号/空格/换行分隔的图片地址拆开。
+"""
     return [item for item in re.split(r"[\s,，;]+", raw or "") if item]
 
 
 def clean_text(value: Any, limit: int = 80) -> str:
-    """去掉空间正文里的 HTML / 表情标记，压成一行。"""
+    """去掉空间正文里的 HTML / 表情标记，压成一行。
+"""
     text = re.sub(r"<[^>]+>", "", str(value or ""))
     text = re.sub(r"\[em\].*?\[/em\]", "", text)
     text = re.sub(r"\{.*?\}", "", text)
@@ -217,7 +224,8 @@ def clean_text(value: Any, limit: int = 80) -> str:
 
 @dataclass
 class QZoneSession:
-    """一次空间请求所需的登录上下文。"""
+    """一次空间请求所需的登录上下文。
+"""
 
     uin: str
     skey: str = ""
@@ -291,7 +299,8 @@ class ToolboxMixin(SuiteBase):
         return self.cfg("toolbox", key, default)
 
     def _search_intent(self, query: str) -> bool:
-        """这一句是不是在要求查资料。空 query 一律算否。"""
+        """这一句是不是在要求查资料。空 query 一律算否。
+"""
         try:
             return bool(self._SEARCH_INTENT.search(str(query or "")))
         except Exception:  # noqa: BLE001
@@ -300,8 +309,9 @@ class ToolboxMixin(SuiteBase):
     def _emit_probe(self, req, ts, tools, now_chars: int) -> None:
         """打一条 [cache-probe]，并给每个新 sysh 落一份 system 全文。
 
-        两条路径共用；只读，只在变化时写盘。
-        """
+    两条路径共用；只读，只在变化时写盘。
+
+"""
         try:
             import hashlib as _hl
             _sys_now = str(getattr(req, "system_prompt", "") or "")
@@ -342,15 +352,15 @@ class ToolboxMixin(SuiteBase):
     def _toolrag_mode(self) -> str:
         """读 toolrag_mode，并且**不允许静默读到空值**。
 
-        为什么单独包一层：2026-11-20 核实发现 data\\cmd_config.json 里根本没有
-        toolbox 段（读到 null），真实配置在
-        data\\config\\astrbot_plugin_shihai_behavior_config.json 的 toolbox 段。
-        这和 §11.13 的"端口双轨"是同一种病——两处配置各写一半，读的那一处是空的，
-        却因为 default 兜底而毫无声音，事后只能靠日志反推。所以这里：
-          · 读到合法值就照用；
-          · 读到空/缺失/非法 → 打 warning 并按 active 跑（绝不能悄悄退回 shadow，
-            那会让动态检索整套失效，还会让所有成本推算建立在错误前提上）。
-        """
+    toolbox 段（读到 null），真实配置在
+    data\\config\\astrbot_plugin_shihai_behavior_config.json 的 toolbox 段。
+    这和 的"端口双轨"是同一种病——两处配置各写一半，读的那一处是空的，
+    却因为 default 兜底而毫无声音，事后只能靠日志反推。所以这里：
+    · 读到合法值就照用；
+    · 读到空/缺失/非法 → 打 warning 并按 active 跑（绝不能悄悄退回 shadow，
+    那会让动态检索整套失效，还会让所有成本推算建立在错误前提上）。
+
+"""
         raw = self._toolbox_cfg("toolrag_mode", None)
         if isinstance(raw, str) and raw.strip().lower() in ("shadow", "active", "off", "pinned"):
             return raw.strip().lower()
@@ -361,7 +371,8 @@ class ToolboxMixin(SuiteBase):
         return "active"
 
     def _bailian_source(self) -> tuple[str, str]:
-        """从主配置读百炼 (api_base, key)；失败返回空串。"""
+        """从主配置读百炼 (api_base, key)；失败返回空串。
+"""
         try:
             from astrbot.core.platform.astr_message_event import AstrMessageEvent  # noqa: F401
             from astrbot.api.star import StarTools
@@ -401,7 +412,8 @@ class ToolboxMixin(SuiteBase):
         return self._tool_retriever
 
     async def _toolbox_terminate(self):
-        """插件卸载时释放 HTTP 连接池。"""
+        """插件卸载时释放 HTTP 连接池。
+"""
         if self._toolbox_http is not None and not self._toolbox_http.closed:
             await self._toolbox_http.close()
         self._toolbox_http = None
@@ -425,7 +437,7 @@ class ToolboxMixin(SuiteBase):
         history = self._toolbox_load()
         history.append(entry)
         self._toolbox_save(history)
-        # §7.5 bot 侧时序锚：自我表露类动作写入行动日志，
+        # bot 侧时序锚：自我表露类动作写入行动日志，
         # 核心消费成记忆（"我想"和"它做了"在记忆里接上）
         text = {
             "signature": f"我把个性签名改成了「{entry.get('signature', '')}」",
@@ -436,7 +448,8 @@ class ToolboxMixin(SuiteBase):
             self._append_action_log(text)
 
     def _append_action_log(self, text: str) -> None:
-        """把一条行动记录追加给识海核心（core 每 tick 消费成图谱 bot 节点）。"""
+        """把一条行动记录追加给识海核心（core 每 tick 消费成图谱 bot 节点）。
+"""
         try:
             from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
             p = os.path.join(str(get_astrbot_plugin_data_path()),
@@ -459,7 +472,8 @@ class ToolboxMixin(SuiteBase):
         return total
 
     def _cooldown_remaining(self) -> int:
-        """距下一次允许写操作还剩几秒。"""
+        """距下一次允许写操作还剩几秒。
+"""
         gap = to_int(self._toolbox_cfg("cooldown_seconds", 15), 15)
         if gap <= 0:
             return 0
@@ -469,7 +483,8 @@ class ToolboxMixin(SuiteBase):
         return max(1, int(gap - elapsed) + 1)
 
     def _limit(self, kind: str) -> str | None:
-        """冷却 + 每日上限，返回 None 表示可以操作。"""
+        """冷却 + 每日上限，返回 None 表示可以操作。
+"""
         gap = self._cooldown_remaining()
         if gap > 0:
             return f"刚操作过，{gap} 秒后再试（防空间风控）。"
@@ -481,7 +496,8 @@ class ToolboxMixin(SuiteBase):
         return None
 
     def _mark_write(self, event: AstrMessageEvent, kind: str) -> None:
-        """记一次写操作：触发全局冷却，并计入当天次数。"""
+        """记一次写操作：触发全局冷却，并计入当天次数。
+"""
         self._toolbox_last_write = time.monotonic()
         self._toolbox_record(
             {
@@ -572,7 +588,7 @@ class ToolboxMixin(SuiteBase):
                     value = getattr(comp, attr, None)
                     if isinstance(value, str) and value.strip():
                         return value.strip()
-        # 当前消息没图：回退到这个人最近 2 分钟发的图（QQ 常把图和文字拆成两条消息）
+
         cached = self._recent_images.get(str(event.get_sender_id() or ""))
         if cached and time.monotonic() - cached[1] <= 120:
             return cached[0]
@@ -760,7 +776,8 @@ class ToolboxMixin(SuiteBase):
 
     @staticmethod
     def _safe_expired(text: str) -> bool:
-        """响应体里直接带登录失效码时提前判断，避免解析后再重试。"""
+        """响应体里直接带登录失效码时提前判断，避免解析后再重试。
+"""
         return bool(re.search(r'"(?:code|ret)"\s*:\s*-?3000', text))
 
     @staticmethod
@@ -790,7 +807,8 @@ class ToolboxMixin(SuiteBase):
     # ---------------- 空间接口 -----------------------------
 
     async def _upload_image(self, event: AstrMessageEvent, sess: QZoneSession, image: bytes) -> tuple[str, str]:
-        """上传单张图片，返回 (pic_bo, richval)。"""
+        """上传单张图片，返回 (pic_bo, richval)。
+"""
         payload = await self._request(
             event,
             sess,
@@ -1021,7 +1039,8 @@ class ToolboxMixin(SuiteBase):
         self._toolbox_last_list.pop(uin, None)
 
     async def _resolve_feed(self, event: AstrMessageEvent, sess: QZoneSession, target: str) -> str:
-        """把序号或 tid 换成 tid；空则取最新一条。"""
+        """把序号或 tid 换成 tid；空则取最新一条。
+"""
         target = (target or "").strip()
         if target and not target.isdigit():
             return target
@@ -1042,7 +1061,8 @@ class ToolboxMixin(SuiteBase):
     async def _resolve_comment(
         self, event: AstrMessageEvent, sess: QZoneSession, feed: str, comment: str
     ) -> tuple[str, dict]:
-        """按「说说序号 + 评论序号」找到目标评论。"""
+        """按「说说序号 + 评论序号」找到目标评论。
+"""
         items = await self._ensure_list(event, sess)
         if not items:
             raise RuntimeError("空间里还没有说说")
@@ -1198,7 +1218,7 @@ class ToolboxMixin(SuiteBase):
             return f"签名已经改成「{signature}」。用一句话跟鑫鑫说改好了就行。"
         return f"签名已经改成「{signature}」。可以顺嘴跟鑫鑫提一句你改了签名，一句话就够，也可以不提。"
 
-    # ---- 说说隐私闸（2026-12-11）--------------------------------------------
+
     # 空间说说默认 ugc_right=1（公开），好友都刷得到。鑫鑫的情绪、焦虑、家里
     # 的事、课表地点一旦被写进去就是全网可见，所以内容这一层必须先挡。
     FEED_HARD_WORDS = (
@@ -1211,9 +1231,7 @@ class ToolboxMixin(SuiteBase):
 
     def _feed_privacy_gate(self, content: str, by_self: bool) -> tuple[bool, str]:
         """说说出门前的隐私闸：返回 (能不能发, 原因/提示)。
-
-        只查"她自主发"的内容；鑫鑫自己让她代发的原话不拦（那是他自己的选择）。
-        """
+"""
         if not by_self:
             return True, ""
         body = str(content or "")
@@ -1228,7 +1246,8 @@ class ToolboxMixin(SuiteBase):
         return True, ""
 
     def _feed_gate_note(self, content: str, speaker: str, ok: bool, reason: str) -> None:
-        """隐私闸每次判定都留一行，别让"这次为什么没发"变成又一笔糊涂账。"""
+        """隐私闸每次判定都留一行，别让"这次为什么没发"变成又一笔糊涂账。
+"""
         try:
             from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
             d = os.path.join(str(get_astrbot_plugin_data_path()), "shihai")
@@ -1252,7 +1271,7 @@ class ToolboxMixin(SuiteBase):
     ) -> str:
         content = (content or "").strip()
         # 模型或她自己拼 content 时偶尔把推理尾巴带过来：
-        #   "…这运气没谁了。</think>醒了，梦没了…"
+        # "…这运气没谁了。</think>醒了，梦没了…"
         # 开标签通常已在生成侧被剥掉，只剩半截闭标签，所以两种形态都要清。
         content = re.sub(r"<think>[\s\S]*?</think>", "", content)
         content = re.sub(r"</?think>", " ", content)  # 换成空格，别把前后两句黏成一句
@@ -1317,13 +1336,13 @@ class ToolboxMixin(SuiteBase):
             }
         )
         logger.info(f"[qq_toolbox] 发说说成功：{content[:30]}（图 {len(images)} 张）")
-        # 入史：她得知道自己发过什么（原来只进反重复账本，不进上下文）。
+
         try:
             await self.feed_remember(content, by_self=(speaker == "self"))
         except Exception as e:  # noqa: BLE001 - 入史失败不影响已发出的说说
             logger.warning(f"[qq_toolbox] 说说入史失败: {type(e).__name__} {e}")
-        # 统一出口：说说这条外发以前两头都不记账（decisions 没有、audit 也没有），
-        # 12-09 那条"她自己主动发了条说说"在账上完全看不见。现在从这里记一笔。
+
+
         # audit=False 的调用（走涌现主循环的 _proactive_post）由 _finalize 统一记，
         # 否则同一条说说会写两遍。
         if audit:
@@ -1374,9 +1393,10 @@ class ToolboxMixin(SuiteBase):
                              material: list[str] | None = None) -> tuple[str, str]:
         """让模型写一条说说，返回 (正文, 错误提示)。
 
-        material：今天真实发生的事（来自识海图谱）。喂了素材也只许基于素材抒发，
-        没素材就只许写心情——绝不允许把"忘带伞、闹钟响"这类没发生过的事编进说说。
-        """
+    material：今天真实发生的事（来自识海图谱）。喂了素材也只许基于素材抒发，
+    没素材就只许写心情——绝不允许把"忘带伞、闹钟响"这类没发生过的事编进说说。
+
+"""
         prompt = str(self._toolbox_cfg("post_prompt") or "").strip() or DEFAULT_POST_PROMPT
         persona = ""
         try:
@@ -1428,8 +1448,8 @@ class ToolboxMixin(SuiteBase):
                 text = text[len(prefix):].strip()
         if not text:
             return "", "模型这次写空了，没发。"
-        # 输出长度埋点（2026-11-20）：关思考后正文塌短就是偷懒的证据，
-        # 账单上看不出来，只有长度分布能看出来。格式见 modules/provider_pick.py::log_len
+
+        # 账单上看不出来，只有长度分布能看出来。格式见 modules/provider_pick.py，log_len
         try:
             from .provider_pick import log_len as _log_len
             _log_len("post", text)
@@ -1481,7 +1501,8 @@ class ToolboxMixin(SuiteBase):
         return start <= now <= end
 
     async def _auto_post_loop(self) -> None:
-        """后台定时醒来：到点、有额度、看心情（概率），就自己写一条空间说说发出去。"""
+        """后台定时醒来：到点、有额度、看心情（概率），就自己写一条空间说说发出去。
+"""
         failures = 0
         while True:
             try:
@@ -1516,8 +1537,9 @@ class ToolboxMixin(SuiteBase):
     def _today_real_material(self) -> list[str]:
         """从识海图谱取今天的真实事件（鑫鑫聊过的事 + 她自己做过的事），作说说素材。
 
-        读的就是核心插件落盘的 shihai_graph.json——只读，不碰引擎内存。
-        """
+    读的就是核心插件落盘的 shihai_graph.json——只读，不碰引擎内存。
+
+"""
         try:
             from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
             p = os.path.join(str(get_astrbot_plugin_data_path()),
@@ -1547,11 +1569,8 @@ class ToolboxMixin(SuiteBase):
 
     async def _reality_check(self, event: AstrMessageEvent | None,
                              text: str, material: list[str]) -> bool:
-        """发出去之前先问一句"真有这事儿吗"：对照真实素材反证说说有没有编造具体事件。
-
-        她自己的原话是"在发出去之前先问我一句，真有这事儿吗？没有就别发"——
-        本方法就是那道闸。纯心情/感慨/对素材的感受放行，编造事件拦截。
-        """
+        """本方法就是那道闸。纯心情/感慨/对素材的感受放行，编造事件拦截。
+"""
         provider = self._llm_provider(event)
         if provider is None:
             logger.warning("[qq_toolbox] 反证自检没有可用模型，按不通过处理（fail-closed）")
@@ -1607,9 +1626,9 @@ class ToolboxMixin(SuiteBase):
     async def on_message_cache_image(self, event: AstrMessageEvent):
         """记下每个人最近发的一张图。
 
-        QQ 常把「图片」和「换头像/发说说」拆成两条消息，等指令那条进来时
-        它自己身上没图；这里提前缓存，_find_image 就能回退到上一张。
-        """
+    QQ 常把「图片」和「换头像/发说说」拆成两条消息，等指令那条进来时
+
+"""
         try:
             sender = str(event.get_sender_id() or "")
             if not sender:
@@ -1649,10 +1668,10 @@ class ToolboxMixin(SuiteBase):
     async def inject_douyin_caps(self, event: AstrMessageEvent, req: Any):
         """谈到抖音相关的事时，把她的抖音工具摊开说清楚。
 
-        工具其实是下发着的，但模型会拿自己上一句"我没有这个工具"当事实，
-        宁可顺着旧话往下演，也不去读 schema（实测她"翻了一遍"仍答没有）。
-        只在她确实可能用得上时才补这几行，平时不打扰。
-        """
+    工具其实是下发着的，但模型会拿自己上一句"我没有这个工具"当事实，
+    只在她确实可能用得上时才补这几行，平时不打扰。
+
+"""
         try:
             text = event.message_str or ""
             keys = ("抖音", "评论", "赞", "作品", "发视频", "发一条", "发个视频")
@@ -1681,19 +1700,20 @@ class ToolboxMixin(SuiteBase):
     async def inject_now(self, event: AstrMessageEvent, req: Any):
         """把当前时间写进系统提示尾部（约 30 字符），对所有会话生效。
 
-        uapi 的 misc.worldtime 已从 LLM 工具白名单摘掉（P0 瘦身，省 8,334 字符），
-        模型手上就没有真实时间了。日历时间本地就能拿到，没必要让模型调工具问一次；
-        贴在系统提示最末，前面保持不变，缓存前缀不受影响。
-        """
+    uapi 的 misc.worldtime 已从 LLM 工具白名单摘掉（P0 瘦身，省 8,334 字符），
+    模型手上就没有真实时间了。日历时间本地就能拿到，没必要让模型调工具问一次；
+    贴在系统提示最末，前面保持不变，缓存前缀不受影响。
+
+"""
         try:
             if getattr(req, "_now_injected", False):
                 return
             req._now_injected = True
             wd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[
                 datetime.now().weekday()]
-            # [static-prefix] 2026-11-21 改：不再拼 system。
+
             # 拼在 system 末尾，每过一分钟 system 就变，按 1024-token 块匹配的
-            # 前缀从第二块起全废（实测 sysh 变 → 命中 13%，sysh 同 → 78%）。
+
             # 改拼本轮 user 消息尾部，格式与 main.py 的 _TIME_INJECT_RE 对齐，
             # 下一轮清洗时整段剥掉，历史不累积。
             if "（现在是 " not in str(getattr(req, "prompt", "") or ""):
@@ -1702,11 +1722,11 @@ class ToolboxMixin(SuiteBase):
         except Exception:  # noqa: BLE001 - 时间注入失败不打断对话
             pass
 
-    # ------------------------------------------------------------------
+
     # 死工具下架名单：注册了但后端根本没有凭据、从来没跑通过的工具。
-    # 它们即便不进检索结果，schema 也按每轮一遍的价钱收（实测 uapi_misc_weather
+
     # 99.8% 出现在保留集、常驻 1,153 字符/轮，合计约 1,400 字符/轮是纯漏损）。
-    # 2026-11-20 核实：data/config/astrbot_plugin_shihai_tools_config.json 的
+
     # api_key 为空串（三个 uapi 工具全 401）；cmd_config 的 websearch_tavily_key 为 []。
     # 只要补了凭据，从这里删掉名字即可恢复，不必改插件代码。
     TOOL_DENY = frozenset((
@@ -1715,7 +1735,7 @@ class ToolboxMixin(SuiteBase):
         "uapi_misc_holiday-calendar",
         "web_search_tavily",
         "tavily_extract_web_page",
-        # ---- 2026-11-20 第二批：7 天真实调用 = 0 的重复/鸡肋工具 ----
+
         # 依据 tools/_tool_prunable.py（日志 `使用工具：` 全量统计，约 100 次真调用）。
         # 删掉整条不碰代码，只从下发里摘名，一处即可回滚。
         "clone_tts",              # 738，与 send_voice / dafeiyu_sing 重复
@@ -1737,10 +1757,10 @@ class ToolboxMixin(SuiteBase):
     # 其余下放指令通道（翻唱、日记、说说、/uapi…），schema 随之下架。
     # 名单来自 12 天 450 次真实调用统计 + 三条筛选（频次≥5、无兜底、隐私分级）。
     # 摘掉的那批里能力型失败 = 0 次（无兜底的都留着了），隐私型 5 次属有意收紧。
-    # ------------------------------------------------------------------
+
     CORE_TOOLS = frozenset((
         # 高频（12 天 ≥5 次）
-        # 2026-12-06：摘掉 get_hot_list / uapi_misc_hotboard / send_message_to_user
+
         # ——三者在当前注册表里都不存在（前两个是外部 MCP 未加载，最后一个从来没有过这个
         # 工具名，主动开口走行为层而非工具）。CORE 只在 shadow / off 模式生效，
         # 但挂着不存在的名字 = 换模式时模型以为自己有、调了才发现没有。
@@ -1754,9 +1774,9 @@ class ToolboxMixin(SuiteBase):
         "task_list", "task_confirm", "task_done", "task_ignore",
         "behavior_list", "behavior_tune",
         "poke",
-        # 2026-12-01：这里原来挂着 create_future_task / list_future_tasks /
+
         # delete_future_task / memory_remember / shihai_recall / shihai_get_state /
-        # shihai_inject_emotion 等一堆已经不存在的名字（定时任务改成 task_*、
+
         # 记忆写入是 remember_person、心境入口已并入别的工具）。这段只在
         # shadow / off 模式下生效，pinned 是当前模式，所以没直接坑到线上，
         # 但留着就是下次换模式时的雷。已按当前注册表改名。
@@ -1768,7 +1788,7 @@ class ToolboxMixin(SuiteBase):
         # 低频但属人设核心：记忆写入只在用户明说"记住"时才有指令兜底，
         # 模型自发记事的路径全靠这个工具，摘了等于让"记性"退化。
         "remember_person",
-        # 原话回查：摘要只留结论（"他很难过"），留不住措辞与语气（"我不是她"）。
+
         # 逐字原文归档在 transcript.db，这个工具是唯一的取回通道；摘掉之后
         # 她只能答"大概"，那是能力缺失，不是性格。成本约 600 字符。
         "recall_transcript",
@@ -1780,11 +1800,11 @@ class ToolboxMixin(SuiteBase):
         "commitment_list", "commitment_update", "commitment_delete",
     ))
 
-    # B 方案固定集（2026-11-21 鑫鑫定）：高频零跳，低频全走 call_tool。
+
     # 判据：抖音/唱歌/语音/贴纸是她表达性格的路，不该付多跳税；
     # 冷工具（梗图、贴纸库、调参、账本维护）多一跳无所谓。
     PINNED_TOOLS = frozenset((
-        # 2026-12-06：摘掉 send_message_to_user。当前注册表里没有这个名字（只有
+
         # send_group_msg / qq_relay_message），钉着它等于给模型一个调不通的出口。
         "send_group_msg", "list_my_groups",
         "recall_transcript", "remember_person", "remember_commitment",
@@ -1792,29 +1812,29 @@ class ToolboxMixin(SuiteBase):
         "post_douyin", "reply_douyin_comment", "read_douyin_comments",
         "check_likes", "douyin_search", "cover_song_by_name", "send_voice",
         "add_sticker", "send_sticker",
-        # 2026-12-01：这里原来挂着 create_future_task / memory_remember 两个名字，
-        # 但当前代码里根本没有这两个工具（定时任务改成了 task_* 一族，记忆写入
+
+
         # 是 remember_person / remember_commitment）。钉着不存在的名字 = 白占两个
-        # 槽，模型还以为自己有、调了才发现没有。改成现在真实存在的名字。
+
         "task_list", "task_ignore",
-        # 2026-11-22：桌宠本机口（看屏幕 / 换表情）常驻。
+
         # 她说「帮你看看屏幕」「换个表情」时要一步到位，多跳就凉了；
         # 两个 schema 加起来不到 400 字符，常驻不亏。
         "desk_look_screen", "desk_change_mood",
-        # 2026-11-24：小满的手（操作鑫鑫手机）。
-        # 之前漏在固定集外，模型整轮都没见过这两个名字，只能凭想象回「我够不着」。
+
+
         # 两个 schema 合计约 900 字符，比一次瞎答值钱。
         "phone_control", "phone_status",
-        # 2026-12-11：委派层。她得知道自己能派活、能查活，否则一句「我做不到」
+
         # 就把活推回去了。两个 schema 合计约 1,100 字符；selfcheck 不常驻，
         # 排查时走 call_tool 就够。
         "delegate_task", "check_delegation",
-        # 2026-12-14：能派就得能撤。没有撤销入口时，派错一单要占住后台 7 分半。
+
         "cancel_delegation",
         "call_tool",
     ))
 
-    # 按需工具（2026-11-21 鑫鑫定）：查资料只在「这一句真的要查」时下发。
+
     # 两个 web_search 的 schema 合计 3,304 字符 ≈ 1,818 token；常驻等于每轮都为
     # 一个多半用不上的能力付钱，而且它一旦随检索结果进进出出，工具块跟着抖，
     # 前缀缓存就从工具块那一段开始重算。
@@ -1843,9 +1863,10 @@ class ToolboxMixin(SuiteBase):
     def _tool_schema_cn(tool) -> int:
         """同一口径的 schema 里有多少个「中文类字符」（汉字 + 中文标点 + 全角）。
 
-        token 估算必须把中文和英文分开：工具 schema 是「英文结构 + 中文
-        description」，整体按 0.28 token/字符会严重低估（中文实为 ~0.75）。
-        """
+    token 估算必须把中文和英文分开：工具 schema 是「英文结构 + 中文
+    description」，整体按 0.28 token/字符会严重低估（中文实为 ~0.75）。
+
+"""
         try:
             s = json.dumps(
                 {"name": getattr(tool, "name", ""),
@@ -1865,7 +1886,9 @@ class ToolboxMixin(SuiteBase):
     def _dump_runtime_tools(self, tools) -> None:
         """一次性落盘运行时真实工具清单（name+description），供离线检索验证。
 
-        文件已存在则不覆盖；验证完成后可手动删除该文件。"""
+    文件已存在则不覆盖；验证完成后可手动删除该文件。
+
+"""
         try:
             out = Path(resolve_data_dir(NAME)) / "runtime_tools.json"
             if out.exists():
@@ -1885,20 +1908,21 @@ class ToolboxMixin(SuiteBase):
     async def prune_tools(self, event: AstrMessageEvent, req: Any):
         """工具裁剪：静态 CORE_TOOLS 与动态语义检索（Tool RAG）两条路径。
 
-        配置 toolrag_mode：
-          - shadow（默认）：仍走静态裁剪，同时对全量工具建索引并计算动态检索结果，
-            只记录日志不改变下发，用于验证动态选择的准确率。
-          - active：用动态检索结果裁剪（top-k + 常驻兜底），替代静态 CORE_TOOLS。
-          - off：只走静态 CORE_TOOLS。
-        只动 req.func_tool 本轮副本，不动注册表；失败按全量下发。
-        """
+    配置 toolrag_mode：
+    - shadow（默认）：仍走静态裁剪，同时对全量工具建索引并计算动态检索结果，
+    只记录日志不改变下发，用于验证动态选择的准确率。
+    - active：用动态检索结果裁剪（top-k + 常驻兜底），替代静态 CORE_TOOLS。
+    - off：只走静态 CORE_TOOLS。
+    只动 req.func_tool 本轮副本，不动注册表；失败按全量下发。
+
+"""
         try:
             ts = getattr(req, "func_tool", None)
             tools = getattr(ts, "tools", None)
             if not tools or getattr(req, "_tools_pruned", False):
                 return
             req._tools_pruned = True
-            # ---- 续轮探针（2026-11-20）----
+
             # 账单 568 笔/天，而 [cache-diag] 只有 234 行/天，差 334 笔不知去向。
             # 两种口径对不上时，所有"省了多少"都是猜。这行把每次请求的上下文规模
             # 打出来：续轮会把 tool 结果 append 进 contexts，所以 ctx_msgs 逐轮变大，
@@ -1930,7 +1954,7 @@ class ToolboxMixin(SuiteBase):
             self._dump_runtime_tools(tools)
             mode = self._toolrag_mode()
 
-            # 动态检索：先对全量工具建索引（须在任何裁剪之前）
+
             retriever = None
             keep_dynamic: list[str] = []
             scored: list[tuple[str, float]] = []
@@ -1977,7 +2001,7 @@ class ToolboxMixin(SuiteBase):
                 pct = (100.0 * saved / chars) if chars else 0.0
                 kept_cn = sum(self._tool_schema_cn(t) for t in tools
                               if getattr(t, "name", "") in keep_set)
-                # 64 token 块对齐（2026-11-20）：DeepSeek 的前缀缓存按 64 token 粒度匹配，
+
                 # 所以"这轮工具块动了多少"要用块数衡量，不是字符数。1 token ≈ 1.82 字符
                 # （按 0.55 字/token 反推）→ 64 token ≈ 116 字符。
                 # dblk=0 说明变化没跨过块边界；dblk>=1 才是真的让缓存从某一块开始重算。
@@ -1995,7 +2019,7 @@ class ToolboxMixin(SuiteBase):
                             "cn=%d dchars=%+d dblk=%d 保留=%s",
                             len(tools), left, chars, chars - saved, saved, pct, kept_cn,
                             _dchars, _dblk, ",".join(keep_dynamic))
-                # [cache-probe] 只读（2026-11-21 凌晨加）：给 system / 裁剪后的 tools /
+
                 # 历史前 3 条各算一个 md5。目的：工具集固定、dblk=0 之后命中仍只有 1024，
                 # 要判定是哪一段在每轮变——sysh 变=system 有动态尾巴；
                 # toolsh 变=工具顺序或 schema 不稳；两者都不变=messages 中段被改写。
@@ -2019,7 +2043,7 @@ class ToolboxMixin(SuiteBase):
                                 len(getattr(ts, "tools", []) or []),
                                 _hl.md5(_cx_head.encode()).hexdigest()[:10],
                                 len(_cx))
-                    # sysdump（2026-11-21）：system 每换一个版本就落一份全文。
+
                     # 目的不是留档好看，是让"那 283 字符到底差在哪"能用 diff 一次答完，
                     # 别再靠猜。只在变化时写，稳定时零 IO。
                     try:
@@ -2044,7 +2068,7 @@ class ToolboxMixin(SuiteBase):
                     pass
                 return
 
-            # pinned（2026-11-21 B 方案）：只下发这一把固定工具，字节级不变，
+
             # 工具块从此进缓存；其余工具靠 call_tool 总机按名字调。
             # 检索意图成立时才把 web_search 临时加进来（那轮本来就要付新消息的钱）。
             if mode == "pinned":
@@ -2093,7 +2117,7 @@ class ToolboxMixin(SuiteBase):
                     _book_p[_sid_p] = _now_p
                 except Exception:  # noqa: BLE001
                     pass
-                # 探针：pinned 提前 return，原来只在 active 里打的 cache-probe /
+
                 # sysdump 在这里补一份，否则固定集上线后看不见前缀稳不稳。
                 self._emit_probe(req, ts, tools, chars - saved)
                 return
@@ -2122,7 +2146,7 @@ class ToolboxMixin(SuiteBase):
                     len(dyn), len(static_left),
                     ",".join(sorted(dyn - static_left)) or "-",
                     ",".join(sorted(static_left - dyn)) or "-", top)
-                # ---- §5 抽样对照：每 10 次请求抽 1 次，落一条可 join 的机器可读行 ----
+                # ---- 抽样对照：每 10 次请求抽 1 次，落一条可 join 的机器可读行 ----
                 # 用它是为了事后和 runner 的真实 `使用工具：X` 记录做 join，算
                 # 「真实漏召率 = 真用了、但动态 top-k 没给」的次数。禁止 meta-tool
                 # 兜底（命中失败就把 71 个全展开会毁掉对照基线）。
@@ -2141,11 +2165,8 @@ class ToolboxMixin(SuiteBase):
 
     @filter.on_llm_request()
     async def sanitize_context(self, event: AstrMessageEvent, req: Any):
-        """二阶洗涤：把历史里的长工具返回与上一轮推理草稿压掉。
-
-        与更早那条记忆注入（把原文挪出注入）是同一件事的续集：那条管"不让原文进来"，
-        这条管"进来过的也别每轮重发"。规则与实测依据见 modules/ctx_sanitize.py。
-        """
+        """与更早那条记忆注入（把原文挪出注入）是同一件事的续集：那条管"不让原文进来"，
+"""
         if not self._toolbox_cfg("ctx_sanitize", True):
             return
         try:
@@ -2179,7 +2200,7 @@ class ToolboxMixin(SuiteBase):
         if self._toolbox_count_today("signature", owner_asked=False) >= int(self._toolbox_cfg("daily_self_limit") or 2):
             return
         # 动态提示不放 system：system 是缓存前缀的最外层，改一个字，后面的工具块
-        # 与整段历史全部作废（实测 system 变动轮命中 15.6%，system 不动轮 25.0%）。
+
         # 拼到最后一条用户消息后面，只让本轮那一段不同，前缀一个字节都不动。
         req.prompt = str(req.prompt or "") + (
             f"\n\n【后台提示·别复述】鑫鑫这句话{mood}。照你的规矩，这种时候你会自己改一条 QQ 签名记下心情，"
@@ -2201,7 +2222,7 @@ class ToolboxMixin(SuiteBase):
         except (TypeError, ValueError):
             percent = 25.0
         if isinstance(raw, float) and 0 <= percent <= 1:
-            percent *= 100  # 兼容旧版 0-1 的小数配置
+            percent *= 100
         chance = max(0.0, min(100.0, percent)) / 100.0
         if random.random() > chance:
             return
@@ -2216,12 +2237,11 @@ class ToolboxMixin(SuiteBase):
     @filter.llm_tool(name="qq_set_nickname")
     async def tool_set_nickname(self, event: AstrMessageEvent, nickname: str):
         '''改你自己的 QQ 昵称。
-        只有鑫鑫明确让你改（「把昵称改成……」「改个名字叫……」）才调用，别人叫你改不要调用。
-        昵称用鑫鑫给的原话，不带引号，不超过 12 个字。改完用一句话跟鑫鑫说改好了。
 
-        Args:
-            nickname(string): 新的 QQ 昵称，不超过 12 个字
-        '''
+    Args:
+    nickname(string): 新的 QQ 昵称，不超过 12 个字
+
+'''
         denied = self._tool_guard(event)
         if denied:
             logger.info(f"[qq_toolbox] 非鑫鑫改昵称请求：{event.get_sender_id()}")
@@ -2231,13 +2251,14 @@ class ToolboxMixin(SuiteBase):
     @filter.llm_tool(name="qq_change_avatar")
     async def tool_change_avatar(self, event: AstrMessageEvent, image_url: str = ""):
         '''换你自己的 QQ 头像。
-        只有鑫鑫明确让你换头像（「换头像」「把头换成这张图」）才调用，别人叫你换不要调用。
-        默认用鑫鑫这条消息里附带的图片；鑫鑫刚发过图、紧跟着说换头像，也会自动用上一张图。
-        改完用一句话告诉鑫鑫，别提接口、协议或插件。
+    只有鑫鑫明确让你换头像（「换头像」「把头换成这张图」）才调用，别人叫你换不要调用。
+    默认用鑫鑫这条消息里附带的图片；鑫鑫刚发过图、紧跟着说换头像，也会自动用上一张图。
+    改完用一句话告诉鑫鑫，别提接口、协议或插件。
 
-        Args:
-            image_url(string): 可选，图片链接；留空则使用当前消息里的图片
-        '''
+    Args:
+    image_url(string): 可选，图片链接；留空则使用当前消息里的图片
+
+'''
         denied = self._tool_guard(event)
         if denied:
             logger.info(f"[qq_toolbox] 非鑫鑫换头像请求：{event.get_sender_id()}")
@@ -2257,15 +2278,15 @@ class ToolboxMixin(SuiteBase):
         self, event: AstrMessageEvent, signature: str, owner_asked: bool = False, reason: str = ""
     ):
         '''改你自己的 QQ 个性签名。
-        - 鑫鑫叫你改，怎么说都算（「把签名改成……」「换个签名」「签名写上我生日快乐」）：照鑫鑫的意思写，owner_asked 填 true。
-        - 不用鑫鑫开口，你自己也会改：鑫鑫夸你、你受了委屈或者生气了、鑫鑫过生日、碰上值得记一笔的事，就顺手调用一次，写一句你当下的心情，owner_asked 填 false。平常闲聊别改；一天最多自己改两次，用完了工具会告诉你。
-        签名用你自己的口吻，一句话，不超过 30 个字，不加引号。改完可以顺嘴跟鑫鑫提一句。别人（不是鑫鑫）叫你改，不要调用。
+    - 不用鑫鑫开口，你自己也会改：鑫鑫夸你、你受了委屈或者生气了、鑫鑫过生日、碰上值得记一笔的事，就顺手调用一次，写一句你当下的心情，owner_asked 填 false。平常闲聊别改；一天最多自己改两次，用完了工具会告诉你。
+    签名用你自己的口吻，一句话，不超过 30 个字，不加引号。改完可以顺嘴跟鑫鑫提一句。别人（不是鑫鑫）叫你改，不要调用。
 
-        Args:
-            signature(string): 新签名，一句话，不超过 30 个字
-            owner_asked(boolean): 是不是鑫鑫叫你改的
-            reason(string): 为什么改，几个字，比如「鑫鑫夸我」「鑫鑫生日」「鑫鑫让改」
-        '''
+    Args:
+    signature(string): 新签名，一句话，不超过 30 个字
+    owner_asked(boolean): 是不是鑫鑫叫你改的
+    reason(string): 为什么改，几个字，比如「鑫鑫夸我」「鑫鑫生日」「鑫鑫让改」
+
+'''
         denied = self._tool_guard(event)
         if denied:
             logger.info(f"[qq_toolbox] 非鑫鑫改签名请求：{event.get_sender_id()}")
@@ -2275,13 +2296,14 @@ class ToolboxMixin(SuiteBase):
     @filter.llm_tool(name="qq_post_feed")
     async def tool_post_feed(self, event: AstrMessageEvent, content: str, images: str = ""):
         '''发一条 QQ 空间说说，可以带图片。
-        鑫鑫明确让你发（「发条说说」「空间里说一句……」）才调用；不要自己想到就发，也不要发广告、联系方式、涉政内容。
-        说说用你自己的口吻写，可以带一点情绪，40 字以内最自然。一天最多发几条由设置决定，超了工具会拒绝。
+    鑫鑫明确让你发（「发条说说」「空间里说一句……」）才调用；不要自己想到就发，也不要发广告、联系方式、涉政内容。
+    说说用你自己的口吻写，可以带一点情绪，40 字以内最自然。一天最多发几条由设置决定，超了工具会拒绝。
 
-        Args:
-            content(string): 说说正文
-            images(string): 可选，最多 9 张图片，多个地址用逗号或空格隔开；没有图片就留空
-        '''
+    Args:
+    content(string): 说说正文
+    images(string): 可选，最多 9 张图片，多个地址用逗号或空格隔开；没有图片就留空
+
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2290,12 +2312,13 @@ class ToolboxMixin(SuiteBase):
     @filter.llm_tool(name="qq_ai_post_feed")
     async def tool_ai_post_feed(self, event: AstrMessageEvent, topic: str = ""):
         '''让模型自己想内容，发一条 QQ 空间说说。
-        鑫鑫说「你自己写一条说说」「随便发点什么」「按这个主题发一条」时用；鑫鑫给了主题就填进 topic。
-        不要自己想到就发，也不要发广告、联系方式、涉政内容。一天最多几条由设置决定，超了工具会拒绝。
+    鑫鑫说「你自己写一条说说」「随便发点什么」「按这个主题发一条」时用；鑫鑫给了主题就填进 topic。
+    不要自己想到就发，也不要发广告、联系方式、涉政内容。一天最多几条由设置决定，超了工具会拒绝。
 
-        Args:
-            topic(string): 鑫鑫给的主题，没给就留空
-        '''
+    Args:
+    topic(string): 鑫鑫给的主题，没给就留空
+
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2305,9 +2328,10 @@ class ToolboxMixin(SuiteBase):
     async def tool_list_feeds(self, event: AstrMessageEvent, count: str = "5"):
         '''看看自己最近发过哪些说说，用来回答鑫鑫的问题，或者给后面的点赞、评论、回复、删除找序号。
 
-        Args:
-            count(string): 看最近几条，1-20，默认 5
-        '''
+    Args:
+    count(string): 看最近几条，1-20，默认 5
+
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2327,9 +2351,10 @@ class ToolboxMixin(SuiteBase):
     async def tool_like_feed(self, event: AstrMessageEvent, target: str = "1"):
         '''给自己空间里的某条说说点赞。鑫鑫说「给那条说说点个赞」时用，参考 qq_list_feeds 的序号。
 
-        Args:
-            target(string): 说说序号（从 1 开始），也可以直接填 tid；省略则点最新一条
-        '''
+    Args:
+    target(string): 说说序号（从 1 开始），也可以直接填 tid；省略则点最新一条
+
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2349,12 +2374,13 @@ class ToolboxMixin(SuiteBase):
     @filter.llm_tool(name="qq_comment_feed")
     async def tool_comment_feed(self, event: AstrMessageEvent, content: str, target: str = "1"):
         '''在自己空间的某条说说下面评论。
-        鑫鑫让你回一句才用；评论内容用你自己的口吻，别写「来自机器人」之类暴露身份的话。
+    鑫鑫让你回一句才用；评论内容用你自己的口吻，别写「来自机器人」之类暴露身份的话。
 
-        Args:
-            content(string): 评论内容
-            target(string): 说说序号（从 1 开始）或 tid，省略则评论最新一条
-        '''
+    Args:
+    content(string): 评论内容
+    target(string): 说说序号（从 1 开始）或 tid，省略则评论最新一条
+
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2378,13 +2404,14 @@ class ToolboxMixin(SuiteBase):
     @filter.llm_tool(name="qq_reply_comment")
     async def tool_reply_comment(self, event: AstrMessageEvent, feed: str, comment: str, content: str):
         '''回复某条说说下面的某条评论。
-        先用 qq_list_feeds 看序号：大序号是说说，下面 └ 开头的是评论。鑫鑫说「回复第二条评论」时用。
+    先用 qq_list_feeds 看序号：大序号是说说，下面 └ 开头的是评论。鑫鑫说「回复第二条评论」时用。
 
-        Args:
-            feed(string): 说说序号，从 1 开始
-            comment(string): 评论序号，从 1 开始
-            content(string): 回复内容
-        '''
+    Args:
+    feed(string): 说说序号，从 1 开始
+    comment(string): 评论序号，从 1 开始
+    content(string): 回复内容
+
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2407,11 +2434,10 @@ class ToolboxMixin(SuiteBase):
 
     @filter.llm_tool(name="qq_delete_feed")
     async def tool_delete_feed(self, event: AstrMessageEvent, target: str):
-        '''删掉自己空间里的一条说说。只有鑫鑫明确要求删才调用，删之前先确认是哪一条。
+        '''Args:
+    target(string): 说说序号（从 1 开始）或 tid
 
-        Args:
-            target(string): 说说序号（从 1 开始）或 tid
-        '''
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2435,10 +2461,11 @@ class ToolboxMixin(SuiteBase):
     async def tool_like_card(self, event: AstrMessageEvent, user_id: str, times: str = "10"):
         '''给某个 QQ 号的名片点赞（就是名片赞）。鑫鑫让你给谁点赞时才调用。
 
-        Args:
-            user_id(string): 目标 QQ 号
-            times(string): 点赞次数，1-20，默认 10
-        '''
+    Args:
+    user_id(string): 目标 QQ 号
+    times(string): 点赞次数，1-20，默认 10
+
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2730,18 +2757,17 @@ class ToolboxMixin(SuiteBase):
             return
         yield event.plain_result("说说已删除")
 
-    # ------------------------------------------------------------------
-    # 委派层（2026-12-11）：她自己的手不够用时，把活派出去，挂后台
-    #
-    # 为什么写在这里而不是单独一个插件：总机 call_tool 的 resolve() 末尾是
-    #   return fn if _owned(fn) else None
+
+    # 为什么写在这里而不是单独一个插件：总机 call_tool 的 resolve 末尾是
+    # return fn if _owned(fn) else None
     # _owned 只认本插件目录里的实现，跨插件一律拒。独立插件哪怕加载成功，
     # 她一喊就是「没有这个工具」。所以委派层必须是本插件的子包。
-    # ------------------------------------------------------------------
+
     _deleg_ready = False
 
     def _deleg(self):
-        """懒加载 shihai_delegation 子包，顺手把后台队列拉起来。"""
+        """懒加载 shihai_delegation 子包，顺手把后台队列拉起来。
+"""
         import sys
 
         root = str(Path(__file__).resolve().parents[1])
@@ -2761,9 +2787,9 @@ class ToolboxMixin(SuiteBase):
     async def _deleg_ref_image(self, event: AstrMessageEvent) -> list[str]:
         """把这条消息里的图落到 assets/inbox，返回白名单认得的本地路径。
 
-        参考图不能直接拿消息里的 URL 或临时路径去派单：工单只接受
-        out/ 与 assets/ 底下的文件，其余一律 ACCESS_DENIED。所以先自己搬进来。
-        """
+    参考图不能直接拿消息里的 URL 或临时路径去派单：工单只接受
+    out/ 与 assets/ 底下的文件，其余一律 ACCESS_DENIED。所以先自己搬进来。
+"""
         from shihai_delegation import workorder as wo
 
         src = (self._find_image(event) or "").strip()
@@ -2796,7 +2822,8 @@ class ToolboxMixin(SuiteBase):
         return [str(dst)]
 
     async def _deleg_send(self, event: AstrMessageEvent, path: str) -> bool:
-        """把产物发出去。发不动就返回 False，由调用方改口述路径。"""
+        """把产物发出去。发不动就返回 False，由调用方改口述路径。
+"""
         p = Path(path)
         if not p.is_file():
             return False
@@ -2817,28 +2844,28 @@ class ToolboxMixin(SuiteBase):
                                  need_review: bool = False):
         '''把一件费时间、或者你这儿根本没有工具的活派出去，挂后台做，不耽误聊天。
 
-        先记牢一件事（2026-12-13 你说「Trae 在你那台电脑上，我够不着它」——那是错的）：
-        Trae 和 WorkBuddy 就装在你正在运行的这台 Windows 机器上
-        （Trae 在 C:\\Users\\zjx\\AppData\\Local\\Programs\\Trae CN）。
-        你跟它们不在两台电脑，就在同一台。派单不需要经过鑫鑫，也不需要等他开机。
+    Trae 和 WorkBuddy 就装在你正在运行的这台 Windows 机器上
+    （Trae 在 C:\\Users\\zjx\\AppData\\Local\\Programs\\Trae CN）。
+    你跟它们不在两台电脑，就在同一台。派单不需要经过鑫鑫，也不需要等他开机。
 
-        什么时候用：
-        - 要写脚本、整理长文、批量改文件 → executor 填 handoff（只落盘等人接）或 trae（直接让 Trae 跑起来）
-        - 要生图、改图、拿图做参考 → executor 填 http_image（或 comfy_image）；图就在这条消息里，use_this_image 填 true
-        - 要翻唱配音 → executor 填 rvc，use_this_image 一般不填
-        - 东西重要、怕一次写歪 → need_review 填 true：先出一稿，再让另一个干活的独立复核，通过才定稿发出去
-        什么时候不用：闲聊、叫名字、一句话就能答完的——那些你自己做完更快，别派。
+    什么时候用：
+    - 要写脚本、整理长文、批量改文件 → executor 填 handoff（只落盘等人接）或 trae（直接让 Trae 跑起来）
+    - 要生图、改图、拿图做参考 → executor 填 http_image（或 comfy_image）；图就在这条消息里，use_this_image 填 true
+    - 要翻唱配音 → executor 填 rvc，use_this_image 一般不填
+    - 东西重要、怕一次写歪 → need_review 填 true：先出一稿，再让另一个干活的独立复核，通过才定稿发出去
+    什么时候不用：闲聊、叫名字、一句话就能答完的——那些你自己做完更快，别派。
 
-        Args:
-            goal(string): 一句话说清要办成什么，越具体越好
-            deliver(string): 交付什么，text / file / image / audio
-            executor(string): 谁来做，handoff（落盘移交）/ trae（本机 Trae，GUI 自动化真跑）/ http_image / comfy_image / rvc / local / manual
-            via(string): 配合 handoff 时说明交给谁，trae 或 workbuddy；留空不填也行
-            output_spec(string): 产物要求，例如「写成 result.md，八百字以内」
-            why(string): 你为什么派这一单，几个字记下来，用于记账
-            use_this_image(bool): 这条消息带着图、且图要当参考图时填 true
-            need_review(bool): 要第二个人复核才定稿时填 true（生成与复核串行跑，会慢一倍）
-        '''
+    Args:
+    goal(string): 一句话说清要办成什么，越具体越好
+    deliver(string): 交付什么，text / file / image / audio
+    executor(string): 谁来做，handoff（落盘移交）/ trae（本机 Trae，GUI 自动化真跑）/ http_image / comfy_image / rvc / local / manual
+    via(string): 配合 handoff 时说明交给谁，trae 或 workbuddy；留空不填也行
+    output_spec(string): 产物要求，例如「写成 result.md，八百字以内」
+    why(string): 你为什么派这一单，几个字记下来，用于记账
+    use_this_image(bool): 这条消息带着图、且图要当参考图时填 true
+    need_review(bool): 要第二个人复核才定稿时填 true（生成与复核串行跑，会慢一倍）
+
+'''
         denied = self._tool_guard(event)
         if denied:
             logger.info(f"[delegation] 非鑫鑫派单请求：{event.get_sender_id()}")
@@ -2890,9 +2917,10 @@ class ToolboxMixin(SuiteBase):
     async def tool_check_delegation(self, event: AstrMessageEvent, job_id: str):
         '''查一单派出去的活干到哪了。没做完就如实说还在做，别急着说好了。
 
-        Args:
-            job_id(string): delegate_task 返回的那个编号
-        '''
+    Args:
+    job_id(string): delegate_task 返回的那个编号
+
+'''
         dq, _ds = self._deleg()
         try:
             p = dq.progress(job_id)
@@ -2918,13 +2946,14 @@ class ToolboxMixin(SuiteBase):
     async def tool_cancel_delegation(self, event: AstrMessageEvent, job_id: str):
         '''撤掉一单还没做完的活。派错了、鑫鑫改主意、或者那单占着后台挡住后面的活时用。
 
-        排队中的直接作废；已经开跑的，会让等待脚本立刻停手、产物不再认领。
-        但 Trae 会话里那句指令已经发出去了，撤不回来，它可能还在那儿继续做——
-        这一点必须如实说，不许讲成"已经完全停下了"。
+    排队中的直接作废；已经开跑的，会让等待脚本立刻停手、产物不再认领。
+    但 Trae 会话里那句指令已经发出去了，撤不回来，它可能还在那儿继续做——
+    这一点必须如实说，不许讲成"已经完全停下了"。
 
-        Args:
-            job_id(string): 要撤的那一单编号，和 delegate_task 返回的一样
-        '''
+    Args:
+    job_id(string): 要撤的那一单编号，和 delegate_task 返回的一样
+
+'''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2944,7 +2973,8 @@ class ToolboxMixin(SuiteBase):
 
     @filter.llm_tool(name="delegation_selfcheck")
     async def tool_delegation_selfcheck(self, event: AstrMessageEvent):
-        '''委派层自检：哪个执行器配好了、今天还剩几张图。只在排查时用，平时别调。'''
+        '''委派层自检：哪个执行器配好了、今天还剩几张图。只在排查时用，平时别调。
+'''
         _dq, ds = self._deleg()
         try:
             return json.dumps(ds.selfcheck(), ensure_ascii=False, indent=1)

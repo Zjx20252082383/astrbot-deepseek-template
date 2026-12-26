@@ -1,14 +1,13 @@
 """工具网关：让「没下发的工具」仍然可调。
 
-为什么需要它（2026-11-21）：把工具集固定成一小把、才能让工具块进前缀缓存；
 但固定之后，没下发的工具模型根本看不见，能力就真丢了。这里给一个固定的
 「总机」工具，schema 只有几十个 token，按名字把调用转给真正的实现。
 
 纪律：
-  · 只转给本插件自己的实现（按函数 __module__ 判定），不碰框架/别的插件的私有实现；
-  · 参数用 json 传，避免每个工具都配一套 schema；
-  · 名字写错时把可用清单一起返回（宁可一次失败就拿到菜单，不要连续盲猜）；
-  · 任何异常都转成一句话返回给模型，不许把栈抛进对话。
+    · 只转给本插件自己的实现（按函数 __module__ 判定），不碰框架/别的插件的私有实现；
+    · 参数用 json 传，避免每个工具都配一套 schema；
+    · 名字写错时把可用清单一起返回（宁可一次失败就拿到菜单，不要连续盲猜）；
+    · 任何异常都转成一句话返回给模型，不许把栈抛进对话。
 """
 
 from __future__ import annotations
@@ -31,7 +30,8 @@ alias_map = registry.alias_map
 
 
 def parse_args(raw: Any) -> dict:
-    """把模型给的参数解析成 dict。空串/None/非法都当空参数。"""
+    """把模型给的参数解析成 dict。空串/None/非法都当空参数。
+"""
     if raw is None:
         return {}
     if isinstance(raw, dict):
@@ -47,7 +47,8 @@ def parse_args(raw: Any) -> dict:
 
 
 def plugin_tools(obj: Any) -> dict[str, Callable]:
-    """本插件所有可作为工具调用的方法（名字 → 绑定方法）。"""
+    """本插件所有可作为工具调用的方法（名字 → 绑定方法）。
+"""
     out: dict[str, Callable] = {}
     for name in dir(obj):
         if name.startswith("_"):
@@ -66,7 +67,8 @@ def menu(obj: Any, exclude: Iterable[str] = ()) -> str:
 
     列的是"她那边的名字"（注册名），不是 python 方法名——否则菜单里写着
     tool_set_signature，她照着念照样找不到。
-    """
+
+"""
     names = sorted(plugin_tools(obj))
     aliases = registered_names(obj)
     rows = []
@@ -105,7 +107,8 @@ def resolve(obj: Any, name: str, allow: frozenset[str] | None) -> Callable | Non
 
     allow 给了就按名单（名单里可以是注册名，也可以是 python 名）；
     没给就只认本插件的。
-    """
+
+"""
     if not name:
         return None
     fn = getattr(obj, name, None)
@@ -122,7 +125,8 @@ def resolve(obj: Any, name: str, allow: frozenset[str] | None) -> Callable | Non
 
 async def dispatch(obj: Any, name: str, args: dict, allow: frozenset[str] | None,
                    event: Any) -> str:
-    """执行一次转发调用。name 为空时返回菜单。"""
+    """执行一次转发调用。name 为空时返回菜单。
+"""
     if not name:
         return "可用工具：%s" % menu(obj, exclude=("call_tool",))
     fn = resolve(obj, name, allow)
@@ -158,10 +162,9 @@ async def dispatch(obj: Any, name: str, args: dict, allow: frozenset[str] | None
 def selfcheck(plugin, tag: str = "", log=None) -> None:
     """启动自检：别名表建没建起来、四个关键名字能不能解析、四份名单有无死条目。
 
-    2026-12-03 为什么要能重复跑：init 阶段本插件先于 shihai_phone / web_searcher
     注册，名单里的 phone_control、web_search* 那时确实不存在，报「不存在」是
     时序假象。加载完成后再跑一遍（tag="全部加载后"）才是真结论。
-    """
+"""
     import logging
 
     logger = log or logging.getLogger("astrbot")
@@ -169,7 +172,7 @@ def selfcheck(plugin, tag: str = "", log=None) -> None:
         _aliases = registry.alias_map(plugin)
         _live = registry.live_names()
         _stale = {}
-        # 2026-12-06：TOOL_DENY 不参与自检。deny 名单是"预置黑名单"——凭据空、
+
         # 工具日后才注册都正常，名字当前不存在是设计意图，不是腐化。每次启动都为
         # 它报三条 WARN，会让真正的名单腐化被噪音淹掉。
         for _n in ("PINNED_TOOLS", "CORE_TOOLS", "SEARCH_ON_DEMAND"):

@@ -522,7 +522,18 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _bubbleText(String text, bool me, bool error, {bool spoken = false}) => Container(
+  /// 文字气泡。默认不挂喇叭：语音只在她主动发语音（_voiceBubble）时出现，
+  /// 想临时听听这条，长按气泡即可——省得每条消息右边都杵着一个语音入口。
+  Widget _bubbleText(String text, bool me, bool error, {bool spoken = false}) =>
+      GestureDetector(
+        onLongPress: (me || error || text.trim().isEmpty)
+            ? null
+            : () => _speakText(text),
+        child: _bubbleBody(text, me, error, spoken: spoken),
+      );
+
+  Widget _bubbleBody(String text, bool me, bool error, {bool spoken = false}) =>
+      Container(
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         constraints: const BoxConstraints(maxWidth: 300),
@@ -557,20 +568,6 @@ class _ChatPageState extends State<ChatPage> {
                 ),
               ),
             ),
-            if (!me && !error && text.trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: InkWell(
-                  onTap: () => _speakText(text),
-                  child: Icon(
-                    _saying == text
-                        ? Icons.hourglass_top_rounded
-                        : Icons.volume_up_outlined,
-                    size: 17,
-                    color: const Color(0xFF8FA3C8),
-                  ),
-                ),
-              ),
           ],
         ),
       );

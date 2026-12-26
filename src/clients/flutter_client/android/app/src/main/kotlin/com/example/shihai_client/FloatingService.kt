@@ -1260,18 +1260,9 @@ class FloatingService : Service() {
      * 只做操作（点/滑/返回/开应用），不读屏 —— 2026-11-24 鑫鑫定的口径，省 token。
      */
     private fun startPhonePoll() {
-        stopPhonePoll()
-        val loop = object : Runnable {
-            override fun run() {
-                phonePoll = this
-                phoneExecutor.execute {
-                    pollPhoneOnce()
-                    mainHandler.postDelayed(this, PHONE_POLL_GAP)
-                }
-            }
-        }
-        phonePoll = loop
-        mainHandler.postDelayed(loop, 500)
+        // 轮询本体搬到 PhonePoller 了：无障碍服务也会启动同一份，
+        // 球关掉/被系统回收时手还在，不再整条断线。
+        PhonePoller.start(applicationContext)
     }
 
     private fun stopPhonePoll() {

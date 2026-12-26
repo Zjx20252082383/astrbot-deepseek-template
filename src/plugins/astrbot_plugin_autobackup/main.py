@@ -25,7 +25,8 @@ from astrbot.api import AstrBotConfig, logger
     "https://github.com/enldm/astrbot_plugin_autobackup"
 )
 class AutoBackupPlugin(Star):
-    """AstrBot 自动备份插件"""
+    """AstrBot 自动备份插件
+"""
 
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -35,7 +36,8 @@ class AutoBackupPlugin(Star):
         self._stop_backup = False
 
     def _get_astrbot_path(self) -> Path:
-        """获取 AstrBot 的安装路径"""
+        """获取 AstrBot 的安装路径
+"""
         # 基于插件文件位置获取 AstrBot 根目录
         # 插件通常位于 plugins/ 或 plugins/插件名/ 目录下
         plugin_file = Path(__file__).resolve()
@@ -51,15 +53,16 @@ class AutoBackupPlugin(Star):
             if any((path / indicator).exists() for indicator in indicators):
                 return path
 
-        # 如果找不到，回退到使用上下文配置路径或当前工作目录
+
         if hasattr(self.context, 'base_config') and hasattr(self.context.base_config, 'path'):
             return Path(self.context.base_config.path)
 
-        # 最后的回退选项
+
         return Path.cwd()
 
     def _get_backup_path(self) -> Path:
-        """获取备份保存路径"""
+        """获取备份保存路径
+"""
         backup_path = self.config.get("backup_path", "")
         if backup_path and os.path.isabs(backup_path):
             return Path(backup_path)
@@ -67,12 +70,14 @@ class AutoBackupPlugin(Star):
         return self.astrbot_path.parent
 
     def _generate_backup_filename(self) -> str:
-        """生成备份文件名"""
+        """生成备份文件名
+"""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         return f"astrbot_backup_{timestamp}.zip"
 
     def _should_exclude(self, path: str, exclude_dirs: list = None) -> bool:
-        """判断是否应该排除该路径"""
+        """判断是否应该排除该路径
+"""
         if exclude_dirs is None:
             exclude_dirs = [".venv", "__pycache__", ".git", "node_modules"]
 
@@ -84,7 +89,8 @@ class AutoBackupPlugin(Star):
         return False
 
     def _create_backup(self) -> dict:
-        """执行备份操作"""
+        """执行备份操作
+"""
         try:
             backup_dir = self._get_backup_path()
             backup_filename = self._generate_backup_filename()
@@ -108,7 +114,7 @@ class AutoBackupPlugin(Star):
                         # 排除特定的文件类型
                         if file_path.suffix in ['.pyc', '.log', '.tmp']:
                             continue
-                        # 排除之前的备份 zip 文件（防止递归备份）
+
                         if file_path.name.startswith('astrbot_backup_') and file_path.suffix == '.zip':
                             continue
 
@@ -138,7 +144,8 @@ class AutoBackupPlugin(Star):
             }
 
     def _cleanup_old_backups(self, backup_dir: Path):
-        """清理旧的备份文件，保留最近 N 个"""
+        """清理旧的备份文件，保留最近 N 个
+"""
         try:
             max_backups = self.config.get("max_backups", 5)
             if max_backups <= 0:
@@ -163,7 +170,8 @@ class AutoBackupPlugin(Star):
             logger.warning(f"清理旧备份时出错: {str(e)}")
 
     async def _scheduled_backup_task(self):
-        """定时备份任务"""
+        """定时备份任务
+"""
         cron_expr = self.config.get("cron_expression", "0 0 */7 * *")
         logger.info(f"定时备份任务已启动，cron 表达式: {cron_expr}")
 
@@ -205,14 +213,16 @@ class AutoBackupPlugin(Star):
 
     @filter.command_group("backup")
     async def backup(self):
-        """备份相关指令组"""
+        """备份相关指令组
+"""
         pass
 
     # 检查是否为管理员
     @filter.permission_type(filter.PermissionType.ADMIN)
     @backup.command("立即备份")
     async def manual_backup(self, event: AstrMessageEvent):
-        """立即执行备份操作（仅管理员）"""
+        """立即执行备份操作（仅管理员）
+"""
         yield event.plain_result("正在执行备份，请稍候...")
 
         # 在线程池中运行备份操作，避免阻塞事件循环
@@ -230,7 +240,8 @@ class AutoBackupPlugin(Star):
 
     @backup.command("status")
     async def backup_status(self, event: AstrMessageEvent):
-        """查看备份状态"""
+        """查看备份状态
+"""
         try:
             backup_dir = self._get_backup_path()
             backup_files = list(backup_dir.glob("astrbot_backup_*.zip"))
@@ -261,7 +272,8 @@ class AutoBackupPlugin(Star):
             yield event.plain_result(f"查询备份状态失败: {str(e)}")
 
     async def initialize(self):
-        """插件初始化"""
+        """插件初始化
+"""
         logger.info("AstrBot 自动备份插件已加载")
         logger.info(f"AstrBot 路径: {self.astrbot_path}")
         logger.info(f"备份保存路径: {self._get_backup_path()}")
@@ -270,7 +282,8 @@ class AutoBackupPlugin(Star):
         self.backup_task = asyncio.create_task(self._scheduled_backup_task())
 
     async def terminate(self):
-        """插件卸载时清理资源"""
+        """插件卸载时清理资源
+"""
         logger.info("正在停止自动备份插件...")
         self._stop_backup = True
         if self.backup_task and not self.backup_task.done():

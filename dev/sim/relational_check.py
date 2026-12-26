@@ -1,17 +1,17 @@
 ﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""关系层 z_r(o) 的落地前验证（论文 6.14.5 两条未做验证）。
+"""关系层 z_r(o) 的落地前验证。
 
 ① 投影形式下 R_o 是否在 [R_min, 1] 内收敛、下界是否真的是吸引子而不是
-   "越界后再弹回"（后者会在边界附近产生 ε 抖动，稳态值依赖步长）。
+    "越界后再弹回"（后者会在边界附近产生 ε 抖动，稳态值依赖步长）。
 ② α / β 比值扫描：找出既满足显式稳定、又与既有情绪 ODE 时间尺度不冲突的
-   可行域，避免关系层比"生气"还快地衰减。
+    可行域，避免关系层比"生气"还快地衰减。
 
     python relational_check.py
 
 输出（同目录 out_rel/）：
-    relational_check.json   两轮检查的全部数值
-    relational_check.png    α/β 可行域热图 + 收敛轨迹
+    relational_check.json 两轮检查的全部数值
+    relational_check.png α/β 可行域热图 + 收敛轨迹
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ DT = 0.5
 BETA = -math.log(REL_DECAY) / DT
 R_MIN, N0, KAPPA, GAMMA, R_GATE = 0.15, 5.0, 2.0, 0.10, 0.40
 
-# emotion.py DEFAULT_TAU（论文 6.13.2 第 3 条）
+# emotion.py DEFAULT_TAU
 TAU = {"happy": 6, "sad": 12, "angry": 2, "fear": 3, "love": 24, "surprise": 1}
 
 
@@ -50,7 +50,8 @@ def f(r, rho, v, c):
 
 
 def step_projected(r, rho, v, c, dt=DT):
-    """投影写在向量场里（本实现）：下界处只接受非负增量。"""
+    """投影写在向量场里（本实现）：下界处只接受非负增量。
+"""
     nxt = r + dt * f(r, rho, v, c)
     if r <= R_MIN + 1e-12 and nxt < R_MIN:
         return R_MIN
@@ -58,7 +59,8 @@ def step_projected(r, rho, v, c, dt=DT):
 
 
 def step_clamped(r, rho, v, c, dt=DT):
-    """朴素实现（先积分再钳位）：边界处会出现"越界-弹回-再越界"。"""
+    """朴素实现（先积分再钳位）：边界处会出现"越界-弹回-再越界"。
+"""
     return max(R_MIN, min(1.0, r + dt * f(r, rho, v, c)))
 
 
@@ -89,7 +91,7 @@ def check_projection():
                     })
     # 大步长对照：钳位实现会"冲过下界再弹回"，投影实现不会。
     # 生产步长 0.5h 下两者数值相同（Δt·f 最大 0.02，越不过界），
-    # 差异只在语义与大步长；这里把大步长显式测出来，免得论文说"会抖动"而无据。
+    # 差异只在语义与大步长；这里把大步长显式测出来，免得说"会抖动"而无据。
     gaps = []
     for dt in (0.5, 1.0, 2.0, 4.0, 8.0):
         a, b, seen = R_MIN, R_MIN, []

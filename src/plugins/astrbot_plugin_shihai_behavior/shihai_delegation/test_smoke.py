@@ -81,7 +81,7 @@ def t_path_escape():
 
     from pathlib import Path as _P
 
-    # 2026-12-11：原来用 /etc/passwd 做样本，Linux 上存在、Windows 上不存在，
+
     # 于是先撞 FILE_NOT_FOUND，白名单根本没被考到。改用解释器自身路径：
     # 一定存在，且一定在仓库外，才会真正触发 realpath 比对。
     outside = str(_P(_sys.executable).resolve())
@@ -117,7 +117,8 @@ def t_quota():
 
 
 def _writer(path, text, delay=0.5, wait_dir=40):
-    """等工单目录出现后再写——不预建目录，否则会被判重复派单。"""
+    """等工单目录出现后再写——不预建目录，否则会被判重复派单。
+"""
     import threading, time
     def go():
         time.sleep(delay)

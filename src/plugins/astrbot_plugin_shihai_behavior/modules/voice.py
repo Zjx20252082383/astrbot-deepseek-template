@@ -35,6 +35,51 @@ except ImportError:
 
 NAME = "astrbot_plugin_dafeiyu_voice"
 
+_UNKNOWN_SIZE = 0xFFFFFFFF
+
+
+def _fix_stream_wav(path: str) -> bool:
+    """把"长度未知"的流式 WAV 补成合法 WAV。
+
+    火山 seed-tts 的 unidirectional 接口按流式返回，WAV 头里 RIFF 长度和
+    data 长度都写 0xFFFFFFFF（等于"不知道多长"）。ffmpeg / silk 转码不校验，
+    但 Android 的原生播放器会直接拒绝播放这种文件——现象就是接口返回 200、
+    App 里点开一片安静。这里按文件真实长度把两个字段补回去。
+
+    只处理 PCM WAV 的常见布局，认不出来就原样返回 False（不破坏文件）。
+
+"""
+    try:
+        with open(path, "r+b") as fh:
+            head = fh.read(12)
+            if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+                return False
+            size = os.path.getsize(path)
+            riff_ok = False
+            while True:
+                chunk_head = fh.read(8)
+                if len(chunk_head) < 8:
+                    break
+                cid = chunk_head[:4]
+                clen = int.from_bytes(chunk_head[4:8], "little")
+                if clen == _UNKNOWN_SIZE:
+                    rest = size - fh.tell()
+                    clen = max(0, rest)
+                    fh.seek(-4, os.SEEK_CUR)
+                    fh.write(clen.to_bytes(4, "little"))
+                    riff_ok = True
+                    break
+                if cid == b"data":
+                    riff_ok = True
+                fh.seek(clen, os.SEEK_CUR)
+            if not riff_ok:
+                return False
+            fh.seek(4)
+            fh.write((size - 8).to_bytes(4, "little"))
+        return True
+    except (OSError, ValueError):
+        return False
+
 
 class VoiceMixin(SuiteBase):
     def setup_voice(self) -> None:
@@ -48,7 +93,7 @@ class VoiceMixin(SuiteBase):
             self._voice_data_dir = legacy_dir
         os.makedirs(self._voice_data_dir, exist_ok=True)
         self._voice_state_path = os.path.join(self._voice_data_dir, "voice_state.json")
-        # 旧版本写在 modules/data/voice_state.json，首次启动自动搬过来
+
         legacy_state = os.path.join(legacy_dir, "voice_state.json")
         if (
             os.path.isfile(legacy_state)
@@ -125,7 +170,8 @@ class VoiceMixin(SuiteBase):
         return "normal"
 
     def _user_says_sing(self, event: AstrMessageEvent) -> bool:
-        """检测用户原文有没有唱歌请求意图。"""
+        """检测用户原文有没有唱歌请求意图。
+"""
         try:
             chain = event.message_obj.message
             if hasattr(chain, "chain"):
@@ -182,7 +228,8 @@ class VoiceMixin(SuiteBase):
         return base
 
     def _format_lyrics(self, text: str) -> str:
-        """把歌词切成短句并用停顿符连接，让合成有换气与乐句感。"""
+        """把歌词切成短句并用停顿符连接，让合成有换气与乐句感。
+"""
         raw = re.sub(r"[，,、；;：:]+", "\n", text or "")
         raw = re.sub(r"[。！？!?]+", "\n", raw)
         lines = [line.strip(" .~～…") for line in raw.splitlines()]
@@ -196,7 +243,8 @@ class VoiceMixin(SuiteBase):
     )
 
     def _clean_tts_text(self, text: str) -> str:
-        """清洗 LLM 回复里的 emoji / markdown / 括号动作，避免被念出来显得机械。"""
+        """清洗 LLM 回复里的 emoji / markdown / 括号动作，避免被念出来显得机械。
+"""
         t = text or ""
         t = re.sub(r"https?://\S+", "", t)                        # 链接
         t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)            # markdown 链接
@@ -214,7 +262,8 @@ class VoiceMixin(SuiteBase):
     async def _breeze_tts(
         self, text: str, out_path: str, emotion: str = "normal", style: str = ""
     ) -> str:
-        """直连 BreezeBlue TTS API。支持预设 / 设计 / 克隆音色的 voice_id。"""
+        """直连 BreezeBlue TTS API。支持预设 / 设计 / 克隆音色的 voice_id。
+"""
         key = str(self._voice_cfg("breeze_api_key", "") or "").strip()
         voice_id = str(self._voice_cfg("breeze_voice_id", "") or "").strip()
         if not key:
@@ -264,7 +313,8 @@ class VoiceMixin(SuiteBase):
     _VOLC_BASE_PROMPT = "轻快软糯的少女声线，自然口语，语气有起伏，不要播音腔。"
 
     def _read_volc_key(self) -> str:
-        """从 clonetts 插件配置读火山引擎 API Key（单一来源，不落盘）"""
+        """从 clonetts 插件配置读火山引擎 API Key（单一来源，不落盘）
+"""
         import json as _json
 
         try:
@@ -280,7 +330,8 @@ class VoiceMixin(SuiteBase):
     async def _volc_tts(
         self, text: str, out_path: str, emotion: str = "normal", style: str = ""
     ) -> str:
-        """豆包大模型 TTS（seed-tts-2.0，火山引擎）：清唱和聊天的主链路，失败抛异常。"""
+        """豆包大模型 TTS（seed-tts-2.0，火山引擎）：清唱和聊天的主链路，失败抛异常。
+"""
         import base64 as _b64
         import uuid as _uuid
 
@@ -325,12 +376,17 @@ class VoiceMixin(SuiteBase):
             raise RuntimeError(f"豆包TTS无音频: {body[:120]}")
         with open(out_path, "wb") as f:
             f.write(audio)
+        # 流式 TTS 返回的 WAV 里 RIFF/data 长度都是 0xFFFFFFFF（未知长度），
+        # QQ 侧转 silk 不校验所以没事，但 App 的原生播放器（Android MediaPlayer）
+        # 直接拒绝这种非法长度 —— 表现就是"接口 200、点了没声音"。存盘后补正长度。
+        _fix_stream_wav(out_path)
         return out_path
 
     async def _mimo_tts(
         self, text: str, out_path: str, emotion: str = "normal", style: str = ""
     ) -> str:
-        """直连小米 MiMo 原生 TTS（chat/completions + audio 参数，模型 mimo-v2.5-tts）。"""
+        """直连小米 MiMo 原生 TTS（chat/completions + audio 参数，模型 mimo-v2.5-tts）。
+"""
         import base64 as _b64
 
         key = (
@@ -391,7 +447,8 @@ class VoiceMixin(SuiteBase):
     async def _synthesize(
         self, text: str, emotion: str = "normal", style: str = ""
     ) -> str:
-        """合成到临时 wav 路径，返回路径。tts_backend=mimo 走 MiMo，否则内置 provider → BreezeBlue。"""
+        """合成到临时 wav 路径，返回路径。tts_backend=mimo 走 MiMo，否则内置 provider → BreezeBlue。
+"""
         if not text or not text.strip():
             raise ValueError("要合成的文本是空的")
         text = self._clean_tts_text(text)
@@ -439,7 +496,8 @@ class VoiceMixin(SuiteBase):
     # ---------------- STT 后端 -----------------------------
 
     async def _mimo_stt(self, file_path: str) -> str:
-        """直连 MiMo ASR（api.xiaomimimo.com），只认 wav / mp3。"""
+        """直连 MiMo ASR（api.xiaomimimo.com），只认 wav / mp3。
+"""
         import base64 as _b64
 
         key = str(self._voice_cfg("mimo_stt_api_key", "") or "").strip() or str(self._voice_cfg("breeze_api_key", "") or "").strip()
@@ -494,13 +552,14 @@ class VoiceMixin(SuiteBase):
     async def _transcribe(self, file_path: str) -> tuple[str | None, dict | None]:
         """转文字：按 stt_backend 选后端。返回 (文本, 置信度信息)。
 
-        auto（默认）：有 MiMo key 就先走 MiMo，失败再回落到本地 faster-whisper；
-        local：只走本地，不需要任何 key；
-        mimo：只走 MiMo。
+    auto（默认）：有 MiMo key 就先走 MiMo，失败再回落到本地 faster-whisper；
+    local：只走本地，不需要任何 key；
+    mimo：只走 MiMo。
 
-        第二个返回值只有本地后端能给（avg_logprob / no_speech_prob）；MiMo
-        走的是服务端 API，拿不到逐段置信度，返回 None，调用方按"无元信息"处理。
-        """
+    第二个返回值只有本地后端能给（avg_logprob / no_speech_prob）；MiMo
+    走的是服务端 API，拿不到逐段置信度，返回 None，调用方按"无元信息"处理。
+
+"""
         backend = str(self._voice_cfg("stt_backend", "auto") or "auto").strip().lower()
         key = (
             str(self._voice_cfg("mimo_stt_api_key", "") or "").strip()
@@ -542,10 +601,10 @@ class VoiceMixin(SuiteBase):
     def _stt_doubtful(meta: dict | None) -> bool:
         """这条识别结果值不值得信。
 
-        whisper 的毛病是：音量小、语音短、口音重的时候，它宁可硬编一句语法通顺
-        的话，也不肯报错（段级 avg_logprob 会明显偏低）。这种句子如果直接当用户
-        原话去回答，就是答非所问，比坦白"没听清"糟糕得多。
-        """
+    whisper 的毛病是：音量小、语音短、口音重的时候，它宁可硬编一句语法通顺
+    的话，也不肯报错（段级 avg_logprob 会明显偏低）。这种句子如果直接当用户
+
+"""
         if not meta:
             return False
         try:
@@ -572,9 +631,10 @@ class VoiceMixin(SuiteBase):
     async def _reply_plain(self, event: AstrMessageEvent, text: str) -> bool:
         """直接发一句纯文本，绕过 LLM。
 
-        用在这类"不该让模型接手"的场合：语音没听清、要它重说一遍。这类回复是
-        固定语义的，交给模型只会被它自由发挥成别的东西。
-        """
+    用在这类"不该让模型接手"的场合：语音没听清、要它重说一遍。这类回复是
+    固定语义的，交给模型只会被它自由发挥成别的东西。
+
+"""
         try:
             api = self._voice_client(event)
             if api is None:
@@ -605,7 +665,8 @@ class VoiceMixin(SuiteBase):
         return list(chain or [])
 
     def _collect_file_ids(self, event: AstrMessageEvent) -> list[str]:
-        """从原始事件里挖 record 的 file_id —— 协议端靠它才能定位语音文件。"""
+        """从原始事件里挖 record 的 file_id —— 协议端靠它才能定位语音文件。
+"""
         found: list[str] = []
 
         def walk(node: Any, depth: int = 0) -> None:
@@ -635,7 +696,8 @@ class VoiceMixin(SuiteBase):
         return found
 
     async def _save_record_result(self, res: Any, fmt: str) -> str | None:
-        """把 get_record 的返回值落盘：base64 优先（跨容器最稳），其次路径，最后 URL。"""
+        """把 get_record 的返回值落盘：base64 优先（跨容器最稳），其次路径，最后 URL。
+"""
         if not isinstance(res, dict):
             return None
 
@@ -682,10 +744,10 @@ class VoiceMixin(SuiteBase):
 
     async def _download_record(self, event: AstrMessageEvent, seg: Any) -> str | None:
         """把 Record 组件下载到本地，返回文件路径。
-        
-        安卓场景：协议端在自己容器存 /root/xxx.amr，AstrBot 碰不到。
-        直接用 bot.call_action("get_file", file=xxx) 让协议端跨容器传过来。
-        """
+
+    安卓场景：协议端在自己容器存 /root/xxx.amr，AstrBot 碰不到。
+    直接用 bot.call_action("get_file", file=xxx) 让协议端跨容器传过来。
+"""
         from astrbot.api.message_components import Record as _Record
 
         # 1) 构造 Record 对象
@@ -785,7 +847,7 @@ class VoiceMixin(SuiteBase):
                 except Exception as exc:
                     logger.info(f"[voice] get_file({file[:60]}) 异常: {type(exc).__name__}: {exc}")
 
-        # 3) AstrBot 官方 convert_to_file_path() 兜底（同容器场景能用）
+        # 3) AstrBot 官方 convert_to_file_path 兜底（同容器场景能用）
         try:
             path = await record.convert_to_file_path()
             if path and os.path.isfile(path):
@@ -799,9 +861,9 @@ class VoiceMixin(SuiteBase):
 
     async def _prepare_wav_for_pysilk(self, wav_path: str) -> str:
         """确保 WAV 是 pysilk 兼容格式（16-bit PCM mono 24kHz）。
-        pysilk.encode 要求输入必须是 16-bit linear PCM，采样率 24kHz 或 16kHz 或 8kHz。
-        BreezeBlue 输出的 WAV 可能是 24bit/44.1kHz/stereo，需要用纯 Python 重采样转格式。
-        """
+    pysilk.encode 要求输入必须是 16-bit linear PCM，采样率 24kHz 或 16kHz 或 8kHz。
+    BreezeBlue 输出的 WAV 可能是 24bit/44.1kHz/stereo，需要用纯 Python 重采样转格式。
+"""
         import wave
         import audioop
 
@@ -839,7 +901,8 @@ class VoiceMixin(SuiteBase):
         return tmp.name
 
     async def _wav_to_silk(self, wav_path: str) -> str:
-        """用 pysilk 把 WAV 转成 QQ 能识别的 Silk 文件。不需要 ffmpeg。"""
+        """用 pysilk 把 WAV 转成 QQ 能识别的 Silk 文件。不需要 ffmpeg。
+"""
         import pysilk
 
         # 确保格式兼容
@@ -859,7 +922,8 @@ class VoiceMixin(SuiteBase):
         return silk_path
 
     async def _send_voice(self, event: AstrMessageEvent, path: str) -> bool:
-        """绕开 ffmpeg：WAV → pysilk → base64:// → aiocqhttp 直发。"""
+        """绕开 ffmpeg：WAV → pysilk → base64:// → aiocqhttp 直发。
+"""
         if not path or not os.path.isfile(path):
             return False
 
@@ -907,7 +971,8 @@ class VoiceMixin(SuiteBase):
 
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def on_voice_message(self, event: AstrMessageEvent):
-        """收到语音消息时自动转文字，再把文字作为用户输入继续处理。"""
+        """收到语音消息时自动转文字，再把文字作为用户输入继续处理。
+"""
         if not self._voice_cfg("listen_enabled", True):
             return
         segments = self._message_segments(event)
@@ -976,7 +1041,8 @@ class VoiceMixin(SuiteBase):
 
     @filter.on_decorating_result()
     async def auto_tts_reply(self, event: AstrMessageEvent):
-        """LLM 回复后可选地替换成语音发送。"""
+        """LLM 回复后可选地替换成语音发送。
+"""
         if not self._voice_cfg("speak_enabled", True):
             return
         # 唱歌意图：绕过概率，强制走 TTS
@@ -1027,12 +1093,13 @@ class VoiceMixin(SuiteBase):
     @filter.llm_tool(name="dafeiyu_sing")
     async def tool_sing(self, event: AstrMessageEvent, lyrics: str):
         '''即兴清唱几句（无伴奏的语音条）。当用户想听你随口哼唱、改编歌词、卖萌唱两句时调用；
-        用户只说了歌名就自己写 2-4 句简短的原创歌词，风格要萌一点。
-        注意：如果用户想听完整的、带伴奏的真实歌曲（哪怕是说"唱首XX"），不要用本工具，改用 cover_song_by_name。
+    用户只说了歌名就自己写 2-4 句简短的原创歌词，风格要萌一点。
+    注意：如果用户想听完整的、带伴奏的真实歌曲（哪怕是说"唱首XX"），不要用本工具，改用 cover_song_by_name。
 
-        Args:
-            lyrics(string): 要唱的歌词或歌名，最多 200 字
-        '''
+    Args:
+    lyrics(string): 要唱的歌词或歌名，最多 200 字
+
+'''
         if not self._voice_cfg("sing_enabled", True):
             return '唱歌功能暂时关着，跟用户说一句"下次再唱"带过就行。'
         raw = (lyrics or "").strip()
@@ -1099,7 +1166,8 @@ class VoiceMixin(SuiteBase):
 
     @filter.command("听到")
     async def cmd_listen(self, event: AstrMessageEvent):
-        """转写最近一条语音（手动触发，调试用）。"""
+        """转写最近一条语音（手动触发，调试用）。
+"""
         yield event.plain_result("请先发一条语音，再用这条指令。")
 
     @filter.command("声音帮助")
@@ -1114,7 +1182,8 @@ class VoiceMixin(SuiteBase):
 
     @staticmethod
     def _extract_arg(event: AstrMessageEvent) -> str:
-        """指令后携带的文本。"""
+        """指令后携带的文本。
+"""
         try:
             return str(event.message_obj.message.extract_plain_text() or "").strip()
         except Exception:

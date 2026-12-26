@@ -1,16 +1,16 @@
-"""识海神经图谱（论文 §5.2/5.3/5.4/5.5、§7.2/7.3）：类型化有向图 + 扩散激活。
+"""识海神经图谱：类型化有向图 + 扩散激活。
 
-为什么不用向量搜索（§7.1）：扁平向量库只能找"相似的句子"；类型化图谱沿突触
+为什么不用向量搜索：扁平向量库只能找"相似的句子"；类型化图谱沿突触
 扩散，能串起没有字面重叠的概念（"饿"→【食物】【中午】【疲惫】→ 昨天的
-"想吃肯德基"）。全程零 LLM 调用（§问题定义 d）。
+"想吃肯德基"）。全程零 LLM 调用。
 
 方程：
-    扩散   a(v,t+Δt) = (1-λ_v(e))·a(v,t) + Σ_{u∈N(v)} M(u,v)·a(u,t)/d(u)   (5.3)
-    衰减   λ_v(e) = λ_type / (1 + α·e_dom·E_v)                            (5.4)
-    Hebbian M(u,v) ← M(u,v) + γ·𝟙[a(u)>θ_act]·𝟙[a(v)>θ_act]              (5.5)
-    注入   s_int,i = Σ_{v∈Recall(G,k)} a(v,t)·E_{v,i}                      (5.2)
+    扩散 a(v,t+Δt) = (1-λ_v(e))·a(v,t) + Σ_{u∈N(v)} M(u,v)·a(u,t)/d(u)
+    衰减 λ_v(e) = λ_type / (1 + α·e_dom·E_v)
+    Hebbian M(u,v) ← M(u,v) + γ·𝟙[a(u)>θ_act]·𝟙[a(v)>θ_act]
+    注入 s_int,i = Σ_{v∈Recall(G,k)} a(v,t)·E_{v,i}
 
-节点类型与基础衰减率（每小时，§7.2）：
+节点类型与基础衰减率：
     fact 0.1（细节会忘） | emotion 0.01（情感印象长存）
     event 0.05（模糊保留）| highlight 0.005（高光/创伤难忘）
 """
@@ -40,7 +40,7 @@ from .emotion import LAMBDA_TYPE
 from .state import EMOTION_DIMS, clamp
 
 STOPWORDS = set(
-    # 注意：这里必须用空格分隔的"词"，不能整段无空格拼接——否则 split() 只得到
+    # 注意：这里必须用空格分隔的"词"，不能整段无空格拼接——否则 split 只得到
     # 一个巨型 token，中文停用词全部失效（历史 bug：kw:觉得/已经/明天 等垃圾节点霸榜）
     "已经 正在 一下 没有 是不是 现在 什么时候 怎么 为什么 这样 那样 自己 东西 事情 感觉 觉得 知道"
     " 出来 起来 过来 下去 上来 回去 有些 一点 非常 真的 直接 今天 明天 昨天 刚才 等等 而且 或者 除了"
@@ -62,7 +62,6 @@ _PROMISE_RX = re.compile(
     r"|记得(?=帮|提醒|带|交|问|看|回|发|给)"
     r"|(?:别忘了|不要忘记)(?=帮|提醒|带|交))")
 # 疑问句不是承诺。"记得"本身就是疑问常用词（"你记得什么事""你还记得吗"），
-# 留在承诺正则里会把对方的一句提问当成"我答应过的事"——实测 11-07 的
 # "你记得什么事？又断片了？"九天后再被当成"昨天你问我的那件事"，说出来就是
 # 一句无据的话。所以把"记得"移出承诺词，并把疑问形态全部挡掉。
 _FAKE_PROMISE_RX = re.compile(
@@ -99,7 +98,8 @@ def _clock_hm(content: str) -> Optional[Tuple[int, int]]:
 
     覆盖冒号（半角/全角）、阿拉伯数字与中文数字三种写法，与承诺账簿的
     时间提取口径一致；本模块自包含，不跨插件 import。
-    """
+
+"""
     t = str(content or "")
     m = re.search(r"(\d{1,2})\s*[:：]\s*(\d{1,2})", t)
     if m:
@@ -154,7 +154,8 @@ def _extract_keywords(text: str, limit: int) -> List[str]:
 
 
 class MemoryGraph:
-    """类型化有向图 G=(V, E, M, E_v)。所有时间单位：小时。"""
+    """类型化有向图 G=(V, E, M, E_v)。所有时间单位：小时。
+"""
 
     def __init__(self, path: str, cfg: Optional[Dict[str, Any]] = None):
         self.path = path
@@ -197,7 +198,7 @@ class MemoryGraph:
                           for d in EMOTION_DIMS},
                     "created": float(nd.get("created", time.time())),
                     "last_active": float(nd.get("last_active", time.time())),
-                    "sender": str(nd.get("sender", "")),  # §9.1(c) 主体归属重启不丢
+                    "sender": str(nd.get("sender", "")),  # (c) 主体归属重启不丢
                 }
             except (TypeError, ValueError):
                 continue
@@ -238,11 +239,12 @@ class MemoryGraph:
     ) -> List[str]:
         """把一条用户消息写进图谱：关键词事实节点 + 事件节点（±情绪/高光节点）。
 
-        sender：消息主体（owner=主人 / other=群聊其他人 / bot=机器人自述）。
-        §9.1(c) 主体相关校验的数据基础——别人的记忆不能成为对主人开口的由头。
+    sender：消息主体（owner=主人 / other=群聊其他人 / bot=机器人自述）。
+    (c) 主体相关校验的数据基础——别人的记忆不能成为对主人开口的由头。
 
-        返回本次创建/激活的节点 id 列表（供 Hebbian 共激活）。
-        """
+    返回本次创建/激活的节点 id 列表（供 Hebbian 共激活）。
+
+"""
         now = now if now is not None else time.time()
         text = (text or "").strip()
         if not text:
@@ -268,13 +270,13 @@ class MemoryGraph:
             touched.append(kid)
             if event_id:
                 self._strengthen(kid, event_id, self.edge_init)
-        # 关键词共现边：同一条消息里一起出现的概念天然相关（§7.1 例子）
+        # 关键词共现边：同一条消息里一起出现的概念天然相关
         for i in range(len(keywords)):
             for j in range(i + 1, len(keywords)):
                 self._strengthen(f"kw:{keywords[i]}", f"kw:{keywords[j]}",
                                  self.edge_init * 0.6)
         # 高情绪消息额外落一个 emotion 节点（衰减最慢、最能"染色"日后心情）
-        # 门槛从 0.45 降到 0.30：实测两个月里 e_val 能到 0.45 的消息只有 3 条，
+
         # 情绪节点全库只有 4 个，s_int 恒 0 —— 门槛比真实刺激量级高了一档。
         if e_val >= 0.30:
             eid = self._upsert_event_node(
@@ -311,17 +313,15 @@ class MemoryGraph:
                       for d in EMOTION_DIMS},
                 "created": now,
                 "last_active": now,
-                "sender": str(sender or ""),  # §9.1(c)：记忆主体归属
+                "sender": str(sender or ""),  # (c)：记忆主体归属
             }
         else:
             nd["last_active"] = now
             if sender and not nd.get("sender"):
                 nd["sender"] = str(sender)
             # 情感标签滚动平均：旧印象为主，新刺激小幅修正。
-            # 原实现无论新刺激是否为 0 都滚一次（0.7·旧 + 0.3·0），
-            # 同一条中性消息每被召回/重写一次就把 E 削掉三成 —— 实测 1401 个
-            # 事件节点里 1229 个 E 全归零，"记忆染色情绪"这条回路因此是空的。
-            # 只有真的带来情绪的消息才修正标签。
+            # 新刺激为 0 时不能滚（0.7·旧 + 0.3·0 会把事件节点的 E 一路抹到 0，
+            # "记忆染色情绪"这条回路就空了）；只有真带来情绪的消息才修正标签。
             new_peak = max((float(s_ext.get(d, 0.0)) for d in EMOTION_DIMS),
                            default=0.0)
             if new_peak > 0.05:
@@ -359,7 +359,8 @@ class MemoryGraph:
                              edge_kw: Optional[List[str]] = None,
                              edge_emotion: Optional[List[str]] = None,
                              emotion_tag: str = "") -> bool:
-        """双阶段固结的阶段二：异步摘要写回，不改已冻结的 de_dt / peak_u。"""
+        """双阶段固结的阶段二：异步摘要写回，不改已冻结的 de_dt / peak_u。
+"""
         nd = self.nodes.get(nid)
         if nd is None:
             return False
@@ -386,7 +387,8 @@ class MemoryGraph:
                                  0.0, self.w_max)
 
     def _cap_size(self) -> None:
-        """超限时剪掉最不活跃/最旧的节点与最弱的边。"""
+        """超限时剪掉最不活跃/最旧的节点与最弱的边。
+"""
         if len(self.nodes) > self.max_nodes:
             deadline = time.time() - self.node_retention_days * 86400
             victims = [
@@ -408,12 +410,13 @@ class MemoryGraph:
         for key in [k for k in self.edges if k[0] == nid or k[1] == nid]:
             del self.edges[key]
 
-    # ---------- 召回（§5.3 扩散 + §5.2 注入） ----------
+    # ---------- 召回 ----------
 
     def activate_and_spread(
         self, text: str, now: Optional[float] = None,
     ) -> List[Tuple[str, float]]:
-        """以当前消息关键词为种子，按 Eq 5.3 扩散 spread_hops 轮，返回 top-k [(nid, a)]。"""
+        """以当前消息关键词为种子，按 Eq 5.3 扩散 spread_hops 轮，返回 top-k [(nid, a)]。
+"""
         now = now if now is not None else time.time()
         seeds = [f"kw:{kw}" for kw in _extract_keywords(text, self.max_keywords)
                  if f"kw:{kw}" in self.nodes]
@@ -479,13 +482,13 @@ class MemoryGraph:
     def recall_emotion_injection(
         self, recalled: List[Tuple[str, float]],
     ) -> Dict[str, float]:
-        """§5.2：s_int,i = Σ a(v)·E_{v,i} —— 召回的高情感节点反过来染色当前心情。
+        """s_int,i = Σ a(v)·E_{v,i} —— 召回的高情感节点反过来染色当前心情。
 
-        注意：召回里常出现"同一件事的 event + emotion + fact"三连节点，
-        直接按公式求和会被重复计数（实测两个 sad 节点就能把 s_int 顶到 1.0，
-        一次难过要缓十几个小时）。这里按总激活归一成加权平均，再用总激活
-        （封顶 1）当强度系数：记忆越集中、越亮，染色才越重。
-        """
+    注意：召回里常出现"同一件事的 event + emotion + fact"三连节点，
+    一次难过要缓十几个小时）。这里按总激活归一成加权平均，再用总激活
+    （封顶 1）当强度系数：记忆越集中、越亮，染色才越重。
+
+"""
         s_int = {d: 0.0 for d in EMOTION_DIMS}
         total_a = 0.0
         for nid, a in recalled:
@@ -500,19 +503,21 @@ class MemoryGraph:
         k = min(1.0, total_a)
         return {d: clamp(v / total_a * k, 0.0, 1.0) for d, v in s_int.items()}
 
-    # ---------- Hebbian（§5.5） ----------
+    # ---------- Hebbian ----------
 
     def hebbian(self, active_ids: List[str], now: Optional[float] = None) -> int:
         """一起放电的神经元连在一起：本轮共激活节点两两之间 M += γ。返回更新边数。
 
-        两道门（防"记忆错构"）：
-        1) 跨主体硬门：sender 不同直接不连（前摄/倒摄抑制的机制层面——
-           鑫鑫的抱怨 vs 小满自己的话一旦连边，就会在她嘴里串成"我记错了"）；
-        2) 时间邻近惩罚：同一主体、创建时间相差 24h 内、且这条边还没被反复
-           共现确立过（共现 < NEAR_REPEAT 次）→ 这次只加 γ·NEAR_SCALE，
-           不按正常强度连。碰巧在同一场对话里被一起提起的两件事（"点外卖"
-           和"下雨了"）不该长成强关联；只有跨过更长时间窗、被多次共现的，
-           才算真正的关联。"""
+    两道门（防"记忆错构"）：
+    1) 跨主体硬门：sender 不同直接不连（前摄/倒摄抑制的机制层面——
+    鑫鑫的抱怨 vs 小满自己的话一旦连边，就会在她嘴里串成"我记错了"）；
+    2) 时间邻近惩罚：同一主体、创建时间相差 24h 内、且这条边还没被反复
+    共现确立过（共现 < NEAR_REPEAT 次）→ 这次只加 γ·NEAR_SCALE，
+    不按正常强度连。碰巧在同一场对话里被一起提起的两件事（"点外卖"
+    和"下雨了"）不该长成强关联；只有跨过更长时间窗、被多次共现的，
+    才算真正的关联。
+
+"""
         now = now if now is not None else time.time()
         active = [nid for nid in dict.fromkeys(active_ids)
                   if nid in self.nodes and self.nodes[nid]["a"] > self.theta_act]
@@ -538,41 +543,45 @@ class MemoryGraph:
         return n
 
     def _sender_of(self, nid: str) -> str:
-        """节点主体归属；历史数据缺字段时视为主人（owner）。"""
+        """节点主体归属；历史数据缺字段时视为主人（owner）。
+"""
         nd = self.nodes.get(nid) or {}
         return str(nd.get("sender", "owner") or "owner")
 
     def _born_of(self, nid: str) -> float:
-        """节点首次出现的时间（时间邻近判据用）；缺字段回落到 last_active。"""
+        """节点首次出现的时间（时间邻近判据用）；缺字段回落到 last_active。
+"""
         nd = self.nodes.get(nid) or {}
         try:
             return float(nd.get("created") or nd.get("last_active") or 0.0)
         except (TypeError, ValueError):
             return 0.0
 
-    # ---------- 衰减（§5.3 衰减项 + §5.4 情绪调制） ----------
+    # ---------- 衰减 ----------
 
     def decay_step(self, e_dom: float, dt_hours: float) -> None:
-        """每 tick 对全部节点 a 乘 exp(-λ_v(e)·Δt)。λ_v(e) 由当前主导情绪调制。"""
+        """每 tick 对全部节点 a 乘 exp(-λ_v(e)·Δt)。λ_v(e) 由当前主导情绪调制。
+"""
         if dt_hours <= 0:
             return
         dt_hours = min(dt_hours, 6.0)  # 防休眠后一步跳变过大
         for nid, nd in self.nodes.items():
             lam_type = LAMBDA_TYPE.get(nd["type"], 0.1)
             e_v = max(nd["E"].values()) if nd["E"] else 0.0
-            # §5.4：情绪调制。重要度不在此处调制——memory_v2 与 graph 各自生成
+            # 情绪调制。重要度不在此处调制——memory_v2 与 graph 各自生成
             # node_id，回写链路不通，恒为 +0；imp 的生效点在 memory_v2 的
             # 衰减（λ_eff）与检索排序（乘性项）。
             lam = lam_type / (1.0 + self.alpha * clamp(e_dom, 0.0, 1.0) * e_v)
             lam = clamp(lam, 0.0, 1.0)
-            # 指数衰减（步长无关，§5.2 连续口径）；欧拉近似在 dt=6h 时误差显著
+            # 指数衰减；欧拉近似在 dt=6h 时误差显著
             nd["a"] = clamp(nd["a"] * math.exp(-lam * dt_hours), 0.0, 1.0)
 
-    # ---------- 梦境固化（§7.3 夜间重放 + 修剪） ----------
+    # ---------- 梦境固化 ----------
 
     def dream(self, now: Optional[float] = None,
               prune_below: Optional[float] = None) -> Dict[str, int]:
-        """对当天高激活节点重放（再点亮 + Hebbian 强化），修剪弱边与陈旧死节点。"""
+        """对当天高激活节点重放（再点亮 + Hebbian 强化），修剪弱边与陈旧死节点。
+"""
         now = now if now is not None else time.time()
         day_start = now - 86400
         day_nodes = [
@@ -593,21 +602,22 @@ class MemoryGraph:
         return {"replayed_pairs": replayed, "pruned_edges": pruned_edges,
                 "dropped_nodes": len(dead)}
 
-    # ---------- 由头锚点（§9：一次性事由，同一由头一生只出现一次） ----------
+    # ---------- 由头锚点 ----------
 
     def anchor_candidates(self, now: Optional[float] = None,
                           sender_filter: str = "owner") -> List[Dict[str, str]]:
-        """从已有数据派生一次性事由（§9.1 校验在源头执行）：
-        - revisit  : 回访旧事 —— 高情感旧节点（highlight/emotion，隔天以上）
-        - promise  : 承诺跟进 —— 内容里带承诺词的节点（隔 2 小时以上）
-        同一节点一生只当一次锚点（used_anchors）。
+        """从已有数据派生一次性事由：
+    - revisit : 回访旧事 —— 高情感旧节点（highlight/emotion，隔天以上）
+    - promise : 承诺跟进 —— 内容里带承诺词的节点（隔 2 小时以上）
+    同一节点一生只当一次锚点（used_anchors）。
 
-        §9.1 可识别性校验（缺一不进候选）：
-        (a) 节点绑定：候选必须绑定具体节点 ID + 内容摘要（本函数天然满足）
-        (b) 时间明确：节点 created 时间戳可追溯（本函数天然满足）
-        (c) 主体相关：sender_filter 非 "" 时，仅保留该主体的记忆节点
-            （群聊里别人的事不能成为对主人开口的由头）
-        """
+    可识别性校验（缺一不进候选）：
+    (a) 节点绑定：候选必须绑定具体节点 ID + 内容摘要（本函数天然满足）
+    (b) 时间明确：节点 created 时间戳可追溯（本函数天然满足）
+    (c) 主体相关：sender_filter 非 "" 时，仅保留该主体的记忆节点
+    （群聊里别人的事不能成为对主人开口的由头）
+
+"""
         now = now if now is not None else time.time()
         out: List[Dict[str, str]] = []
         for nid, nd in self.nodes.items():
@@ -636,15 +646,15 @@ class MemoryGraph:
                             "created": round(nd["created"], 1),
                             "score": 0.5 + nd["a"]})
         out.sort(key=lambda c: c["score"], reverse=True)
-        # 事件锚点限流：承诺至多 2 条、回访至多 1 条。原来一次能塞满 5 条承诺，
+
         # 于是候选池被"她答应过的事"垄断——七个主动行为里只有承诺跟进有由头，
         # 表现出来就是"其余六个开着却从不出现"。给每个来源留席，剩下的名额交回
         # 给「凭意愿」。
         pro = [c for c in out if c["kind"] == "promise"][:2]
         rev = [c for c in out if c["kind"] == "revisit"][:1]
-        # 常驻「凭意愿」锚点。原来 will 只在候选为空时由 engine 注入，可是只要
+
         # 有一个 promise 候选（分 = 0.5 + a，恒 ≥ 0.5）候选就不空 —— 于是六个
-        # 以 will / recent 为由头的主动行为永远进不了候选池。改成让它常驻、
+
         # 以更低分参赛：有真事由时事件分更高自然优先，没有时才是"想找你说句话"。
         will = {"kind": "will", "node": "", "content": "",
                 "created": round(now, 1), "score": 0.5}
@@ -653,11 +663,13 @@ class MemoryGraph:
     @staticmethod
     def _promise_expired(content: str, created: float, now: float) -> bool:
         """指代未来的精确时间词过期判定：
-        - 带具体钟点（'明天早上7:30'）：次日那个钟点 + 60 分钟宽限后即过期，
-          不再统一宽限到次日中午——否则 7:30 的承诺到 11:34 还会被当"未来的事"。
-        - 只说'明天'无钟点：次日中午前有效（开放式，给半天容错）。
-        - '今天/今晚'类：当日具体钟点+宽限，无钟点则当日午夜。
-        '下次/改天/回头/周末'等开放式承诺不过期（语义本身不含精确日期）。"""
+    - 带具体钟点（'明天早上7:30'）：次日那个钟点 + 60 分钟宽限后即过期，
+    不再统一宽限到次日中午——否则 7:30 的承诺到 11:34 还会被当"未来的事"。
+    - 只说'明天'无钟点：次日中午前有效（开放式，给半天容错）。
+    - '今天/今晚'类：当日具体钟点+宽限，无钟点则当日午夜。
+    '下次/改天/回头/周末'等开放式承诺不过期（语义本身不含精确日期）。
+
+"""
         try:
             dt = datetime.datetime.fromtimestamp(created)
         except (OSError, OverflowError, ValueError):
@@ -683,8 +695,10 @@ class MemoryGraph:
 
     @staticmethod
     def validate_anchor(anchor: Dict[str, Any]) -> tuple:
-        """§9.1 锚点可识别性三校验（发送前最后一道闸）。返回 (ok, reason)。
-        只对"事由回访类"（node 非空应校验）执行；情绪表达类（node 为空）天然通过。"""
+        """锚点可识别性三校验（发送前最后一道闸）。返回 (ok, reason)。
+    只对"事由回访类"（node 非空应校验）执行；情绪表达类（node 为空）天然通过。
+
+"""
         node = str((anchor or {}).get("node", "") or "")
         if not node:
             return True, "情绪表达类，无需锚点"  # 表 9-2：思念/关心/情绪同步不受校验
@@ -703,7 +717,8 @@ class MemoryGraph:
 
     @staticmethod
     def when_label(ts: float, now: Optional[float] = None) -> str:
-        """相对时间标签：让 LLM 分清记忆的过去式/现在式（修复'考完没'类时序割裂）。"""
+        """相对时间标签：让 LLM 分清记忆的过去式/现在式（修复'考完没'类时序割裂）。
+"""
         now = now if now is not None else time.time()
         h = max(0.0, (now - float(ts)) / 3600.0)
         if h < 1:
@@ -722,7 +737,9 @@ class MemoryGraph:
     def recent_events(self, now: Optional[float] = None, hours: float = 24,
                       limit: int = 4) -> List[Dict[str, Any]]:
         """最近聊过的话题（event/emotion/highlight，带时间标签）——意图包的
-        "最近你们聊过"数据源，让主动开口衔接当前对话、被动回复分清时序。"""
+    "最近你们聊过"数据源，让主动开口衔接当前对话、被动回复分清时序。
+
+"""
         now = now if now is not None else time.time()
         deadline = now - hours * 3600
         rows = [nd for nid, nd in self.nodes.items()
@@ -736,17 +753,17 @@ class MemoryGraph:
                  "a": round(nd["a"], 3)}
                 for nd in rows[:limit]]
 
-    # ---------- 语录（§18.3 表达层：她自己的话作 few-shot 风格示例） ----------
+    # ---------- 语录 ----------
 
     def add_bot_event(self, text: str, s_ext: Optional[Dict[str, float]] = None,
                       now: Optional[float] = None) -> str:
-        """她自己的行动/主动发言写入记忆（§7.5 R_t 的 bot 侧时序锚）。
+        """她自己的行动/主动发言写入记忆。
 
-        只建 event 节点（sender=bot），不拆关键词 fact——行动记录不是概念
-        联想材料。让"我想"和"它做了"在记忆里接上：改签名/发说说/翻唱/
-        主动消息都会出现在下一轮意图包的"最近聊过"里，
-        消除"动的那一下我不在场"的解离叙事（11-08 观察到的架构断点）。
-        """
+    只建 event 节点（sender=bot），不拆关键词 fact——行动记录不是概念
+    联想材料。让"我想"和"它做了"在记忆里接上：改签名/发说说/翻唱/
+    主动消息都会出现在下一轮意图包的"最近聊过"里，
+
+"""
         now = now if now is not None else time.time()
         s_ext = s_ext or {}
         content = (text or "").strip()[:200]
@@ -771,9 +788,10 @@ class MemoryGraph:
                   now: Optional[float] = None) -> str:
         """存一条她自己说过的话（type=quote，sender=bot）。
 
-        quote 是表达风格语料，不是经历记忆——被 g_active / anchor_candidates /
-        recent_events 排除，不会污染"聊过什么"的时序；只供 bot_quotes 取用。
-        """
+    quote 是表达风格语料，不是经历记忆——被 g_active / anchor_candidates /
+    recent_events 排除，不会污染"聊过什么"的时序；只供 bot_quotes 取用。
+
+"""
         now = now if now is not None else time.time()
         s_ext = s_ext or {}
         nid = f"quote:{int(now * 1000)}"
@@ -782,7 +800,8 @@ class MemoryGraph:
         return nid
 
     def bot_quotes(self, limit: int = 4, now: Optional[float] = None) -> List[Dict[str, Any]]:
-        """最近的自我语录（带当时心情标签）——意图包"说话示例"数据源（§18.3）。"""
+        """最近的自我语录（带当时心情标签）——意图包"说话示例"数据源。
+"""
         now = now if now is not None else time.time()
         rows = [nd for nd in self.nodes.values()
                 if nd["type"] == "quote" and nd.get("content")]
@@ -791,7 +810,7 @@ class MemoryGraph:
         for nd in rows[:limit * 2]:  # 多取一倍候选，过滤日记体后仍够 limit 条
             txt = nd["content"]
             # 语录只收聊天体短句：日记段落（日期开头/超长）会让 few-shot 把
-            # 聊天腔带成"日记腔"，甚至让她用第一人称复述架构机制（11-08 事故）
+
             if _DIARY_RX.match(txt) or len(txt) > 90:
                 continue
             e = nd.get("E", {}) or {}

@@ -48,7 +48,8 @@ def run_local(order: WorkOrder) -> dict:
 
 # ---------------- 移交：交给外部 Agent（Trae/WorkBuddy）或人 ----------------
 def run_handoff(order: WorkOrder) -> dict:
-    """只落盘与打标记。外部 Agent 读 prompt.md 自己干；产物回目录即被收集。"""
+    """只落盘与打标记。外部 Agent 读 prompt.md 自己干；产物回目录即被收集。
+"""
     d = task_dir(order.task_id)
     (d / "READY").write_text(
         json.dumps({"task_id": order.task_id, "hint": "读 prompt.md 并执行，产物写回本目录"},
@@ -65,7 +66,8 @@ def run_trae(order: WorkOrder) -> dict:
     Trae 个人版没有 CLI，只能走 GUI：ops/delegation/trae_handoff.ps1 负责
     启动/自愈、点信任弹窗、把一句英文指令粘进输入框、轮询产物。
     这里只做三件事：把 prompt.md 送到 ASCII 工作区、调脚本、把产物收回工单目录。
-    """
+
+"""
     repo = home()
     script = repo / "ops" / "delegation" / "trae_handoff.ps1"
     if not script.exists():
@@ -251,7 +253,8 @@ def run_http_image(order: WorkOrder) -> dict:
 
 # ---------------- 生图：ComfyUI 本地（支持参考图） ----------------
 def _comfy_load_ref(base: str, path: Path) -> str:
-    """把参考图上传到 ComfyUI 的 input 目录，返回它认得的文件名。"""
+    """把参考图上传到 ComfyUI 的 input 目录，返回它认得的文件名。
+"""
     body, ctype = _multipart({"overwrite": "true"}, [("image", path)])
     resp = _post(f"{base}/upload/image", body, {"Content-Type": ctype}, timeout=60)
     return resp.get("name") or path.name
@@ -305,9 +308,10 @@ def run_rvc(order: WorkOrder) -> dict:
     """提交后自己轮询，直到出音频。默认端口 18888，与现有 RVC 推理服务一致。
 
     接口约定（可用环境变量改路径）：
-      提交 POST /submit  {text, ref_audio?, input_audio?}  -> {job_id}
-      查询 GET  /status?job_id=...  -> {state: running|done|failed, url|audio|output_path}
-    """
+    提交 POST /submit {text, ref_audio?, input_audio?} -> {job_id}
+    查询 GET /status?job_id=... -> {state: running|done|failed, url|audio|output_path}
+
+"""
     base = os.environ.get("SHIHAI_RVC", "http://127.0.0.1:18888").rstrip("/")
     submit_path = os.environ.get("SHIHAI_RVC_SUBMIT", "/submit")
     status_path = os.environ.get("SHIHAI_RVC_STATUS", "/status")

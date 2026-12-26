@@ -54,7 +54,8 @@ def _split_bubbles(text: str) -> list:
     先认换行，再认句末标点；整段太长（>220 字）说明不是分节奏，原样一条；
     拆出的条数超过 4 条，前 3 条保留节奏，多出来的并入最后一条 —— 都是几条短
     句，不会因为拆分把她的话切碎成十几条。
-    """
+
+"""
     t = (text or "").strip()
     if not t:
         return []
@@ -77,7 +78,7 @@ class DeskBridge(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
         self.config = config or {}
-        # 上一轮的脸：情绪有惯性，分类时当先验用，别一句换一张
+
         self._last_mood = ""
         context.register_web_api(
             f"/{PLUGIN_NAME}/chat", self.web_chat, ["POST"],
@@ -169,11 +170,10 @@ class DeskBridge(Star):
     # ---------- 截获回复 ----------
     @filter.on_llm_response()
     async def remember_llm_text(self, event: AstrMessageEvent, resp):
-        """先记住模型原始回复，防止后面被改成语音/清空文本。
+        """工具轮不记：那一轮的 completion_text 常常是「（伸手去看一眼…）」这种
+    动作描写，记下来会把真正的回答顶掉（桌面端就只收到一句动作）。
 
-        工具轮不记：那一轮的 completion_text 常常是「（伸手去看一眼…）」这种
-        动作描写，记下来会把真正的回答顶掉（桌面端就只收到一句动作）。
-        """
+"""
         if not getattr(event, "_desk_bridge", None):
             return
         try:
@@ -193,9 +193,9 @@ class DeskBridge(Star):
         info = getattr(event, "_desk_bridge", None)
         if not info:
             return
-        # 2026-11-23：这里有第二个 result。她一轮里常先出半句「先看他屏幕一眼」，
+
         # 调完工具再出真正的答案 —— 那是**另一个 result**，会再进一次本钩子。
-        # 原来靠 _desk_sent 直接 return，第二个 result 既没回传手机，也没被 mute，
+
         # 于是最终答案原样从 QQ 出去了（App 停在半句，QQ 收全）。现在：每一段都
         # 处理，用「已回传文本」去重，并且无论是否已回传都要拦住 QQ 出口。
         sent_texts = list(event.get_extra("_desk_sent_texts") or [])
@@ -237,7 +237,7 @@ class DeskBridge(Star):
         event.set_extra("_desk_sent", True)
         # 爱分几句说的习惯要保住：第 1 条立刻回传，其余按 QQ 的节奏补回手机。
         # 补发一律走 reply_url（extra=true，只进聊天记录），绝不走 QQ 出口 ——
-        # 2026-11-22 就是这儿漏的：behavior 的分泡对 QQ 事件生效、对手机事件被
+
         # 整段合成一条，反过来当场「多发一条」又直接 context.send_message 去了 QQ。
         # 只对 App 的流式模式分泡：桌宠走的是同步回包，它只认整段，拆了会只剩首条。
         stream = bool((info or {}).get("stream"))
@@ -262,7 +262,8 @@ class DeskBridge(Star):
 
     @staticmethod
     def _sticker_payload(path: str) -> dict:
-        """把贴纸读成 base64 塞进回传体；读不出来就返回空。"""
+        """把贴纸读成 base64 塞进回传体；读不出来就返回空。
+"""
         if not path:
             return {}
         try:
@@ -320,7 +321,8 @@ class DeskBridge(Star):
             logger.warning("[desk_bridge] 回传桌宠失败: %s", e)
 
     async def _classify_mood(self, text, context_line="", prev=""):
-        """这一句话配哪张脸。prev 是她上一轮的脸：情绪有惯性，没明显转向就别换。"""
+        """这一句话配哪张脸。prev 是她上一轮的脸：情绪有惯性，没明显转向就别换。
+"""
         try:
             provider = self.context.get_using_provider()
             if provider is None:

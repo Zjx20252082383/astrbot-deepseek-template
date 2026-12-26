@@ -1,16 +1,14 @@
 """本地看图：结构化描述一张图，替代把原图送进云端上下文。
 
-云端直发图片 ≈ 1,420-1,529 token（实测），本地结构化转述 ≈ 40-80 token。
-
 分工（见 docs/LOCAL_MODEL_SPEC.md）：
-    文字  → rapidocr（专精、确定性、置信度可查）
-    语义  → qwen2.5vl:3b（界面类型、异常、画面内容）
+    文字 → rapidocr（专精、确定性、置信度可查）
+    语义 → qwen2.5vl:3b（界面类型、异常、画面内容）
     VLM 不负责抄字 —— 3B 模型在文字密集界面上会退化循环（吐几十个 "0" 然后被截断）
 
 用法：
-    python scripts/local_vlm/look.py shot.png --schema --ocr     # 推荐：语义 + 文字
-    python scripts/local_vlm/look.py shot.png --schema           # 只要语义
-    python scripts/local_vlm/look.py shot.png --json             # 整包 JSON 给插件
+    python scripts/local_vlm/look.py shot.png --schema --ocr # 推荐：语义 + 文字
+    python scripts/local_vlm/look.py shot.png --schema # 只要语义
+    python scripts/local_vlm/look.py shot.png --json # 整包 JSON 给插件
 
 服务：Ollama @ http://127.0.0.1:11434，开机自启（OllamaServe.vbs）
 
@@ -60,7 +58,8 @@ def ocr_rows(image_path):
     为什么要坐标：抖音卡片标题一行放不下会折行，rapidocr 按行出结果，于是
     「甘肃省博物馆奇妙夜闭馆后，甘博里的文物运动会：谁」和「是最快的马#…」
     会被当成两条互不相干的文本。有坐标才能判断它们是同一张卡片里的上下半行。
-    """
+
+"""
     global _OCR
     try:
         if _OCR is None:
@@ -101,11 +100,11 @@ def merge_rows(rows):
     """把同一张卡片里被折行切断的文字拼回一句。
 
     判据（三条同时满足才拼）：
-      1) 竖直方向紧邻：下一行的顶边离上一行的底边不超过 0.45 行高
-      2) 水平方向同列：两行 x 区间重叠超过较窄一行的 50%
-      3) 语义上没断：上一行不以句末标点结尾，下一行不以 @ / 数字 / 项目符号开头
+    1) 竖直方向紧邻：下一行的顶边离上一行的底边不超过 0.45 行高
+    2) 水平方向同列：两行 x 区间重叠超过较窄一行的 50%
+    3) 语义上没断：上一行不以句末标点结尾，下一行不以 @ / 数字 / 项目符号开头
     拼完超过 120 字就放弃拼接，避免把整段正文糊成一坨。
-    """
+"""
     def box_of(r):
         xs = [p[0] for p in r["box"]]
         ys = [p[1] for p in r["box"]]
@@ -122,7 +121,8 @@ def merge_rows(rows):
     ordered.sort(key=lambda x: (x["t"], x["l"]))
 
     def is_num(t: str) -> bool:
-        """点赞数 / 时长 / 纯数字：这类块永远不参与拼接，否则会粘到标题前面。"""
+        """点赞数 / 时长 / 纯数字：这类块永远不参与拼接，否则会粘到标题前面。
+"""
         return bool(re.fullmatch(r"\d+(\.\d+)?\s*[万wW]?\s*[。]?", t)
                     or re.fullmatch(r"\d{1,2}:\d{2}", t))
 
@@ -178,9 +178,10 @@ def _bare(t: str) -> str:
 def _is_noise(t: str) -> bool:
     """是不是界面词。判定用「遮掉噪声词后还剩几个字」，比长度容差稳。
 
-    '充钻石客户端  壁纸' → 遮掉「充钻石」「客户端」「壁纸」后剩 0 个字 → 噪声
-    '大肥鱼有家了'      → 一个都没遮掉          → 不是噪声
-    """
+    '充钻石客户端 壁纸' → 遮掉「充钻石」「客户端」「壁纸」后剩 0 个字 → 噪声
+    '大肥鱼有家了' → 一个都没遮掉 → 不是噪声
+
+"""
     b = _bare(t)
     if not b:
         return True
@@ -205,7 +206,8 @@ def ocr(image_path):
 
     顺序很重要：先丢掉单字符碎片和界面词，再拼行。
     反过来的话「业」「馆」这类 OCR 碎片会先被拼到标题前面，滤都滤不干净。
-    """
+
+"""
     rows, sec, err = ocr_rows(image_path)
     if err or not rows:
         return None, sec, err
@@ -255,7 +257,8 @@ _UI_MAP = (
 
 
 def _norm_ui(raw):
-    """3B 常把枚举整串吐出来，这里按语义落到单一枚举值"""
+    """3B 常把枚举整串吐出来，这里按语义落到单一枚举值
+"""
     s = str(raw or "").strip()
     if not s:
         return "其他"
@@ -288,7 +291,8 @@ def _normalize(parsed):
 
 
 def _degenerate(raw):
-    """检测小模型退化循环：某个短值连续重复过多次"""
+    """检测小模型退化循环：某个短值连续重复过多次
+"""
     tokens = re.findall(r'"([^"]{1,8})"', raw or "")
     run = 1
     for i in range(1, len(tokens)):
@@ -300,7 +304,8 @@ def _degenerate(raw):
 
 def look(image_path, prompt=DEFAULT_PROMPT, model=DEFAULT_MODEL, timeout=TIMEOUT,
          schema=False, max_tokens=200, want_ocr=False):
-    """返回 dict: ok / source / parsed 或 text / seconds / prompt_eval / ocr"""
+    """返回 dict: ok / source / parsed 或 text / seconds / prompt_eval / ocr
+"""
     p = Path(image_path)
     if not p.is_file():
         return {"ok": False, "error": f"图片不存在: {image_path}"}

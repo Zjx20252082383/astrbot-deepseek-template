@@ -1,16 +1,16 @@
-"""识海心智核（astrbot_plugin_shihai）——论文《识海耦合动力学》的 Core-Mind Runtime。
+"""识海心智核（astrbot_plugin_shihai）——的 Core-Mind Runtime。
 
-分层（论文 §13.1，插件目录名与契约解耦、可重命名）：
-  本插件 = Core-Mind：z(t)=[e,a,θ,ψ,u,g] 动力学 + 感知 + 心跳 + 调参接口。
-  shihai_psyche   = 心理模块：ψ/依恋/防御/效能，写 psyche_state.json（core 每 tick 读）。
-  shihai_behavior = 行为模块：涌现行为空间 + 策略π + 意图包出口 + 主动执行。
-  dafeiyu/ai_cover = 平台适配器：读 mind_state.json 做情绪闸门。
+分层：
+    本插件 = Core-Mind：z(t)=[e,a,θ,ψ,u,g] 动力学 + 感知 + 心跳 + 调参接口。
+    shihai_psyche = 心理模块：ψ/依恋/防御/效能，写 psyche_state.json（core 每 tick 读）。
+    shihai_behavior = 行为模块：涌现行为空间 + 策略π + 意图包出口 + 主动执行。
+    dafeiyu/ai_cover = 平台适配器：读 mind_state.json 做情绪闸门。
 
 本插件职责：
-  1. 感知：on_llm_request 钩子里把用户消息变成 s_ext 注入情绪场 + 反馈检测（回路C）。
-  2. 心跳：每 tick 推进 ODE / 图谱衰减 / 念头积累 / 目标漂移；念头攒满时写
-     fire_pending（Behavior API 抽象指令），由 shihai_behavior 取走执行。
-  3. 调参接口：WebUI 配置页（_conf_schema.json 全参数）+ shihai_tune 工具。
+    1. 感知：on_llm_request 钩子里把用户消息变成 s_ext 注入情绪场 + 反馈检测（回路C）。
+    2. 心跳：每 tick 推进 ODE / 图谱衰减 / 念头积累 / 目标漂移；念头攒满时写
+    fire_pending（Behavior API 抽象指令），由 shihai_behavior 取走执行。
+    3. 调参接口：WebUI 配置页（_conf_schema.json 全参数）+ shihai_tune 工具。
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ class ShihaiPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.config = config
-        # 注意：get_astrbot_plugin_data_path() 返回 str，必须套 Path 才能用 / 拼接
+        # 注意：get_astrbot_plugin_data_path 返回 str，必须套 Path 才能用 / 拼接
         data_dir = Path(get_astrbot_plugin_data_path()) / SHIHAI_DATA_DIR
         data_dir.mkdir(parents=True, exist_ok=True)
         self.state_path = str(data_dir / "mind_state.json")
@@ -120,7 +120,7 @@ class ShihaiPlugin(Star):
             text = str(req.prompt or "").strip()
             # 身份锚点等本轮规则会被包在 <system_reminder> 里拼到 user 消息最前面。
             # 那不是主人说的话——不剥掉就会把「这条消息来自鑫鑫，是你的主人」这种
-            # 规则文本当成他的原话抽成记忆节点，污染整个图谱。
+
             text = re.sub(r"<system_reminder>[\s\S]*?</system_reminder>", "", text)
             text = re.sub(r"</?system_reminder>", "", text).strip()
             if text:
@@ -150,7 +150,8 @@ class ShihaiPlugin(Star):
                 logger.warning(f"[识海] 心跳异常: {type(e).__name__} {e}")
 
     def _consume_fired_ack(self):
-        """读行为插件的发送回执（shihai_fired.json），清 fire_pending。"""
+        """读行为插件的发送回执（shihai_fired.json），清 fire_pending。
+"""
         try:
             import json
             import os
@@ -167,7 +168,9 @@ class ShihaiPlugin(Star):
 
     def _consume_action_log(self):
         """消费行为插件的动作日志（action_log.jsonl：改签名/发说说/翻唱等），
-        写入图谱成为她的行动记忆（§7.5 bot 侧时序锚）——"我想"和"它做了"接上。"""
+    写入图谱成为她的行动记忆——"我想"和"它做了"接上。
+
+"""
         try:
             import json as _json
             import os as _os
@@ -208,7 +211,8 @@ class ShihaiPlugin(Star):
             logger.warning(f"[识海] 动作日志消费失败: {type(e).__name__} {e}")
 
     async def _maybe_dream(self):
-        """§7.3 梦境固化：每天 dream_hour 点做一次（g_memory 驱动的后台行为）。"""
+        """梦境固化：每天 dream_hour 点做一次（g_memory 驱动的后台行为）。
+"""
         now = time.localtime()
         dream_hour = int(self.config.get("dream_hour", 3))
         if now.tm_hour != dream_hour:
@@ -230,14 +234,14 @@ class ShihaiPlugin(Star):
     def _write_psyche_param(self, key: str, value: float) -> None:
         """把 ψ 的一项、或 θ 里属于心理模块的项写进 psyche_state.json。
 
-        心理插件（shihai_psyche）拥有这个文件的写权，core 每 tick 从 psi /
-        theta.eff / theta.send_threshold / theta.tantrum_threshold 回读并覆盖
-        自己的 state。观测台滑块和 shihai_tune 如果只写 config，下一个 tick 就被
-        旧值盖回去：面板看着生效、实际等于没改，只热了 60 秒。
+    心理插件（shihai_psyche）拥有这个文件的写权，core 每 tick 从 psi /
+    theta.eff / theta.send_threshold / theta.tantrum_threshold 回读并覆盖
+    自己的 state。观测台滑块和 shihai_tune 如果只写 config，下一个 tick 就被
+    旧值盖回去：面板看着生效、实际等于没改，只热了 60 秒。
 
-        2026-12-14 按队友 fix/personality-tuning 的口径统一：不再各处零散写
-        config，凡属心理层的键一律走这一个入口。
-        """
+    config，凡属心理层的键一律走这一个入口。
+
+"""
         if key not in _PSI_KEYS and key not in _PSYCHE_THETA_KEYS:
             return
         # 优先走心理模块自己的 set_param：它同时改内存和文件。反过来只由本插件写
@@ -275,11 +279,13 @@ class ShihaiPlugin(Star):
             logger.warning(f"[识海] {section} 落盘失败: {type(e).__name__} {e}")
 
     def _write_psyche_psi(self, key: str, value: float) -> None:
-        """兼容旧名（只写 ψ）。内部转调 _write_psyche_param。"""
+        """兼容旧名（只写 ψ）。内部转调 _write_psyche_param。
+"""
         self._write_psyche_param(key, value)
 
     async def _web_cmd(self):
-        """观测台控制通道：直接作用在与心跳同一个 engine 实例上，改完立即落盘。"""
+        """观测台控制通道：直接作用在与心跳同一个 engine 实例上，改完立即落盘。
+"""
         try:
             from quart import request as _qreq
             body = await _qreq.get_json(force=True, silent=True) or {}
@@ -409,8 +415,7 @@ class ShihaiPlugin(Star):
     @filter.llm_tool("shihai_get_state")
     async def shihai_get_state(self, event: AstrMessageEvent):
         """查看自己的识海状态：当前情绪场、念头强度、有效开口阈值、目标向量、行为Q值、最近想起的记忆、图谱规模。想汇报自己的状态、回顾"我为什么想找鑫鑫说话"、或拿不准自己此刻心境时用。回复里不要照搬数值，翻译成自然的人话。
-
-        """
+"""
         snap = self.engine.snapshot()
         e = snap["e"]
         e_cn = {"happy": "开心", "sad": "难过", "angry": "生气", "fear": "害怕",
@@ -438,12 +443,13 @@ class ShihaiPlugin(Star):
     async def shihai_recall(self, event: AstrMessageEvent, query: str = ""):
         """在识海图谱里做扩散激活召回：给一个词，返回它联想到的记忆节点（像人脑由一个念头想起一串事）。想找话题、确认记没记过某件事、或想"最近都在聊什么"时用。注意：查课表用 query_schedule，不要用这个。
 
-        Args:
-            query (str): 起点关键词，比如"肯德基"、"考试"
-        """
+    Args:
+    query (str): 起点关键词，比如"肯德基"、"考试"
+
+"""
         q = str(query or "").strip()
         if not q:
-            # 2026-11-18：模型漏传参数时 handler 直接抛 TypeError，整条 tool loop
+
             # 失败，她只能回「工具返回了一个错」。退回主人这句话当起点兜底。
             try:
                 q = str(getattr(event, "message_str", "") or "").strip()
@@ -465,12 +471,13 @@ class ShihaiPlugin(Star):
 
     @filter.llm_tool("shihai_tune")
     async def shihai_tune(self, event: AstrMessageEvent, key: str, value: str):
-        """调整识海核心动力学参数（调参接口，热生效并持久化）。鑫鑫说"把你想我的频率调高点""你情绪别退那么快"这类要求时用它。key=参数名，value=数字。常用参数：fire_threshold(开口阈值,论文2.10)、base_rate(念头基础增速)、tau_love(依恋消退小时数,默认24)、tau_happy(开心消退小时数)、kappa(刺激增益)、eta_relax(情绪惯性)、gamma_hebbian(记忆联结学习率)、alpha_coupling(情绪-记忆耦合,论文3.0)、O/C/E/A/N(大五人格0~1)、eff(自我效能)。value 传 "list" 可列出全部参数与取值范围。改完告知鑫鑫改了什么、大概什么效果。
+        """调整识海核心动力学参数（调参接口，热生效并持久化）。鑫鑫说"把你想我的频率调高点""你情绪别退那么快"这类要求时用它。key=参数名，value=数字。常用参数：fire_threshold、base_rate(念头基础增速)、tau_love(依恋消退小时数,默认24)、tau_happy(开心消退小时数)、kappa(刺激增益)、eta_relax(情绪惯性)、gamma_hebbian(记忆联结学习率)、alpha_coupling、O/C/E/A/N(大五人格0~1)、eff(自我效能)。value 传 "list" 可列出全部参数与取值范围。改完告知鑫鑫改了什么、大概什么效果。
 
-        Args:
-            key (str): 参数名，或传 "list" 查看全部可调参数
-            value (str): 目标数值（数字字符串），key=list 时留空
-        """
+    Args:
+    key (str): 参数名，或传 "list" 查看全部可调参数
+    value (str): 目标数值（数字字符串），key=list 时留空
+
+"""
         key = str(key or "").strip()
         if key == "list":
             rows = [f"{k} ∈ [{lo}, {hi}]{'（整数）' if is_int else ''}：{desc}"
@@ -500,13 +507,14 @@ class ShihaiPlugin(Star):
     @filter.llm_tool("shihai_inject_emotion")
     async def shihai_inject_emotion(self, event: AstrMessageEvent,
                                     emotion: str, intensity: str, reason: str):
-        """给情绪场注入一次外部刺激 s_ext（论文§5.1）。被鑫鑫夸了、遇到难忘的事、唱歌翻车了、被冷落了……发生明显的情绪事件时用它让心境真实变化。回复里不要提"注入/刺激"这类词。
+        """给情绪场注入一次外部刺激 s_ext。被鑫鑫夸了、遇到难忘的事、唱歌翻车了、被冷落了……发生明显的情绪事件时用它让心境真实变化。回复里不要提"注入/刺激"这类词。
 
-        Args:
-            emotion (str): happy / sad / angry / fear / love / surprise 之一
-            intensity (str): 强度 0.0~1.0，比如 0.6
-            reason (str): 一句话原因（写进日志，便于回溯行为来源）
-        """
+    Args:
+    emotion (str): happy / sad / angry / fear / love / surprise 之一
+    intensity (str): 强度 0.0~1.0，比如 0.6
+    reason (str): 一句话原因（写进日志，便于回溯行为来源）
+
+"""
         em = str(emotion or "").strip().lower()
         if em not in ("happy", "sad", "angry", "fear", "love", "surprise"):
             return "emotion 必须是 happy/sad/angry/fear/love/surprise 之一。"
@@ -526,9 +534,8 @@ class ShihaiPlugin(Star):
 
     @filter.llm_tool("shihai_dream_now")
     async def shihai_dream_now(self, event: AstrMessageEvent):
-        """立刻做一次梦境固化：重放今天的记忆、强化共激活边、修剪弱边（论文§7.3）。平时凌晨自动做；鑫鑫说"整理一下记忆"时用。
-
-        """
+        """立刻做一次梦境固化：重放今天的记忆、强化共激活边、修剪弱边。平时凌晨自动做；鑫鑫说"整理一下记忆"时用。
+"""
         result = self.engine.dream()
         return (f"梦境固化完成：重放强化 {result['replayed_pairs']} 对联结，"
                 f"修剪 {result['pruned_edges']} 条弱边，清理 {result['dropped_nodes']} 个旧节点。")

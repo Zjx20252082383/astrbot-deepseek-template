@@ -1,4 +1,5 @@
-"""课表：周次/单双周计算、被动查询、课前提醒判定与去重。"""
+"""课表：周次/单双周计算、被动查询、课前提醒判定与去重。
+"""
 from __future__ import annotations
 
 import json
@@ -24,7 +25,8 @@ _CLASS_REMIND_TEMPLATES = [
 
 
 def _valid_hm(s: str) -> bool:
-    """HH:MM 校验。"""
+    """HH:MM 校验。
+"""
     try:
         hh, mm = (int(x) for x in str(s).strip().split(":"))
     except (ValueError, TypeError):
@@ -79,7 +81,8 @@ class ScheduleStore:
         return sorted(out, key=lambda c: int(c["start"]))
 
     def _block_of(self, sec: int) -> Optional[Dict[str, str]]:
-        """返回包含该节次的课块（{start, end}）；无 blocks 或不在块内时 None。"""
+        """返回包含该节次的课块（{start, end}）；无 blocks 或不在块内时 None。
+"""
         blocks = self._data.get("blocks") or {}
         for key, blk in blocks.items():
             try:
@@ -93,9 +96,9 @@ class ScheduleStore:
     def span(self, course: Dict[str, Any]) -> tuple[str, str]:
         """一节课真实的 (上课, 下课) 时间。
 
-        课块（blocks）是唯一真值：第 3-4 节整块 09:45-11:25，不能拿第 3 节的
-        10:05 当上课时间。块缺失时才退回 sections，兼容没写 blocks 的旧课表。
-        """
+    10:05 当上课时间。块缺失时才退回 sections，兼容没写 blocks 的旧课表。
+
+"""
         st, en = int(course["start"]), int(course["end"])
         blk = self._block_of(st)
         if blk is not None and self._block_of(en) is blk:
@@ -132,9 +135,10 @@ class ScheduleStore:
                       is_quiet: bool) -> List[tuple]:
         """返回此刻到提醒窗口、且当天未去重的 (day_key, key, message)。
 
-        只判定、不写 fired：调用方发送成功后再调 mark_fired，
-        这样发送失败时下一轮仍会重试，不会因提前标记而丢提醒。
-        """
+    只判定、不写 fired：调用方发送成功后再调 mark_fired，
+    这样发送失败时下一轮仍会重试，不会因提前标记而丢提醒。
+
+"""
         if is_quiet:
             return []
         dt = datetime.fromtimestamp(now)
@@ -151,8 +155,12 @@ class ScheduleStore:
                 if key in fired:
                     continue
                 hm = self._data["sections"][str(c["start"])]
+
+
+                # 实际只剩 10 分钟，却写成"还有20分钟"），那就成了假话。
+                mins_left = max(1, int(round((start_ts - now) / 60.0)))
                 msg = _class_reminder_text(
-                    lead_minutes, self._display_name(c), hm, c["location"])
+                    mins_left, self._display_name(c), hm, c["location"])
                 result.append((day_key, key, msg))
         return result
 
@@ -175,7 +183,8 @@ class ScheduleStore:
     # ---------- 写接口：让主 Agent 能自己改课表 ----------
 
     def save(self) -> None:
-        """原子写回课表文件（先写 tmp 再 replace，断电不会留半截 JSON）。"""
+        """原子写回课表文件（先写 tmp 再 replace，断电不会留半截 JSON）。
+"""
         tmp = self.json_path.with_suffix(".json.tmp")
         tmp.write_text(
             json.dumps(self._data, ensure_ascii=False, indent=2) + "\n",
@@ -184,7 +193,8 @@ class ScheduleStore:
 
     def set_block(self, block: str, start: str = "",
                   end: str = "") -> tuple[bool, str]:
-        """改一个课块的上课/下课时间。block 形如 "3-4"。"""
+        """改一个课块的上课/下课时间。block 形如 "3-4"。
+"""
         key = str(block).strip().replace("－", "-").replace("—", "-")
         blocks = self._data.get("blocks") or {}
         if key not in blocks:
@@ -223,7 +233,8 @@ class ScheduleStore:
     def update_course(self, name: str, weekday: int = 0, start: int = 0,
                       end: int = 0, location: str = "", parity: str = "",
                       week_range: str = "") -> tuple[bool, str]:
-        """改一门课的时间/地点/周次/单双周；只写传入的字段。"""
+        """改一门课的时间/地点/周次/单双周；只写传入的字段。
+"""
         rows = self._match_courses(name)
         if not rows:
             return False, f"课表里没有「{name}」。"

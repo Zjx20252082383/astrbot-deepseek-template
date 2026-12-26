@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""仓库路径锚点（2026-12-04 目录重构后）。
+"""仓库根的唯一定义处。
 
-为什么单独一个文件：原先把仓库根写成 Path(__file__).resolve().parents[3]，
-那只在 data/plugins/<pkg>/ 的旧布局里成立。搬到 src/plugins/<pkg>/ 后，
-同一条式子对根目录文件还对，对 modules/、tools/ 里的文件就指到 src 去了。
-这里改成「往上找同时有 config/ 与 data/ 的那一层」，布局再动也不会错。
+不能按 __file__ 的层数硬推：data/plugins/<pkg>/ 与 src/plugins/<pkg>/ 层数不同，
+同一条 parents[N] 对根目录文件成立，对 modules/、tools/ 里的文件就指偏一层。
+所以向上找带 config/、data/、.gitignore 的那一级，其余模块只 import 这里的常量。
 """
 from pathlib import Path
 

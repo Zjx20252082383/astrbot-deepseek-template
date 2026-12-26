@@ -1,8 +1,7 @@
 """把 douyin_watch.json 里历史 titles 原文就地清掉，换成 hash + tags。
 
-12-11 之前，items/rounds 里存的是整段抖音文案（带话题、@、营销话术）。
 新代码不再落原文，但历史 40 条还在盘上。这个脚本只做一次转换：
-    titles        → title_hashes（sha1 前 12 位 + 长度）+ tags
+    titles → title_hashes（sha1 前 12 位 + 长度）+ tags
     rounds[].titles → rounds[].tags / title_n
 并把原文回收到一份独立备份里（只在本地，答辩前可以删）。
 

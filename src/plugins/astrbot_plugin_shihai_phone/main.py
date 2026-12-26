@@ -3,7 +3,6 @@
 链路：模型调 phone_control → 本插件 POST serve.py 的 /api/phone/action →
 手机端悬浮球（FloatingService）每 2 秒来拉一次 → 无障碍服务执行 → 回执原路返回。
 
-刻意不做的事：不常开读屏、不轮询屏幕（2026-11-24 鑫鑫定的口径，省 token）——
 只有 look 这一个动作被叫到时读一次控件文字，读完就停，不截图。
 不做替考/自动答题，不绕过任何确认动作 —— 他说「点哪就点哪」，报错照原文交回去。
 """
@@ -11,6 +10,8 @@
 from __future__ import annotations
 
 import json
+import time
+from pathlib import Path
 
 import aiohttp
 
@@ -19,8 +20,24 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, register
 
 
+def _record(action: str, args: dict, ok: bool, detail: str) -> None:
+    """把每次真下发的动作记进账本：出口那道「她说定了」的核对靠它取证。
+"""
+    try:
+        from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+        d = Path(get_astrbot_plugin_data_path()) / "shihai_phone"
+        d.mkdir(parents=True, exist_ok=True)
+        with (d / "actions.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "action": action, "args": args,
+                                "ok": bool(ok), "detail": str(detail)[:200],
+                                "from": "phone_control"}, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - 记账失败不能影响动作本身
+        pass
+
+
 def _nums(args: str, count: int, defaults: list[float]) -> list[float] | str:
-    """把 "0.5,0.8" 这种逗号串拆成定长浮点；缺的位用默认值补，多的丢掉。"""
+    """把 "0.5,0.8" 这种逗号串拆成定长浮点；缺的位用默认值补，多的丢掉。
+"""
     raw = [p.strip() for p in (args or "").replace("，", ",").split(",") if p.strip()]
     out: list[float] = []
     for i in range(count):
@@ -35,7 +52,8 @@ def _nums(args: str, count: int, defaults: list[float]) -> list[float] | str:
 
 
 def _parse_action(action: str, args: str) -> dict | str:
-    """把模型给的短串解析成 serve.py 要的 args 字典；解析失败返回错误文本。"""
+    """把模型给的短串解析成 serve.py 要的 args 字典；解析失败返回错误文本。
+"""
     a = (action or "").strip().lower()
     if a in ("tap", "long_press"):
         v = _nums(args, 2, [0.5, 0.5])
@@ -139,28 +157,29 @@ class ShihaiPhonePlugin(Star):
                             action: str, args: str = "", note: str = ""):
         """在鑫鑫的安卓手机上动手：设闹钟、开应用、点按、滑动、返回、拉通知栏。
 
-        这只手已经接在系统上了，不要说「系统里的钟跟我没有接口 / 我够不着」——
-        要设闹钟就直接调本工具，别退回去让他自己拨，也别拿「到点我喊你」顶替。
-        · 设闹钟：action="set_alarm"，args="7,30,起床"（小时 0~23，分钟 0~59，备注可省）
-        · 开应用：action="open"，args="抖音"
-        · 打开网页或 deeplink：action="open_url"，args="https://…" 或 "douyin://…"
-        · 点屏幕：action="tap"，args="0.5,0.8"（0~1 比例，左上 0,0，右下 1,1）
-        · 看一眼：action="look"（读一次当前界面的控件文字，带可点坐标；不截图、不常开）
-        · 别的：swipe / back / home / key(recents|notifications)
+    这只手已经接在系统上了，不要说「系统里的钟跟我没有接口 / 我够不着」——
+    要设闹钟就直接调本工具，别退回去让他自己拨，也别拿「到点我喊你」顶替。
+    · 设闹钟：action="set_alarm"，args="7,30,起床"（小时 0~23，分钟 0~59，备注可省）
+    · 开应用：action="open"，args="抖音"
+    · 打开网页或 deeplink：action="open_url"，args="https://…" 或 "douyin://…"
+    · 点屏幕：action="tap"，args="0.5,0.8"（0~1 比例，左上 0,0，右下 1,1）
+    · 看一眼：action="look"（读一次当前界面的控件文字，带可点坐标；不截图、不常开）
+    · 别的：swipe / back / home / key(recents|notifications)
 
-        什么时候该 look：点完不确定界面变没变、要找框里写了什么、他问你「现在屏幕上是啥」。
-        读回来的每条后面带 @x,y 的，就是可点的位置，直接拿去做 tap 的 args。
-        别每步都读（那是常驻读屏，费钱）；一两步关键的地方读一次就够。
-        纯视频/图片页读不到文字，这时要看画面得让鑫鑫开「一起看」，别硬读。
+    什么时候该 look：点完不确定界面变没变、要找框里写了什么、他问你「现在屏幕上是啥」。
+    读回来的每条后面带 @x,y 的，就是可点的位置，直接拿去做 tap 的 args。
+    别每步都读（那是常驻读屏，费钱）；一两步关键的地方读一次就够。
+    纯视频/图片页读不到文字，这时要看画面得让鑫鑫开「一起看」，别硬读。
 
-        手机没在线时本工具会直接回「手机没来取这条指令」，照原文告诉他，不要说成
-        做不到。没回执就是没成，不许当成已经成功。
+    手机没在线时本工具会直接回「手机没来取这条指令」，照原文告诉他，不要说成
+    做不到。没回执就是没成，不许当成已经成功。
 
-        Args:
-            action(string): tap（点一下）/ long_press（长按）/ swipe（滑动）/ back（返回）/ home（回桌面）/ open（按名字开应用）/ open_url（开 deeplink 或网页）/ set_alarm（设闹钟）/ key（recents 或 notifications）/ look（看一眼当前界面文字）
-            args(string): tap 填 "x,y"；long_press 填 "x,y,毫秒"；swipe 填 "x1,y1,x2,y2,毫秒"；open 填应用名如「抖音」；open_url 填完整地址如 douyin:// 或 https://…；set_alarm 填 "小时,分钟,备注" 如 "7,30,起床"；key 填 recents/notifications；back、home、look 留空
-            note(string): 一句话说明这步在干嘛（可选，方便排查，如「点开抖音搜索框」）
-        """
+    Args:
+    action(string): tap（点一下）/ long_press（长按）/ swipe（滑动）/ back（返回）/ home（回桌面）/ open（按名字开应用）/ open_url（开 deeplink 或网页）/ set_alarm（设闹钟）/ key（recents 或 notifications）/ look（看一眼当前界面文字）
+    args(string): tap 填 "x,y"；long_press 填 "x,y,毫秒"；swipe 填 "x1,y1,x2,y2,毫秒"；open 填应用名如「抖音」；open_url 填完整地址如 douyin:// 或 https://…；set_alarm 填 "小时,分钟,备注" 如 "7,30,起床"；key 填 recents/notifications；back、home、look 留空
+    note(string): 一句话说明这步在干嘛（可选，方便排查，如「点开抖音搜索框」）
+
+"""
         spec = _parse_action(action, args)
         if isinstance(spec, str):
             return f"参数没解析成：{spec}"
@@ -169,18 +188,24 @@ class ShihaiPhonePlugin(Star):
             "args": spec, "note": note, "wait": self.wait,
         }, timeout=self.wait + 12)
         if isinstance(data, str):
+            _record((action or "").strip().lower(), spec, False, data)
             return data
         if data.get("status") == "ok":
-            return f"执行成功：{data.get('detail') or '完成'}"
-        return ("没成功：" + str(data.get("message") or data.get("detail")
-                                  or data.get("status") or data))
+            detail = data.get('detail') or '完成'
+            _record((action or "").strip().lower(), spec, True, detail)
+            return f"执行成功：{detail}"
+        msg = str(data.get("message") or data.get("detail")
+                  or data.get("status") or data)
+        _record((action or "").strip().lower(), spec, False, msg)
+        return "没成功：" + msg
 
     @filter.llm_tool("phone_status")
     async def phone_status(self, event: AstrMessageEvent):
         """查一下手机现在能不能被操作：在线吗、有没有积压的指令。
 
-        用户问「手机连上了吗」「你摸得到我手机吗」时调用，不要凭空猜。
-        """
+    用户问「手机连上了吗」「你摸得到我手机吗」时调用，不要凭空猜。
+
+"""
         data = await self._get("/api/phone/status", timeout=8)
         if isinstance(data, str):
             return data
@@ -235,4 +260,3 @@ class ShihaiPhonePlugin(Star):
         elif action == "key":
             arg_text = "recents"
         yield event.plain_result(await self.phone_control(event, action, arg_text, ""))
-

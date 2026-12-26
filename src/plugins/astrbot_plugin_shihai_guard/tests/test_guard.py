@@ -1,9 +1,9 @@
 """守护层单测（不依赖 AstrBot，直接 pytest）。
 
 覆盖三类故障的复现与拦截：
-  test_case_completed_exam      记忆错乱：已完成事项被当作待办
-  test_quote_isolation          上下文割裂：自己说过的话被当作事实复述
-  test_persona_state_assertion  人格分裂：静态断言与 ψ 抢解释权
+    test_case_completed_exam 记忆错乱：已完成事项被当作待办
+    test_quote_isolation 上下文割裂：自己说过的话被当作事实复述
+    test_persona_state_assertion 人格分裂：静态断言与 ψ 抢解释权
 """
 
 from __future__ import annotations
@@ -32,7 +32,8 @@ def test_when_label_boundaries():
 
 
 def test_case_completed_exam():
-    """R_t 必须把"已考完"排在"明天要考"之前，时序纪律才可能被遵守。"""
+    """R_t 必须把"已考完"排在"明天要考"之前，时序纪律才可能被遵守。
+"""
     nodes = [
         _node("event:old", "聊到：明天上午考试呀", 17),
         _node("event:new", "聊到：已经考完了呀", 4),
@@ -67,7 +68,8 @@ def test_persona_state_assertion():
 
 
 def test_persona_discipline_exemption():
-    """纪律命令不是人格断言：绝不+动词应豁免，绝不+情绪形容词仍报警。"""
+    """纪律命令不是人格断言：绝不+动词应豁免，绝不+情绪形容词仍报警。
+"""
     discipline = "正常聊天时绝不当冷淡，绝不许复制榜单，绝不说不会。"
     assert persona.scan_persona(discipline)["pass"]
     state = "你绝不生气，也绝不难过。"
@@ -84,7 +86,8 @@ def test_style_params_bounds_and_monotonic():
 
 
 def test_arbitrate_rejects_overlap():
-    """I4：状态字段与风格字段键空间必须不相交。"""
+    """I4：状态字段与风格字段键空间必须不相交。
+"""
     try:
         persona.arbitrate({"emotion": 0.3, "style_params": {}},
                           {"style_params": {}})

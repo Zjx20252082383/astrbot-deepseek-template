@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""把账单和日志合成一份可核对的花费结构，输出 JSON 供建表。"""
+"""把账单和日志合成一份可核对的花费结构，输出 JSON 供建表。
+"""
 import bisect
 import csv
 import io
@@ -71,7 +72,8 @@ PATROL = re.compile(r"巡逻|patrol", re.I)
 DIARY = re.compile(r"diary|日记", re.I)
 
 def label_for(i):
-    """从第 i 行往前找 300 秒内的活动标记。"""
+    """从第 i 行往前找 300 秒内的活动标记。
+"""
     end_t = times[i]
     tag = "后台自省/记忆维护"
     for back in range(i, max(-1, i - 60), -1):

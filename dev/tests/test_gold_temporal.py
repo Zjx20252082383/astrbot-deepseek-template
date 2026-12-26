@@ -2,8 +2,8 @@
 """P1-b 槽位装配的验收测试：人工标注集（窗数量 + 端点）。
 
 门槛（用户定的口径，不达标不许进 P2 双写）：
-    时间窗数量召回  20/20
-    区间端点准确率  ≥ 19/20
+    时间窗数量召回 20/20
+    区间端点准确率 ≥ 19/20
 
 跑法（Windows）：
     python -m pytest tests/test_gold_temporal.py -q
@@ -42,7 +42,8 @@ def _iso(ts: float) -> str:
 
 
 def _compare(case, res):
-    """返回 (窗数是否正确, 端点是否都对, 差异说明)。"""
+    """返回 (窗数是否正确, 端点是否都对, 差异说明)。
+"""
     want = case["windows"]
     if len(res.intervals) != len(want):
         return False, False, "窗数 %d != 期望 %d" % (len(res.intervals), len(want))
@@ -78,7 +79,8 @@ def test_gold_gate():
 
 
 def test_inferred_is_flagged():
-    """无日期词的句子必须自报 date_inferred，不许静默当成今天。"""
+    """无日期词的句子必须自报 date_inferred，不许静默当成今天。
+"""
     case = next(c for c in CASES if c["id"] == "E40")
     assert _run(case).date_inferred is True
 

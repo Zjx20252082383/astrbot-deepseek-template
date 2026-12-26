@@ -47,7 +47,8 @@ class AdbError(RuntimeError):
 
 
 class Adb:
-    """一台设备的 adb 会话。serial 为空时用唯一在线设备。"""
+    """一台设备的 adb 会话。serial 为空时用唯一在线设备。
+"""
 
     def __init__(self, adb_path: str = "adb", serial: Optional[str] = None,
                  timeout: int = 25):
@@ -97,9 +98,10 @@ class Adb:
     def dump(self, retries: int = 3) -> str:
         """拉一次界面树。
 
-        uiautomator dump 偶尔会失败（界面正在动），所以带重试；
-        始终失败说明当前窗口拿不到无障碍信息（例如视频全屏）。
-        """
+    uiautomator dump 偶尔会失败（界面正在动），所以带重试；
+    始终失败说明当前窗口拿不到无障碍信息（例如视频全屏）。
+
+"""
         last = ""
         for _ in range(retries):
             try:
@@ -134,7 +136,8 @@ class Adb:
     def find(self, text: Optional[str] = None, desc: Optional[str] = None,
              rid: Optional[str] = None, contains: bool = True,
              xml: Optional[str] = None) -> Optional[Node]:
-        """按文本/描述/资源 id 找第一个匹配节点。"""
+        """按文本/描述/资源 id 找第一个匹配节点。
+"""
         for n in self.nodes(xml):
             if text is not None:
                 if (text in n.text) if contains else (n.text == text):
@@ -156,7 +159,8 @@ class Adb:
         self.tap(*node.center)
 
     def tap_text(self, *candidates: str, timeout: float = 8.0) -> bool:
-        """依次尝试多个文案，出现哪个点哪个。"""
+        """依次尝试多个文案，出现哪个点哪个。
+"""
         deadline = time.time() + timeout
         while time.time() < deadline:
             for c in candidates:
@@ -196,14 +200,13 @@ class Adb:
     def type_text(self, text: str, adb_keyboard: str = "com.android.adbkeyboard") -> None:
         """输入文本（含中文）。
 
-        `input text` 只认 ASCII，遇到中文会直接抛 NullPointerException，
-        所以统一走 ADBKeyboard 的广播。参数用 base64 传，避免中文经过
-        adb shell 那一层时被重新编码成乱码——实测 ADB_INPUT_TEXT 的
-        `--es` 传中文不可靠，ADB_INPUT_B64 稳。
+    `input text` 只认 ASCII，遇到中文会直接抛 NullPointerException，
+    所以统一走 ADBKeyboard 的广播。参数用 base64 传，避免中文经过
+    `--es` 传中文不可靠，ADB_INPUT_B64 稳。
 
-        自动处理输入法切换：输入前切到 ADB Keyboard，输完切回原来的，
-        不影响用户日常打字。
-        """
+    不影响用户日常打字。
+
+"""
         if not text:
             return
         if adb_keyboard not in self.shell("pm", "list", "packages"):
@@ -228,5 +231,6 @@ class Adb:
                 time.sleep(0.3)
 
     def clear_text(self) -> None:
-        """清空当前输入框（同样依赖 ADBKeyboard）。"""
+        """清空当前输入框（同样依赖 ADBKeyboard）。
+"""
         self.shell("am", "broadcast", "-a", "ADB_CLEAR_TEXT")

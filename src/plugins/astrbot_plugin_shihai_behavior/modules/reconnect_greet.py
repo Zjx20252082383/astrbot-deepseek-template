@@ -1,6 +1,4 @@
-"""QQ 重连后的补偿性主动开口（2026-12-09 鑫鑫提的）。
-
-场景：协议端（SnowLuma）掉线时，AstrBot 这边还活着，写出去的每条消息都撞
+"""场景：协议端（SnowLuma）掉线时，AstrBot 这边还活着，写出去的每条消息都撞
 `aiocqhttp.exceptions.ApiNotAvailable`——她没有"死"，只是发不出话。协议端
 回来以后，如果她已经 **12 小时以上** 没出过声，这里让她结合"断了多久、现在
 几点、断开前最后在聊什么"主动说一句，而不是等下一轮念头阈值自然轮到。
@@ -22,7 +20,6 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
-# 断多久算"太久没说话"：12 小时是鑫鑫 2026-12-09 给的口径
 GAP_HOURS = 12.0
 # 探针节流：一分钟看一次连接状态，够用且不吵
 PROBE_EVERY = 60.0
@@ -45,7 +42,8 @@ def _weekday(ts: float) -> str:
 
 
 def in_quiet(ts: Optional[float] = None) -> bool:
-    """夜间免打扰：23:00–07:00 不主动开口。"""
+    """夜间免打扰：23:00–07:00 不主动开口。
+"""
     hour = time.localtime(float(ts if ts is not None else time.time())).tm_hour
     if QUIET_START <= QUIET_END:
         return QUIET_START <= hour < QUIET_END
@@ -83,13 +81,14 @@ def qq_up(client: Any) -> Optional[bool]:
     `call_action` 会抛 ApiNotAvailable，拿它当探针等于每次心跳都往墙上撞一次。
 
     登记表可能藏在三层不同的对象上，取决于调用方拿到的是哪一个：
-      · `CQHttp._wsr_api_clients`            —— 适配器本体（dict）
-      · `UnifiedApi._wsr_api._api_clients`  —— CQHttp.api（本插件 platform_client
-        取到的就是它，`bot.api` 返回 self._api）
-      · `WebSocketReverseApi._api_clients`  —— 直接拿到 wsr api 的情况
+    · `CQHttp._wsr_api_clients` —— 适配器本体（dict）
+    · `UnifiedApi._wsr_api._api_clients` —— CQHttp.api（本插件 platform_client
+    取到的就是它，`bot.api` 返回 self._api）
+    · `WebSocketReverseApi._api_clients` —— 直接拿到 wsr api 的情况
     判不了（属性都不在、适配器换代）时返回 None，调用方按"不开口"处理：
     宁可这次不说，也不要在错误的状态下说。
-    """
+
+"""
     if client is None:
         return None
     candidates = []
@@ -113,7 +112,8 @@ def build_task(gap_sec: float, now_ts: float,
 
     只描述情境，不做情绪指定——情绪由意图包里的「此刻情绪」给。
     明确排除三类她最容易犯的开场：解释技术原因、道歉腔、确认对方还在。
-    """
+
+"""
     gap_h = max(0.0, float(gap_sec)) / 3600.0
     # 账本读不出来时调用方会给 1e9 秒（≈31 年）当"很久"，这种数字不能写进情境
     gap_desc = "很久" if gap_h >= 720 else f"大约 {gap_h:.1f} 小时"
@@ -150,13 +150,13 @@ RECV_STATE_MAX_AGE = 24 * 3600.0
 def snowluma_recv_state(log_dir: Any, now_ts: Optional[float] = None) -> Optional[bool]:
     """SnowLuma 收信健康：True 正常 / False 哑了 / None 无记录。
 
-    为什么单看反向 WS 不够：2026-12-10 晚 QQ 客户端的收信路径从 13:17 起
     哑了 87 分钟，而进程、端口、反向 WS 全都 Established——探针永远等不到
     「不通→通」的翻转，重连开口一次也不会触发。运行日志里的
     `[Hook] receive path stale ... reporting good=false` 与
     `receive path recovered` 是进程之外唯一能反映收信真实状态的信号，
     纯文件读取，不需要 HTTP 口令（那条路 7 种写法全是 401）。
-    """
+
+"""
     if not log_dir:
         return None
     try:
@@ -212,7 +212,8 @@ def snowluma_recv_state(log_dir: Any, now_ts: Optional[float] = None) -> Optiona
 
 
 def link_state(client: Any, log_dir: Any = None) -> Optional[bool]:
-    """综合判据：反向 WS 通 + SnowLuma 收信健康，两条都通才算通。"""
+    """综合判据：反向 WS 通 + SnowLuma 收信健康，两条都通才算通。
+"""
     ws = qq_up(client)
     if ws is False:
         return False

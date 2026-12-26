@@ -1,15 +1,14 @@
 # -*- coding: utf-8 -*-
 """抖音评论自动巡逻：自己看评论、自己写回复、自己发出去。
 
-鑫鑫的要求（2026-11-15）：「让她自己回，不用我管，她发作品向我要验证码就行」。
 所以这条链路上**没有人工确认**——但它必须有工程护栏，因为「发出去」不可撤销：
 
-  1. 只读扫描：`web_douyin.py scan` 只读页面，不动任何按钮。
-  2. 台账去重：`data/douyin_media/replied_comments.json` 里回过的 key 不再回。
-  3. 频率上限：每轮 ≤3 条、每小时 ≤6 条、每天 ≤20 条。
-  4. 内容护栏：广告/引流/链接/超长评论一律跳过；回复超过 40 字截断。
-  5. 连续失败 3 次 → 停 1 小时，避免把风控打醒。
-  6. 发布（publish）**不在这条链路里**：发作品仍然要鑫鑫的验证码/口令。
+    1. 只读扫描：`web_douyin.py scan` 只读页面，不动任何按钮。
+    2. 台账去重：`data/douyin_media/replied_comments.json` 里回过的 key 不再回。
+    3. 频率上限：每轮 ≤3 条、每小时 ≤6 条、每天 ≤20 条。
+    4. 内容护栏：广告/引流/链接/超长评论一律跳过；回复超过 40 字截断。
+    5. 连续失败 3 次 → 停 1 小时，避免把风控打醒。
+    6. 发布（publish）**不在这条链路里**：发作品仍然要鑫鑫的验证码/口令。
 
 为什么要它：旧链路只会在对话里被调用，且作品 ID 写死一条，
 新作品的评论既读不到、也没人去看。
@@ -67,22 +66,21 @@ _SKIP_PATTERNS = (
 
 
 class DouyinPatrol:
-    """后台巡逻循环。单个实例，随插件 initialize / terminate 起停。"""
+    """后台巡逻循环。单个实例，随插件 initialize / terminate 起停。
+"""
 
-    # 2026-11-16 鑫鑫定：从「15 分钟一轮」改成「每天 12:00 执行一次」。
-    # 原来 900s 一轮全天扫一遍页面，一天 96 次 Playwright 启动；绝大多数轮次
+
     # 只打印「没有待回评论」，白开浏览器。该做的事只有一件：中午看一眼新评论。
-    #
-    # 2026-11-20 鑫鑫定：12:00 回评论这件事整体交给观测台那条 cron
+
+
     # （job ecb607ce「每天中午自己回评论」，active_agent 驱动），
     # 这里**不再回评论**，只负责「先评论、后汇报」里的后半截。
-    #
-    # 2026-11-25 鑫鑫定：中午那条汇报太吵（昨晚 22:31 的一句，第二天 12:10 又冒一遍），
-    # 改到夜里 23:20 报一次，赶在 23:30「每晚写日记」之前，跟日记连着看；
+
+
     # 账本改游标制：只报上次汇报之后的新发言，每条只报一次。
     RUN_HOUR = 23
     RUN_MINUTE = 20
-    REPLY_ENABLED = False   # 回评论已交给 cron；这里的 one_round() 只留作回滚用
+    REPLY_ENABLED = False   # 回评论已交给 cron；这里的 one_round 只留作回滚用
     WARMUP = 90             # 启动后先等 90 秒，别和插件初始化抢资源
     MAX_PER_ROUND = 3
     MAX_PER_HOUR = 6
@@ -94,7 +92,7 @@ class DouyinPatrol:
     def __init__(self, context, enabled: bool = True, sender=None,
                  bg_provider_id: str = ""):
         self.context = context
-        # 后台链路专用 provider（2026-11-20）：回评论属于"事后补"，用不思考的
+
         # 副本省钱；空值=走会话模型。由 main.py 从 toolbox.bg_provider_id 传入。
         self.bg_provider_id = str(bg_provider_id or "")
         self.sender = sender          # 汇报要私聊发给鑫鑫；为空则只写 App
@@ -108,7 +106,7 @@ class DouyinPatrol:
     def _load_state(self) -> dict:
         try:
             return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 - 首次运行没有状态文件
+        except Exception:
             return {"sent": []}
 
     def _save_state(self, st: dict) -> None:
@@ -147,7 +145,8 @@ class DouyinPatrol:
             self._task = None
 
     def _delay_to_next_run(self) -> float:
-        """到下一个 12:00 还有多少秒；今天已过就排到明天。"""
+        """到下一个 12:00 还有多少秒；今天已过就排到明天。
+"""
         now = datetime.now()
         target = now.replace(hour=self.RUN_HOUR, minute=self.RUN_MINUTE,
                              second=0, microsecond=0)
@@ -158,8 +157,8 @@ class DouyinPatrol:
     async def _loop(self) -> None:
         await asyncio.sleep(self.WARMUP)
         while True:
-            # 先等到 12:10 再动手。原来这里是「睡 90 秒 → 立刻 one_round() → 再排到明天」，
-            # 于是每次重启都会当场多回一轮：11-20 00:29 启动，00:32 就回了一条，
+
+
             # 看上去像「时不时就回一次」，其实是重启在回，不是定时在回。
             delay = self._delay_to_next_run()
             logger.info("[douyin-patrol] 下一轮 %d 分钟后（每天 %02d:%02d 汇报一次）",
@@ -185,7 +184,8 @@ class DouyinPatrol:
     # ---------- 每日汇报 ----------
 
     def _collect_statements(self, since: Optional[float] = None) -> list[dict]:
-        """上次汇报之后她在评论区说过的话，把两份账本合成一条时间线。"""
+        """上次汇报之后她在评论区说过的话，把两份账本合成一条时间线。
+"""
         now = time.time()
         floor = float(since) if since else (now - REPORT_WINDOW)
         rows: list[dict] = []
@@ -230,7 +230,7 @@ class DouyinPatrol:
         return rows
 
     def _format_report(self, rows: list[dict]) -> str:
-        # 2026-12-11：原来开头是「这段在评论区说了 N 句：」，读着像工作日志。
+
         # 去掉计数，让话本身先出来。
         lines = ["这是我这段时间在评论区留下的几句："]
         for r in rows[:REPORT_APP_MAX]:
@@ -245,13 +245,14 @@ class DouyinPatrol:
         return "\n".join(lines)
 
     def _write_app_chat(self, text: str) -> None:
-        """写进 App 聊天记录：与 serve.py 的 CHAT_FILE 同一个文件、同一套结构。"""
+        """写进 App 聊天记录：与 serve.py 的 CHAT_FILE 同一个文件、同一套结构。
+"""
         today = datetime.now().strftime("%Y-%m-%d")
         try:
             data = json.loads(APP_CHAT_FILE.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 data = {}
-        except Exception:  # noqa: BLE001 - 首次没有文件
+        except Exception:
             data = {}
         if not isinstance(data.get("items"), list):
             data = {"date": today, "items": []}
@@ -271,7 +272,8 @@ class DouyinPatrol:
             logger.warning(f"[douyin-patrol] 写 App 聊天记录失败: {type(e).__name__} {e}")
 
     async def report_round(self) -> None:
-        """把上次汇报之后的新发言汇总成一条，QQ 和 App 各发一份。"""
+        """把上次汇报之后的新发言汇总成一条，QQ 和 App 各发一份。
+"""
         st = self._load_state()
         try:
             since = float(st.get("last_report_at") or 0)
@@ -398,7 +400,7 @@ class DouyinPatrol:
             text = (text or "").strip().strip('"“”').strip()
             text = text.replace("\n", " ").strip()
             # 埋点记**截断前**的长度：下面按 REPLY_MAX_CHARS 截到 40，
-            # 记截断后永远是常数，看不出模型有没有变懒（2026-11-20）。
+
             log_len("douyin-patrol", text)
             return text[: self.REPLY_MAX_CHARS]
         except Exception as e:  # noqa: BLE001

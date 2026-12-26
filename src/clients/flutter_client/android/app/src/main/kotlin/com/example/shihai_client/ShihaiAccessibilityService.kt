@@ -38,6 +38,9 @@ class ShihaiAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         inst = this
+        // 手一连上就自己开轮询：以前只靠悬浮球，球一关闹钟就再也定不上。
+        runCatching { PhonePoller.start(applicationContext) }
+            .onFailure { Log.w(TAG, "启动指令轮询失败", it) }
         Log.i(TAG, "无障碍服务已连上")
     }
 

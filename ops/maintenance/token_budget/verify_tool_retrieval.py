@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """长尾验证集评测：读 query_set.csv（40 个工具：真实高频 Top-20 + 长尾随机 20），
 用运行时 tool_index.json 的向量复现 ToolRetriever 的混合打分，输出：
-  - 每条的检索名次 / Top-10 是否命中
-  - head / tail 两个分段的召回率（这才是「长尾召回」的诚实口径）
-  - 生效可见率（常驻工具本来就一直在 prompt 里，命中与否不影响可见）
+    - 每条的检索名次 / Top-10 是否命中
+    - head / tail 两个分段的召回率（这才是「长尾召回」的诚实口径）
+    - 生效可见率（常驻工具本来就一直在 prompt 里，命中与否不影响可见）
 
 产物：scripts/token_budget/query_set_result.csv
 

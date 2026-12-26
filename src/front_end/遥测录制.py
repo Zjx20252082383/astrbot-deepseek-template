@@ -4,7 +4,7 @@
 每秒读一次 http://127.0.0.1:6191/api/state，把关键输入/输出参数追加到
 assets/history.jsonl，供观测台「时间曲线」视图按多种时间刻度回放。
 
-用法：  python 遥测录制.py    （建议用隐藏窗口后台运行）
+用法： python 遥测录制.py （建议用隐藏窗口后台运行）
 """
 import json
 import os
@@ -17,7 +17,8 @@ OUT = os.path.join(HERE, "assets", "history.jsonl")
 
 
 def _read_token():
-    """从 serve_config.json 取访问令牌，保持令牌只在一处维护。"""
+    """从 serve_config.json 取访问令牌，保持令牌只在一处维护。
+"""
     try:
         with open(os.path.join(HERE, "serve_config.json"), encoding="utf-8") as fh:
             return str(json.load(fh).get("token", ""))
@@ -27,8 +28,9 @@ def _read_token():
 
 def _read_port():
     """端口跟 serve_config.json 走，缺省 6191（正式端口）。
-    8899 只是 11-19 临时改过一次，已回退；这里读配置而不是写死，
-    是为了以后改端口只改一处，不至于脚本和服务的端口再次分叉。"""
+    是为了以后改端口只改一处，不至于脚本和服务的端口再次分叉。
+
+"""
     try:
         with open(os.path.join(HERE, "serve_config.json"), encoding="utf-8") as fh:
             return int(json.load(fh).get("port", 6191))
@@ -61,7 +63,7 @@ def extract(state):
     for k in DIMS:
         if k in e:
             six[k] = round(_num(e.get(k)), 4)
-    # 2026-12-04 参数合并：原来「想开口的冲动 u」「开口的门槛 θ」两条曲线，现在只留
+
     # 一条带符号的「表达意愿度」= u − θ。正值=在门槛之上（想开口），负值=还压着
     # （憋着不说），0=恰好到线。两个数仍在 state 里，只是不再当两个独立参数落盘。
     # 顺手删掉「总体情绪强度」——它只是 ‖e‖ 的二次换算，六个维度已经各自在图上。
@@ -77,7 +79,7 @@ def extract(state):
         "nodes": int(_num(graph.get("nodes"))),
         "suppress": int(_num(state.get("suppress_until"))),
         "streak": int(_num(state.get("streak_count"))),
-        # 自主动手的两个参数（2026-11-25）：由插件行为层算出，serve.py 的
+
         # /api/state 直接带过来。数值单位是 0~1 的强度，不是次数。
         "boredom": round(_num(state.get("boredom")), 4),
         "curiosity": round(_num(state.get("curiosity")), 4),

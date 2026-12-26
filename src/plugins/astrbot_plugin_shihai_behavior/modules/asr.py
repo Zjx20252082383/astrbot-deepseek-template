@@ -7,7 +7,6 @@
 QQ 收到的语音是 Silk v3（tencent 封装，文件头 ``\\x02#!SILK_V3``）。faster-whisper
 底层走 PyAV/ffmpeg，而 ffmpeg 不认识 silk，直接喂进去会解码失败、静默返回空。
 所以这里先用 ``pysilk.decode`` 解成 16bit/24kHz/单声道 PCM，包成 wav 再转写。
-（实测：7.26 秒的 QQ silk 解码 0.01 秒，转写 2 秒。）
 """
 from __future__ import annotations
 
@@ -25,7 +24,6 @@ logger = logging.getLogger("shihai_asr")
 _model = None
 _model_lock = None
 
-# QQ / 微信语音的 silk 头：tencent 带 v3 标记，也有不带 \x02 的老版本
 _SILK_HEADS = (b"\x02#!SILK_V3", b"#!SILK_V3")
 
 
@@ -39,7 +37,8 @@ def _get_lock():
 
 
 def _load_model():
-    """懒加载模型，首次调用时下载（~500MB）。CPU 上约 44 秒，务必放到线程里跑。"""
+    """懒加载模型，首次调用时下载（~500MB）。CPU 上约 44 秒，务必放到线程里跑。
+"""
     global _model
     if _model is not None:
         return _model
@@ -61,18 +60,18 @@ def _load_model():
 
 
 def warm_up() -> bool:
-    """启动时预热模型。调用方应丢到线程里跑，别卡事件循环。"""
+    """启动时预热模型。调用方应丢到线程里跑，别卡事件循环。
+"""
     return _load_model() is not None
 
 
 def get_model():
     """把已加载（或正在加载）的模型对象交出去，给 asr_local 复用。
 
-    为什么要共享：asr.py 和 asr_local.py 原先各持一份 WhisperModel，等于
-    small 模型在内存里存了两份（各约 500MB），而且启动预热加载的是前者的
-    那一份、真正做识别的是后者的那一份 —— 预热完全白做，第一条语音照样
-    现拉 40 多秒。两边统一到一个单例上，内存减半，预热才真的有意义。
-    """
+    两个模块必须共用同一个实例：各持一份等于同一个模型在内存里存两份，
+    而且预热加载的那份不是真正做识别的那份——预热白做，第一条语音还要现场加载。
+
+"""
     return _load_model()
 
 
@@ -85,7 +84,8 @@ def _silk_to_wav(silk_bytes: bytes):
     """Silk v3 -> 24kHz/16bit/单声道 wav，返回临时文件路径；失败返回 None。
 
     调用方负责删除返回的文件。
-    """
+
+"""
     try:
         import pysilk
 
@@ -124,7 +124,8 @@ def _run_whisper(path: str) -> str:
 
 
 def transcribe_bytes(audio_bytes: bytes, suffix: str = ".mp3") -> str:
-    """直接转语音字节流（QQ 语音常常只给 base64）。silk 自动解码。"""
+    """直接转语音字节流（QQ 语音常常只给 base64）。silk 自动解码。
+"""
     if not audio_bytes:
         return ""
     if _looks_silk(audio_bytes):
@@ -151,7 +152,8 @@ def transcribe_bytes(audio_bytes: bytes, suffix: str = ".mp3") -> str:
 
 
 def transcribe(audio_path: str) -> str:
-    """把语音文件转成文字。silk/amr/mp3/wav 都吃，失败返回空字符串。"""
+    """把语音文件转成文字。silk/amr/mp3/wav 都吃，失败返回空字符串。
+"""
     if not audio_path or not os.path.isfile(audio_path):
         return ""
     try:
@@ -168,15 +170,16 @@ def transcribe(audio_path: str) -> str:
 
 
 def analyze_acoustics(audio_bytes: bytes, suffix: str = ".mp3") -> dict:
-    """声学刺激提取（§9）：ASR 之外提取语速、能量、停顿，转化为情绪刺激。
+    """声学刺激提取：ASR 之外提取语速、能量、停顿，转化为情绪刺激。
 
     返回：
-        text: str  转写文字
-        speed: float  语速（字/秒），正常约 4-5
-        energy: float  能量（RMS 0-1），0.5 为正常
-        pause_ratio: float  停顿占比（0-1），越高越犹豫/难过
-        emotion_hint: str  声学特征推断的情绪提示（给 prompt 用）
-    """
+    text: str 转写文字
+    speed: float 语速（字/秒），正常约 4-5
+    energy: float 能量（RMS 0-1），0.5 为正常
+    pause_ratio: float 停顿占比（0-1），越高越犹豫/难过
+    emotion_hint: str 声学特征推断的情绪提示（给 prompt 用）
+
+"""
     if not audio_bytes:
         return {"text": "", "speed": 0.0, "energy": 0.0, "pause_ratio": 0.0, "emotion_hint": ""}
 
@@ -265,8 +268,6 @@ def analyze_acoustics(audio_bytes: bytes, suffix: str = ".mp3") -> dict:
 
 
 # =============================================================================
-# 本地离线识别（原 modules/asr_local.py，2026-12-04 并入本文件）
-#
 # 同一个能力的两条后端：上面是 whisper（联网/通用），这里是 faster-whisper
 # 本地 CPU 推理（断网可用、延迟稳定）。合并前后者只被 voice.py 引用，
 # 却单独占一个模块名，目录里看不出「语音识别只有一处」。
@@ -289,7 +290,8 @@ _CPU_THREADS = 4
 
 
 def set_logger(fn: Optional[Callable[[str], None]]) -> None:
-    """由插件注入 logger.info，脚本里可不设。"""
+    """由插件注入 logger.info，脚本里可不设。
+"""
     global _fw_logger
     _fw_logger = fn
 
@@ -304,7 +306,8 @@ def _log(msg: str) -> None:
 
 
 def available() -> bool:
-    """本地后端是否可用（依赖装没装）。"""
+    """本地后端是否可用（依赖装没装）。
+"""
     try:
         import faster_whisper  # noqa: F401
         return True
@@ -355,15 +358,15 @@ def transcribe_with_meta(
     """同 transcribe，但把置信度也带回来。
 
     为什么要带置信度：whisper 在语音短、口音重、噪声大时会「硬编」出一句
-    语法通顺但意思全错的话（实测 "能去提讲一下吗?" 就是 1.8 秒语音硬编出来的）。
     如果下游直接把这句话当用户说的内容去回答，就会答非所问，而且比「没听清，
     再说一遍」糟得多。置信度就是判断该不该硬答的依据。
 
     Returns:
-        {"text": str, "avg_logprob": float, "no_speech_prob": float,
-         "duration": float, "cost": float}
-        文件不存在/为空时 text 为空串，avg_logprob 为 0.0。
-    """
+    {"text": str, "avg_logprob": float, "no_speech_prob": float,
+    "duration": float, "cost": float}
+    文件不存在/为空时 text 为空串，avg_logprob 为 0.0。
+
+"""
     empty = {"text": "", "avg_logprob": 0.0, "no_speech_prob": 1.0,
              "duration": 0.0, "cost": 0.0}
     if not file_path or not os.path.isfile(file_path):
@@ -420,20 +423,22 @@ def transcribe_local(
     """把音频转成简体中文文本（只要文字，不要置信度）。
 
     Args:
-        file_path: 本地音频路径（wav/mp3/amr 等，由 av 解码）
-        model_size: faster-whisper 模型名，默认 small
-        language: 语种，默认 zh
-        max_seconds: 只转开头这么多秒，防止一条 5 分钟语音把 CPU 拖死
+    file_path: 本地音频路径（wav/mp3/amr 等，由 av 解码）
+    model_size: faster-whisper 模型名，默认 small
+    language: 语种，默认 zh
+    max_seconds: 只转开头这么多秒，防止一条 5 分钟语音把 CPU 拖死
     Returns:
-        识别文本；空/失败返回 None（由调用方决定怎么降级）
-    """
+    识别文本；空/失败返回 None（由调用方决定怎么降级）
+
+"""
     return transcribe_with_meta(
         file_path, model_size, language, beam_size, max_seconds
     )["text"] or None
 
 
 def warmup(model_size: str = _DEFAULT_MODEL) -> None:
-    """可选：启动后预热模型，避免第一条语音等 2~4 秒。"""
+    """可选：启动后预热模型，避免第一条语音等 2~4 秒。
+"""
     try:
         _get_model(model_size)
     except Exception as exc:

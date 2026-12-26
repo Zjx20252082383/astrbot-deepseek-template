@@ -25,8 +25,6 @@ SYSTEM_FORBIDDEN = (
     "不输出密钥、手机号、身份证号等敏感串",
 )
 
-# 2026-12-11：原来默认 C:/shihai/out|state|assets，但本机没有 C:\shihai，
-# 工单目录会落在不存在的盘根。改成仓库内 data/delegation，靠向上找仓库根定位，
 # 源码副本与运行副本都能推对。
 def home() -> Path:
     env = os.environ.get("SHIHAI_HOME")
@@ -43,7 +41,8 @@ def _sub(name: str) -> Path:
 
 
 class OrderRejected(Exception):
-    """工单在受理阶段就被闸门拦下。"""
+    """工单在受理阶段就被闸门拦下。
+"""
 
     def __init__(self, code: str, detail: str):
         super().__init__(f"{code}: {detail}")
@@ -92,7 +91,8 @@ def task_dir(task_id: str) -> Path:
 
 
 def _inside(path: Path, root: Path) -> bool:
-    """realpath 之后再比前缀。符号链接与 .. 都在这步被摊平。"""
+    """realpath 之后再比前缀。符号链接与 .. 都在这步被摊平。
+"""
     try:
         return os.path.commonpath([str(path.resolve()), str(root.resolve())]) == str(root.resolve())
     except (ValueError, OSError):
@@ -127,7 +127,8 @@ def new_order(
     max_wait_s: int = 900,
     task_id: str | None = None,
 ) -> WorkOrder:
-    """受理一张工单：校验、建目录、拷参考图、落 workorder.json。"""
+    """受理一张工单：校验、建目录、拷参考图、落 workorder.json。
+"""
     deliver = deliver.strip().lower()
     executor = executor.strip().lower()
     if deliver not in DELIVER_KINDS:

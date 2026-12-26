@@ -1,18 +1,15 @@
 # -*- coding: utf-8 -*-
 """读 astrbot.log 里的 [cache-diag] / [recall-diag]，给出可判定的结论。
 
-设计前提（2026-11-13 实测定位后确立）：
-  1. 命中率掉到 ~1.8k（只剩固定前缀）的那些轮，与"是否重启"无必然关系，
-     而与"这一轮是否改写了历史"（长文档瘦身 / 窗口裁剪 / 打断补录）有关。
-     所以判据不是"重启了几次"，而是 ctxh 是否等于 ctxprev。
-  2. seq=1 必为冷启动，缓存必然为 0，一律剔除；否则它会污染均值。
-  3. 金额只认账单，本脚本只输出结构指标（token 规模、命中率、recall 使用率），
-     不折算成钱。
+    1. 命中率掉到 ~1.8k（只剩固定前缀）的那些轮，与"是否重启"无必然关系，
+    而与"这一轮是否改写了历史"（长文档瘦身 / 窗口裁剪 / 打断补录）有关。
+    所以判据不是"重启了几次"，而是 ctxh 是否等于 ctxprev。
+    2. seq=1 必为冷启动，缓存必然为 0，一律剔除；否则它会污染均值。
+    3. 金额只认账单，本脚本只输出结构指标（token 规模、命中率、recall 使用率），
+    不折算成钱。
 
 用法：
-  python scripts/analyze_cache_diag.py                # 全量
-  python scripts/analyze_cache_diag.py 2026-11-13     # 指定日期
-  python scripts/analyze_cache_diag.py 2026-11-13 --raw   # 逐条打印
+    python scripts/analyze_cache_diag.py # 全量
 """
 from __future__ import annotations
 
@@ -131,7 +128,7 @@ def main():
     )
     print("\n  → 若两组差异显著，则'前缀断裂'是命中率的主因，与重启无关。")
 
-    # ---- 固定前缀实测 ----
+
     lowc = [r["ic"] for r in warm if r["hit"] < 10 and r["ic"] > 0]
     print("\n【三】固定前缀规模")
     if lowc:

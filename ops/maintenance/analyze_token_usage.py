@@ -2,21 +2,21 @@
 """按 request_type 分层统计**真实 token**（数据源：[cache-diag]）。
 
 为什么换口径（重要）：
-  1) [diag] 只在一轮的第一步打印（同一 turn 里 req 被复用、`_diag_done` 已置位），
-     所以**工具续轮请求根本不进 [diag]**，用 [diag] 数请求数会漏掉续轮。
-  2) [diag] 打的是字符数（还含裁剪前/截断前的量），只能当上界。
-  3) [cache-diag] 来自响应侧，带 provider 返回的**真实** in_other / in_cached / out，
-     而且每次 LLM 调用都会打一条——续轮也覆盖。所以 token 口径以它为准。
+    1) [diag] 只在一轮的第一步打印（同一 turn 里 req 被复用、`_diag_done` 已置位），
+    所以**工具续轮请求根本不进 [diag]**，用 [diag] 数请求数会漏掉续轮。
+    2) [diag] 打的是字符数（还含裁剪前/截断前的量），只能当上界。
+    3) [cache-diag] 来自响应侧，带 provider 返回的**真实** in_other / in_cached / out，
+    而且每次 LLM 调用都会打一条——续轮也覆盖。所以 token 口径以它为准。
 
 request_type 归类（全部用客观信号，不按时间猜）：
-  - cron      ：[diag] 的 sid_kind=cron（数字型会话，定时/后台任务）
-  - tool_loop ：同一个 seq 出现第 2 条及以后的响应（同一 turn 的工具续轮）
-  - first     ：本轮是会话首条（[diag] 的 ctx_msgs==0）
-  - continue  ：其余真人新消息
+    - cron ：[diag] 的 sid_kind=cron（数字型会话，定时/后台任务）
+    - tool_loop ：同一个 seq 出现第 2 条及以后的响应（同一 turn 的工具续轮）
+    - first ：本轮是会话首条（[diag] 的 ctx_msgs==0）
+    - continue ：其余真人新消息
 
-  · 「真实成本」按百炼 deepseek-v4.1-flash 实际单价折算（元/百万 token，忙时）：
-      未命中输入 2.0、缓存命中输入 **0.04（即输入价的 2%，不是 20%）**、输出 8.0。
-      早前版本误按 20% 折算，导致「缓存价值」被高估 10 倍。
+    · 「真实成本」按百炼 deepseek-v4.1-flash 实际单价折算（元/百万 token，忙时）：
+    未命中输入 2.0、缓存命中输入 **0.04（即输入价的 2%，不是 20%）**、输出 8.0。
+    早前版本误按 20% 折算，导致「缓存价值」被高估 10 倍。
 
 用法：python scripts/analyze_token_usage.py
 """

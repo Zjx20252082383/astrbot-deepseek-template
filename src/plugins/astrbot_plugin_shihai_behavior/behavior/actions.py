@@ -1,13 +1,12 @@
-"""涌现行为空间（论文 §12 的可执行注册表；当前注册 13 条，另有 46 个 LLM 工具）。
+"""涌现行为空间。
 
-涌现接口：behaviors.json 是行为注册表的唯一真源（首次运行时从默认表写出），
 每个行为声明自己的触发条件（requires：情绪阈值 / 目标阈值 / 可用锚点），
 行为由动力学状态"自然涌现"——状态满足条件 + π 打分最高者被选中。
 增删行为、调触发阈值 = 编辑 behaviors.json 或调用 behavior_tune 工具，无需改代码。
 
-needs 字段 = 执行依赖的适配器（论文 §13.1 Platform Adapter）：
-    ""          行为插件自己就能完成（生成一句话发给鑫鑫）
-    "ai_cover"  需要 RVC 翻唱服务（v1 不自动触发，留作涌现候选）
+needs 字段 = 执行依赖的适配器：
+    "" 行为插件自己就能完成（生成一句话发给鑫鑫）
+    "ai_cover" 需要 RVC 翻唱服务（v1 不自动触发，留作涌现候选）
 """
 
 from __future__ import annotations
@@ -20,14 +19,12 @@ from typing import Any, Dict, List, Optional
 # 锚点类型（核心 fire_pending.anchors[].kind）→ 缺省行为映射
 
 # 说话形态（本地决定"该说什么"，LLM 只负责把这一句填出来）。
-#
 # 为什么必须分：四个主动来源不能等价。冷落抬升是"她有点想说话"，承诺临近是
 # "有件事必须说清楚"，自发漂移是"想分享个东西"。如果不分，就会出这种场面——
 # 她自己无聊了，突然严肃提醒你交材料。这是人格分裂，不是个性。
-#
-# chat   : 轻量搭话，不携带任何待办/要求
+# chat : 轻量搭话，不携带任何待办/要求
 # remind : 明确提醒，必须带出"什么事、什么时候"
-# share  : 分享手上的东西，不借机提要求
+# share : 分享手上的东西，不借机提要求
 SPEECH_KIND: Dict[str, str] = {
     "proactive_greeting": "chat",
     "care_inquiry":       "chat",
@@ -43,7 +40,8 @@ SPEECH_KIND: Dict[str, str] = {
 
 
 def speech_kind_of(action: Optional[Dict[str, Any]]) -> str:
-    """取行为的说话形态。注册表里没写就按 id 查表，再退 chat。"""
+    """取行为的说话形态。注册表里没写就按 id 查表，再退 chat。
+"""
     if not action:
         return "chat"
     explicit = str(action.get("speech_kind") or "").strip()
@@ -109,7 +107,7 @@ DEFAULT_BEHAVIORS: List[Dict[str, Any]] = [
      "intent_type": "主动关心", "proactive": True, "needs": "qzone",
      "phi": {"g_self": 0.5, "g_relation": 0.2}, "requires": {},
      "anchor": ["will", "recent", "revisit"], "enabled": True},
-    # 发抖音（2026-11-19）：先只做「想」。needs 留空 = 不需要任何外部出口，
+
     # 由本插件自己说一句话给鑫鑫；生成与发布都不在这条链路上。
     {"id": "douyin_idea", "label": "想说发抖音", "category": "自我表露",
      "intent_type": "主动分享", "proactive": True, "needs": "",
@@ -126,10 +124,8 @@ DEFAULT_BEHAVIORS: List[Dict[str, Any]] = [
 
 
 def load_registry(path: str) -> List[Dict[str, Any]]:
-    """加载 behaviors.json；不存在则从默认表写出。坏文件回退默认表。
-
-    老注册表没有 speech_kind 字段，读出来时按 id 补齐，不用手改 json。
-    """
+    """老注册表没有 speech_kind 字段，读出来时按 id 补齐，不用手改 json。
+"""
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8-sig") as fh:
@@ -158,7 +154,8 @@ def save_registry(path: str, behaviors: List[Dict[str, Any]]) -> None:
 
 
 def check_requires(action: Dict[str, Any], state: Dict[str, Any]) -> bool:
-    """涌现条件：行为的行为由状态决定（requires 全部满足才进入候选）。"""
+    """涌现条件：行为的行为由状态决定（requires 全部满足才进入候选）。
+"""
     req = action.get("requires") or {}
     emo_req = req.get("emotion") or {}
     e = state.get("e", {}) or {}

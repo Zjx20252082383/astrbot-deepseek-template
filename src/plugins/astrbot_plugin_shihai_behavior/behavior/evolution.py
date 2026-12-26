@@ -1,19 +1,19 @@
-"""三层慢演化（论文 §17.7 的代码落点）。
+"""三层慢演化。
 
 L1 行为基因：只改 behaviors.json 里已经存在的参数（novelty / cooldown / anchor），
-              不新增字段、不改 requires 的语义；
+    不新增字段、不改 requires 的语义；
 L2 策略先验：只调 PolicyEngine 的 epsilon_max（探索强度），不改 β、不改状态方程；
 L3 叙事层：把“这周哪种行为被回应得多、哪种总没回音”写成一条观察笔记，
-          只作为可读的自述，不进入 G_active、不进入锚点候选。
+    只作为可读的自述，不进入 G_active、不进入锚点候选。
 
 三条硬边界：
-  1. 只写 evolution overlay（data/plugin_data/shihai/behavior_evolution.json），
-     不直接改 behaviors.json，回滚就是删 overlay；
-  2. 所有参数有界，单次扰动小（novelty ±0.04，cooldown ±10%，epsilon ±0.03）；
-  3. 默认 24h 才评估一次，样本不足 3 次的行为不动。
+    1. 只写 evolution overlay（data/plugin_data/shihai/behavior_evolution.json），
+    不直接改 behaviors.json，回滚就是删 overlay；
+    2. 所有参数有界，单次扰动小（novelty ±0.04，cooldown ±10%，epsilon ±0.03）；
+    3. 默认 24h 才评估一次，样本不足 3 次的行为不动。
 
-它和 §11（θ 快更新）、§17.4（动作集内探索）是嵌套关系，不是替代：
-§11 改阈值，§17.4 在固定动作集里探索，本模块才改动作集自身的参数先验。
+它和（θ 快更新）（动作集内探索）是嵌套关系，不是替代：
+    改阈值 在固定动作集里探索，本模块才改动作集自身的参数先验。
 """
 
 from __future__ import annotations
@@ -39,7 +39,8 @@ def _clamp(v: float, lo: float, hi: float) -> float:
 
 
 class EvolutionEngine:
-    """读行为注册表 + 行为回执，产出有界的慢演化 overlay。"""
+    """读行为注册表 + 行为回执，产出有界的慢演化 overlay。
+"""
 
     def __init__(self, data_dir: Path, enabled: bool = True,
                  interval_hours: float = 24.0):
@@ -122,7 +123,8 @@ class EvolutionEngine:
         })
 
     def mark_replied(self, action_id: str, decision_ts: float):
-        """鑫鑫对上一次主动消息有回应：只记一次，避免每 20s 重复打点。"""
+        """鑫鑫对上一次主动消息有回应：只记一次，避免每 20s 重复打点。
+"""
         if not self.enabled or not action_id:
             return
         key = f"{action_id}:{round(float(decision_ts or 0), 3)}"

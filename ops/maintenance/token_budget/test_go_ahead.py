@@ -2,7 +2,6 @@
 """抖音授权闸门单测：该过的要过，不能过的绝不能过。
 
 判定放宽的收益：一次调用就能发，省掉「先准备→她说发→再发」的往返。
-风险点：11-15 那次误发（"你能发抖音吗"被当成授权）不能复现。
 """
 import sys
 sys.path.insert(0, r"E:\Users\zjx\Desktop\deepseek接QQ小号\plugins")

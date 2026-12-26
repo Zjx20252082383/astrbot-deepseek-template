@@ -3,7 +3,6 @@
 
 背景：tool loop 每追加一次工具结果就再请求一次模型，query 取自
 event.message_str，续轮与首轮是**同一句**。改造前每次都跑 embed + 全量打分，
-产出的 keep 与上一轮逐字相同。这里验证短路生效且集合不变。
 """
 import asyncio, sys, os
 sys.path.insert(0, r"E:\Users\zjx\Desktop\deepseek接QQ小号\plugins")

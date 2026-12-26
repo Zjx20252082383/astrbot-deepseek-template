@@ -1,8 +1,5 @@
 # -*- coding: utf-8 -*-
-"""反重复 / 外部素材池 / 承诺一致（2026-12-11）。
-
-要治的病（鑫鑫原话）：
-    "画过一只橘猫之后画画都画橘猫，唱过晴天就让她唱什么都唱晴天"；
+""""画过一只橘猫之后画画都画橘猫，唱过晴天就让她唱什么都唱晴天"；
     "说好了要发什么，结果最后又不按说好的"；
     "全都是在既有历史对话随便用 LLM 应付一个当下的产物"。
 
@@ -11,9 +8,8 @@
 也就是**她所有产物的原料只有一口锅：自己的历史**。这里补三道闸：
 
     1) 反重复：recent_artifacts.json 记近 14 天的主题；生成前给"别再重复"
-       的清单，生成后用相似度判重（判重命中就当作这条不成立）。
+    的清单，生成后用相似度判重（判重命中就当作这条不成立）。
     2) 外部素材池：课表、未完成待办、账本统计——不是从聊天记录里取的料。
-    3) 承诺一致：她刚在聊天里说过"要发什么"，就把那段原话取出来当硬约束。
 
 纪律：只读写自己的 json；任何解析失败一律返回"没有"，绝不抛异常挡住主链路。
 """
@@ -48,7 +44,8 @@ def _day_cut(ts: float, days: int) -> float:
 
 
 class Novelty:
-    """三道闸的唯一入口。data_dir 传 plugin_data/shihai 目录。"""
+    """三道闸的唯一入口。data_dir 传 plugin_data/shihai 目录。
+"""
 
     def __init__(self, data_dir: Any, plugin_dir: Any = None) -> None:
         self.data_dir = Path(data_dir)
@@ -83,11 +80,17 @@ class Novelty:
     def _gc(self, items: Dict[str, List[Dict[str, Any]]], days: int = KEEP_DAYS) -> None:
         cut = _day_cut(time.time(), days)
         for kind, rows in list(items.items()):
+            if str(kind) == "sing_ban":
+                # 禁唱名单不过期：鑫鑫亲手否掉的歌（如非原唱版《晴天》）不该 14 天后
+                # 又被她的候选清单捡回来。
+                items[kind] = rows[-40:]
+                continue
             kept = [r for r in rows if float(r.get("t", 0) or 0) >= cut]
             items[kind] = kept[-40:]
 
     def mark(self, kind: str, key: str, extra: str = "") -> None:
-        """记一笔"做过什么"。key 用主题本身（画面描述 / 歌名 / 说说明题 / 做的事）。"""
+        """记一笔"做过什么"。key 用主题本身（画面描述 / 歌名 / 说说明题 / 做的事）。
+"""
         k = str(key or "").strip()
         if not k:
             return
@@ -108,7 +111,8 @@ class Novelty:
         return [k for k in keys if k]
 
     def forbid(self, kind: str, days: int = KEEP_DAYS, limit: int = 8) -> str:
-        """生成前的"别再重复"提示块。没有记录就返回空串。"""
+        """生成前的"别再重复"提示块。没有记录就返回空串。
+"""
         keys = self.recent(kind, days)[-limit:]
         if not keys:
             return ""
@@ -120,7 +124,8 @@ class Novelty:
 
     def dup(self, kind: str, text: str, days: int = KEEP_DAYS,
             threshold: float = 0.55) -> Optional[str]:
-        """生成后判重：命中返回最像的那条旧主题，否则 None。"""
+        """生成后判重：命中返回最像的那条旧主题，否则 None。
+"""
         now = str(text or "")
         for old in self.recent(kind, days):
             if _sim(now, old) >= threshold:
@@ -130,7 +135,8 @@ class Novelty:
     # ---------------- 外部素材池 ----------------
 
     def today_classes(self) -> List[str]:
-        """今天要上的课（来自 schedule.json，与聊天记录无关）。"""
+        """今天要上的课（来自 schedule.json，与聊天记录无关）。
+"""
         if not self.plugin_dir:
             return []
         try:
@@ -176,7 +182,8 @@ class Novelty:
         return hits[:4]
 
     def open_tasks(self, limit: int = 3) -> List[str]:
-        """今天还没做完的待办（来自 tasks.json）。"""
+        """今天还没做完的待办（来自 tasks.json）。
+"""
         try:
             raw = json.loads((self.data_dir / "tasks.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -193,7 +200,8 @@ class Novelty:
         return out[-limit:]
 
     def ledger_stats(self) -> List[str]:
-        """她自己的账本统计（不是对话内容）。"""
+        """她自己的账本统计（不是对话内容）。
+"""
         out: List[str] = []
         try:
             sb = self.data_dir / "sandbox"
@@ -205,7 +213,8 @@ class Novelty:
         return out
 
     def pool(self) -> List[str]:
-        """外部素材候选：课表 / 待办 / 账本统计。按可用性给，最多 6 条。"""
+        """外部素材候选：课表 / 待办 / 账本统计。按可用性给，最多 6 条。
+"""
         items: List[str] = []
         try:
             items.extend(self.today_classes())
@@ -226,11 +235,17 @@ class Novelty:
     # ---------------- 唱过的歌 ----------------
 
     def songs(self, limit: int = 8, days: int = 7) -> List[str]:
-        """本地翻唱库里有伴奏的歌名，排除最近唱过的。"""
-        base = self.data_dir.parent / "astrbot_plugin_ai_cover" / "downloads"
+        """从来进不了她的候选清单——等于导入了也看不见。两处一起扫。
+"""
+        dirs = [self.data_dir.parent / "astrbot_plugin_ai_cover" / "downloads",
+                self.data_dir / "cover_library"]
         titles: List[str] = []
-        try:
-            for p in sorted(glob.glob(str(base / "*.mp3"))):
+        for base in dirs:
+            try:
+                files = sorted(glob.glob(str(base / "*.mp3")))
+            except OSError:
+                continue
+            for p in files:
                 name = os.path.splitext(os.path.basename(p))[0]
                 # 下载来的文件有两种尾巴：`_2668397359`（纯数字）和
                 # `_00256shB4BZSui`（字母数字混排的资源 ID），都要剥掉。
@@ -240,11 +255,10 @@ class Novelty:
                 name = re.sub(r"\s*[（(][^）)]*[）)]", "", name).strip()
                 if name and name not in titles:
                     titles.append(name)
-        except OSError:
-            return []
         sung = set(self.recent("sing", days))
-        fresh = [t for t in titles if t not in sung]
-        return (fresh or titles)[:limit]
+        banned = set(self.recent("sing_ban", 3650))
+        fresh = [t for t in titles if t not in sung and t not in banned]
+        return (fresh or [t for t in titles if t not in banned])[:limit]
 
     def songs_block(self) -> str:
         cand = self.songs()
@@ -257,7 +271,8 @@ class Novelty:
     # ---------------- 承诺一致 ----------------
 
     def promise_from(self, rows: List[Dict[str, Any]]) -> str:
-        """从刚才的对话里，把她自己说过"要发什么"的那句原话取出来。"""
+        """从刚才的对话里，把她自己说过"要发什么"的那句原话取出来。
+"""
         keys = ("发条", "发一条", "要发", "说好", "等会儿发", "待会发", "我就发")
         for r in reversed(list(rows or [])):
             if str(r.get("role", "")) != "assistant":
@@ -274,10 +289,11 @@ class Novelty:
     def now_class(self, before: int = 45, after: int = 20) -> str:
         """此刻正在上、或马上要上的那节课；对不上就返回空。
 
-        为什么只在这点窗口里给：他嫌她"什么时候都在做同样的事"。课表这条
-        素材只有卡在时间上才有意义——上课前四十五分钟内问一句"今天这节难不难"
-        像人，半夜三点提课表就像神经。对不上就不给，别让她硬塞。
-        """
+    为什么只在这点窗口里给：他嫌她"什么时候都在做同样的事"。课表这条
+    素材只有卡在时间上才有意义——上课前四十五分钟内问一句"今天这节难不难"
+    像人，半夜三点提课表就像神经。对不上就不给，别让她硬塞。
+
+"""
         now = time.localtime()
         cur = now.tm_hour * 60 + now.tm_min
         for row in self.today_classes():

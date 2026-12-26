@@ -1,12 +1,10 @@
 """记忆库维护 CLI（原 modules/memory_v2.py 的 __main__ 入口）。
 
-合并（2026-12-04）之后引擎住在 modules/memory.py 里，入口挪到这里。
-
 用法（工作目录=插件根）：
-    python tools/memory_maint.py                     # 打印条数与衰减自检
-    python tools/memory_maint.py --backfill-imp      # 回填重要度
+    python tools/memory_maint.py # 打印条数与衰减自检
+    python tools/memory_maint.py --backfill-imp # 回填重要度
     python tools/memory_maint.py --backfill-imp --force
-    python tools/memory_maint.py --degrade-legacy    # 先停 AstrBot 再跑（会整库 save）
+    python tools/memory_maint.py --degrade-legacy # 先停 AstrBot 再跑（会整库 save）
 """
 
 import sys

@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """中国象棋：规则引擎 + 中文谱着互转 + Pikafish(UCI) 适配 + 内置兜底。
 
-为什么 LLM 不下棋（2026-11-25 鑫鑫定）：
     大模型算棋又贵又臭——一步要烧几百 token 思考，还常走出非法着法。
     棋规、算度全部留在本地；LLM 只负责把引擎的着法翻译成人话 + 说垃圾话。
     一次交互进上下文的只有：用户着法（~10 token）+ 引擎回的 JSON（~60 token）。
@@ -48,7 +47,8 @@ PROJ = _find_proj()
 
 
 def _pika_dir() -> Path:
-    """引擎目录：新布局 deps/pikafish，老布局 engines/pikafish，谁在就用谁。"""
+    """引擎目录：新布局 deps/pikafish，老布局 engines/pikafish，谁在就用谁。
+"""
     for _d in (PROJ / "deps" / "pikafish", PROJ / "engines" / "pikafish"):
         if _d.is_dir():
             return _d
@@ -128,7 +128,8 @@ def side_of(piece: str) -> str:
 # ---------- 着法生成（伪合法） ----------
 
 def _palace(r: int, f: int) -> bool:
-    """九宫：file 3-5，rank 0-2（红）或 7-9（黑）"""
+    """九宫：file 3-5，rank 0-2（红）或 7-9（黑）
+"""
     return 3 <= f <= 5 and (0 <= r <= 2 or 7 <= r <= 9)
 
 
@@ -147,7 +148,8 @@ KING_STEP = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
 
 def gen_moves(board: list[list[str]], side: str) -> list[tuple[int, int, int, int]]:
-    """伪合法着法 (f0, r0, f1, r1)。不滤送将，不滤对脸——legal_moves 里滤。"""
+    """伪合法着法 (f0, r0, f1, r1)。不滤送将，不滤对脸——legal_moves 里滤。
+"""
     out: list[tuple[int, int, int, int]] = []
     for r in range(10):
         for f in range(9):
@@ -243,7 +245,8 @@ def _find_king(board: list[list[str]], side: str) -> tuple[int, int] | None:
 
 
 def in_check(board: list[list[str]], side: str) -> bool:
-    """side 一方的将/帅是否被攻击（含将帅照面）。"""
+    """side 一方的将/帅是否被攻击（含将帅照面）。
+"""
     me = _find_king(board, side)
     if me is None:
         return True   # 没王就是被吃光了
@@ -279,7 +282,8 @@ def legal_moves(board: list[list[str]], side: str) -> list[tuple[int, int, int, 
 
 
 def coord_move(text: str) -> tuple[int, int, int, int] | None:
-    """'h2e2' → (7,2,4,2)；非法返回 None。"""
+    """'h2e2' → (7,2,4,2)；非法返回 None。
+"""
     t = text.strip().lower()
     if len(t) != 4 or t[0] not in FILES or t[2] not in FILES:
         return None
@@ -296,7 +300,8 @@ def _num(s: str) -> int:
 
 
 def _col_of_file_no(n: int, side: str) -> int:
-    """路号 → file。红：file = 9-n；黑：file = n-1。"""
+    """路号 → file。红：file = 9-n；黑：file = n-1。
+"""
     return (9 - n) if side == "w" else (n - 1)
 
 
@@ -309,7 +314,8 @@ def parse_cn_move(board: list[list[str]], side: str, text: str):
 
     返回 (move, "") 成功；(None, 原因) 失败。颜色以当前行动方为准，
     但兵/卒、帅/将这类颜色锁死的字用来交叉校验。
-    """
+
+"""
     t = re.sub(r"[\s，,。]", "", str(text))
     m = coord_move(t)
     if m:
@@ -394,7 +400,8 @@ def parse_cn_move(board: list[list[str]], side: str, text: str):
 
 def fmt_cn_move(board: list[list[str]], side: str,
                 mv: tuple[int, int, int, int]) -> str:
-    """坐标着法 → 标准谱着（在走之前的位置上命名）。"""
+    """坐标着法 → 标准谱着（在走之前的位置上命名）。
+"""
     f0, r0, f1, r1 = mv
     pc = board[r0][f0]
     name = NAME_R[pc.upper()] if pc.isupper() else NAME_B[pc]
@@ -423,7 +430,8 @@ def fmt_cn_move(board: list[list[str]], side: str,
 
 
 def render_board(board: list[list[str]]) -> str:
-    """紧凑文本棋盘。黑在上（顶标黑方路号），红在下（底标红方路号）。"""
+    """紧凑文本棋盘。黑在上（顶标黑方路号），红在下（底标红方路号）。
+"""
     def cn(piece: str) -> str:
         return "." if piece == "." else (
             NAME_R.get(piece.upper(), "?") if piece.isupper()
@@ -439,7 +447,8 @@ def render_board(board: list[list[str]]) -> str:
 # ---------- Pikafish（UCI） ----------
 
 class Pikafish:
-    """常驻引擎子进程。挂了自动重起一次，再挂就抛给调用方走兜底。"""
+    """常驻引擎子进程。挂了自动重起一次，再挂就抛给调用方走兜底。
+"""
 
     def __init__(self, movetime_ms: int = 500):
         self.movetime = movetime_ms
@@ -477,7 +486,8 @@ class Pikafish:
         raise RuntimeError(f"等 {token} 超时")
 
     def best_move(self, fen: str) -> str:
-        """返回 'h2e2' 形式；无着可走返回 ''。"""
+        """返回 'h2e2' 形式；无着可走返回 ''。
+"""
         for attempt in (1, 2):
             try:
                 self._send(f"position fen {fen}")
@@ -566,7 +576,8 @@ def _greedy_move(board: list[list[str]], side: str):
 # ---------- 对局状态 ----------
 
 class ChessGame:
-    """单例对局。状态落盘，重启不丢。"""
+    """单例对局。状态落盘，重启不丢。
+"""
 
     def __init__(self):
         self.board = board_from_fen(START_FEN)
@@ -588,7 +599,8 @@ class ChessGame:
             return 0
 
     def _sync(self) -> None:
-        """别的进程（手机棋盘服务）可能改过同一个存档，动之前先看一眼。"""
+        """别的进程（手机棋盘服务）可能改过同一个存档，动之前先看一眼。
+"""
         st = self._file_stamp()
         if st and st != self._stamp:
             self._load()
@@ -639,7 +651,8 @@ class ChessGame:
                 "board": render_board(self.board), "status": "playing"}
 
     def _engine_reply(self) -> dict:
-        """轮到引擎（黑方）走一步。"""
+        """轮到引擎（黑方）走一步。
+"""
         fen = board_to_fen(self.board, "b")
         move_txt, via = "", ""
         try:
@@ -682,7 +695,8 @@ class ChessGame:
                 "board": render_board(self.board), "status": "playing"}
 
     def play(self, text: str) -> dict:
-        """用户走一步（中文谱着或坐标），引擎回一步。全程本地，0 云 token。"""
+        """用户走一步（中文谱着或坐标），引擎回一步。全程本地，0 云 token。
+"""
         self._sync()
         if self.status == "over":
             return {"ok": False, "error": "这局已经结束了，想再来调用 chess_new 开新局",

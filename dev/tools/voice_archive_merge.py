@@ -2,12 +2,9 @@
 """把 voice_archive 里攒下的语音合并成一条，顺带报够不够 RVC 训练。
 
 用法：
-    python tools/voice_archive_merge.py                # 合并 + 报告
-    python tools/voice_archive_merge.py --dry-run      # 只统计不合并
+    python tools/voice_archive_merge.py # 合并 + 报告
+    python tools/voice_archive_merge.py --dry-run # 只统计不合并
 
-背景（2026-11-16）：
-    dafeiyu_core.py 的 _cleanup_later 原来是发完 60 秒 os.remove，等于每发一条
-    语音就销毁一条，voice_cache 里只剩删失败的幸存者。已改成归档到
     voice_archive/<日期>/。这个脚本就是定期来收割的。
 
 RVC 训练一般要 10~30 分钟干净人声，脚本按这个门槛给结论。
@@ -31,7 +28,8 @@ TARGET_MIN, TARGET_MAX = 10, 30
 
 
 def probe(path: Path) -> float:
-    """返回秒数，失败给 0"""
+    """返回秒数，失败给 0
+"""
     try:
         out = subprocess.run(
             [str(FFPROBE), "-v", "error", "-show_entries", "format=duration",

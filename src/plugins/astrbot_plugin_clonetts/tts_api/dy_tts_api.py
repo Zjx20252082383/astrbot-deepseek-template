@@ -12,7 +12,7 @@ from ..utils.mp3_base64_to_wav_base64 import mp3_base64_to_wav_base64
 
 async def tts_http_stream(self, text,context_texts):
     headers = {
-        "X-Api-Key": self.api_key, # 新版控制台 API Key
+        "X-Api-Key": self.api_key,
         "X-Api-Resource-Id": "seed-icl-2.0" if self.voice_type.startswith("S_") else "seed-tts-2.0", # 支持预设音色
         "X-Api-Request-Id": str(uuid.uuid4()), # 标识客户端请求ID
         "Content-Type": "application/json",

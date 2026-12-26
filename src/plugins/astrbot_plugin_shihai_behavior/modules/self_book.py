@@ -1,25 +1,23 @@
-"""她自己的本子（2026-12-03）——她写"想做什么、什么时候再回到这儿"，代码只记账和放行。
+"""她自己的本子：想做的事由她写、由她放行、由她收尾。
 
-鑫鑫原话：「给我一块自己能写下'想做什么、什么时候再开口'的地方，代码只管记账和
-放行」。
 沿用意愿格的两条契约，再加一条：
 
-  ① 只由她写。add / close 都只能经她的工具调用进来，代码不生成、不改写、不润色
-     任何一条内容——她那句话原样存着。
-  ② 每个动作都留痕。book.jsonl 只追加：add / surface / close 都是事件，
-     没有任何"覆盖写"。读的时候把事件回放出来，不另存第二份真相。
-  ③ 代码只做两件事：到点把这条摆回她眼前（放行），以及记账。摆回去不等于开聊，
-     说不说、做不做都由她定；不做也不丢人，不用解释。
+    ① 只由她写。add / close 都只能经她的工具调用进来，代码不生成、不改写、不润色
+    任何一条内容——她那句话原样存着。
+    ② 每个动作都留痕。book.jsonl 只追加：add / surface / close 都是事件，
+    没有任何"覆盖写"。读的时候把事件回放出来，不另存第二份真相。
+    ③ 代码只做两件事：到点把这条摆回她眼前（放行），以及记账。摆回去不等于开聊，
+    说不说、做不做都由她定；不做也不丢人，不用解释。
 
 为什么不做成"代码定时生成一条消息"：那等于代码替她决定说什么。这里到点的动作
 只是往她当前的上下文里放一段"你自己写下的这句话 + 到点了"，剩下的交给模型。
 
 存储（都放 shihai 目录，跟意愿格那些文件同级）：
-  book.jsonl
+    book.jsonl
     {"op":"add","id":"w01","want":"…","when_text":"22:30","due":<ts|null>, …}
-    {"op":"surface","id":"w01","ts":…}               把这条摆回她眼前记一笔
-    {"op":"offer","id":"w01","ts":…}                闲着有空时，把这条递给她当由头
-    {"op":"close","id":"w01","outcome":"…","ts":…}   她自己写完结局/放弃
+    {"op":"surface","id":"w01","ts":…} 把这条摆回她眼前记一笔
+    {"op":"offer","id":"w01","ts":…} 闲着有空时，把这条递给她当由头
+    {"op":"close","id":"w01","outcome":"…","ts":…} 她自己写完结局/放弃
 """
 
 from __future__ import annotations
@@ -74,11 +72,8 @@ _WHEN_DATE = re.compile(r"^(?:(\d{4})-)?(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2
 
 
 def parse_when(when: str, now: Optional[float] = None) -> Tuple[Optional[float], str]:
-    """把她的原话解析成 (epoch, 记给人看的时间)。解析不了就抛 ValueError。
-
-    认这些写法：留空 / 22:30 / 明天 09:00 / 后天 21:00 / +40m / +3h / +2d /
-    12-05 09:00 / 2026-12-05 09:00。留空 = 不定时，只放着不催。
-    """
+    """认这些写法：留空 / 22:30 / 明天 09:00 / 后天 21:00 / +40m / +3h / +2d /
+"""
     now = float(time.time() if now is None else now)
     raw = str(when or "").strip()
     if not raw or raw in ("-", "无", "不定时", "随时", "以后"):
@@ -159,7 +154,8 @@ def events() -> List[Dict[str, Any]]:
 
 
 def rows() -> List[Dict[str, Any]]:
-    """回放事件 → 当前这本子的样子（顺序 = 写下的顺序）。"""
+    """回放事件 → 当前这本子的样子（顺序 = 写下的顺序）。
+"""
     out: Dict[str, Dict[str, Any]] = {}
     order: List[str] = []
     for ev in events():
@@ -206,7 +202,8 @@ def add(want: str, when: str = "", note: str = "",
     """她写下一条。模型缩不缩写不管，原样存；这里只校验长度和时间。
 
     when 解析不了会抛 ValueError——宁可当场告诉她格式不对，也不默默记成"不定时"。
-    """
+
+"""
     want = str(want or "").strip()
     if not want:
         raise ValueError("得写下想做什么，哪怕一句")
@@ -242,7 +239,8 @@ def open_rows() -> List[Dict[str, Any]]:
 
 def due_rows(now: Optional[float] = None,
              max_surface: int = MAX_SURFACE) -> List[Dict[str, Any]]:
-    """到点、还没收、且摆回眼前没超过上限的那些。"""
+    """到点、还没收、且摆回眼前没超过上限的那些。
+"""
     now = float(time.time() if now is None else now)
     out = []
     for r in open_rows():
@@ -269,7 +267,8 @@ def note_offer(wid: str, now: Optional[float] = None) -> None:
 
     和 surface 分开记，是因为这两件事不同：surface 是"到点了，摆回你眼前"，
     offer 是"这会儿有空，你要不要顺手做"。
-    """
+
+"""
     _append({"op": "offer", "id": str(wid),
              "ts": float(time.time() if now is None else now)})
 
@@ -281,7 +280,8 @@ def offerable(now: Optional[float] = None, min_gap_h: float = 24.0,
     选哪条只是排序（她写下的顺序取第一条），不是替她决定做什么——递过去的
     仍然是她自己那句话。到点的那些不从这里出，走 render_block 那条路，
     免得同一件事一天被提两遍。
-    """
+
+"""
     now = float(time.time() if now is None else now)
     skip = {str(x) for x in (skip_ids or ())}
     for r in open_rows():
@@ -300,7 +300,8 @@ def offerable(now: Optional[float] = None, min_gap_h: float = 24.0,
 
 def render_block(surface: str = "reactive",
                  now: Optional[float] = None) -> str:
-    """到点的摆出来，没到点的只提个数。只引用她原话，不加评价、不催。"""
+    """到点的摆出来，没到点的只提个数。只引用她原话，不加评价、不催。
+"""
     now = float(time.time() if now is None else now)
     due = due_rows(now)
     body = ""
@@ -314,7 +315,7 @@ def render_block(surface: str = "reactive",
         body += ("\n\n【你自己本子上到点的事】这些不是待办，也不是我在催——"
                  "是你自己写下的，到点了就摆回你眼前：\n"
                  + "\n".join(lines)
-                 + "\n要不要开口、要不要做，你定；不想做了就调 close_wish(id, " 
+                 + "\n要不要开口、要不要做，你定；不想做了就调 close_wish(id, "
                  "outcome=\"为什么收了\") 收掉，收掉也算数，不会被当成没做。")
         note_surface([r["id"] for r in due], now=now)
     rest = [r for r in open_rows() if r["id"] not in {d["id"] for d in due}]
@@ -331,7 +332,8 @@ def render_block(surface: str = "reactive",
 
 
 def digest(n: int = 5) -> str:
-    """观测台 / 命令用：一行一条，收了的标一下。"""
+    """观测台 / 命令用：一行一条，收了的标一下。
+"""
     rs = rows()[-max(1, n):]
     if not rs:
         return "本子还是空的。"

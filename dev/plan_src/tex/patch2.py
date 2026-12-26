@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""把三处 shot_grid 调用替换为整图拼版 pic 调用。"""
+"""把三处 shot_grid 调用替换为整图拼版 pic 调用。
+"""
 import io, os, re
 
 BASE = os.path.dirname(os.path.abspath(__file__))

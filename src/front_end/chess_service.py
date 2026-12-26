@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
 """手机棋局的服务层：把 chess.py 那套规则引擎包成「界面读得懂的状态」。
 
-为什么要这一层（2026-12-04 鑫鑫定：棋盘要长在手机上）：
     棋规、算度、中文谱着全在 modules/chess.py，界面不该再算一次。
     serve.py 这个进程直接 import 同一个 chess.py，和 AstrBot 共用一份存档
     data/plugin_data/shihai/chess_state.json —— 手机上走一步，QQ 里问她也看得见。
-    两个进程都写同一个文件，所以 ChessGame 加了 _sync()：动手之前先看 mtime。
 
 界面契约（全部 rank/file 坐标，rank 0 = 红方底线）：
-    GET  /api/chess/state → {board, turn, legal, game_status, history, ...}
-    POST /api/chess/move  {from:[r,f], to:[r,f]} 或 {cn:"炮二平五"} 或 {coord:"a0a1"}
-    POST /api/chess/new   → 重开一局
+    GET /api/chess/state → {board, turn, legal, game_status, history, ...}
+    POST /api/chess/move {from:[r,f], to:[r,f]} 或 {cn:"炮二平五"} 或 {coord:"a0a1"}
+    POST /api/chess/new → 重开一局
 """
 from __future__ import annotations
 
 import importlib.util
+import json
 import threading
+import time
 from pathlib import Path
 
 _LOCK = threading.RLock()
@@ -39,7 +39,8 @@ def repo_root() -> Path:
 
 
 def core():
-    """加载 chess.py；失败就抛，让接口老老实实报错而不是假装能下。"""
+    """加载 chess.py；失败就抛，让接口老老实实报错而不是假装能下。
+"""
     global _CORE, _LOAD_ERR
     with _LOCK:
         if _CORE is not None:
@@ -99,7 +100,8 @@ def _her_lines(res: dict, captured: str, cn: str, is_check: bool) -> str:
 
 
 def _captured_red(core_mod, before, after) -> str:
-    """这轮下来红方少了哪个子（引擎吃掉的），没有就空串。"""
+    """这轮下来红方少了哪个子（引擎吃掉的），没有就空串。
+"""
     counts_before: dict[str, int] = {}
     counts_after: dict[str, int] = {}
     for board, counts in ((before, counts_before), (after, counts_after)):
@@ -148,6 +150,66 @@ def _state(g, core_mod, say: str = "") -> dict:
 
 # ---------- 对外三个动作 ----------
 
+# ---------- 棋局记忆：一盘下完就留一行，别让「今早才下过」第二天就没了 ----------
+# 她既不知道上次谁赢，也没有任何可去处检索的记录。
+# 现在每局结束追加一行 JSONL（只记结果、手数、末局面），重开时把上一局
+# 说回给她听，跨天也还在。
+
+def journal_path() -> Path:
+    return repo_root() / "data" / "plugin_data" / "shihai" / "chess_games.jsonl"
+
+
+def _last_game() -> dict | None:
+    try:
+        p = journal_path()
+        if not p.exists():
+            return None
+        lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if not lines:
+            return None
+        return json.loads(lines[-1])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _record_game(core_mod, g, res: dict) -> None:
+    """一局结束记一行。同一盘被重复点到（比如又点了「再来一盘」之前的刷新）只记一次。
+"""
+    try:
+        p = journal_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fen = core_mod.board_to_fen(g.board, g.turn)
+        prev = _last_game()
+        if prev and prev.get("fen") == fen and time.time() - float(prev.get("at") or 0) < 3600:
+            return
+        winner = getattr(g, "winner", "") or res.get("winner") or ""
+        rec = {
+            "at": round(time.time(), 1),
+            "winner": winner,
+            "result": res.get("result") or "",
+            "moves": len(getattr(g, "history", [])),
+            "fen": fen,
+            "line": ("和鑫鑫下了一盘象棋，我赢了。" if winner == "b"
+                     else "和鑫鑫下了一盘象棋，我输了。" if winner == "w"
+                     else "和鑫鑫下了一盘象棋，和棋。"),
+            # 他的着法也留一串，万一以后要复盘
+            "moves_cn": [str(h.get("text") or "") for h in (getattr(g, "history", []) or [])][-60:],
+        }
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chess] 这盘没记下来：{exc}", flush=True)
+
+
+def _prev_line() -> str:
+    prev = _last_game()
+    if not prev:
+        return ""
+    who = "我赢了" if prev.get("winner") == "b" else ("你赢了" if prev.get("winner") == "w" else "和棋")
+    n = prev.get("moves") or 0
+    return f"上回那盘{who}" + (f"，{n} 手" if n else "") + "。"
+
+
 def snapshot() -> dict:
     with _LOCK:
         c = core()
@@ -168,11 +230,14 @@ def new_game() -> dict:
         c = core()
         g = c.game()
         res = g.new_game("w")
-        return _state(g, c, say=res.get("note") or "新局开了，红先。你先走。")
+        prev = _prev_line()
+        note = res.get("note") or "新局开了，红先。你先走。"
+        return _state(g, c, say=(prev + note) if prev else note)
 
 
 def move(payload: dict) -> dict:
-    """一步棋：界面给的 from/to 优先，其次坐标、再次中文谱着。"""
+    """一步棋：界面给的 from/to 优先，其次坐标、再次中文谱着。
+"""
     with _LOCK:
         c = core()
         g = c.game()
@@ -213,6 +278,9 @@ def move(payload: dict) -> dict:
         is_check = g.status == "playing" and c.in_check(g.board, "w")
 
         say = _her_lines(res, captured, engine_cn, is_check)
+        if getattr(g, "status", "") == "over":
+            # 一局刚结束：落到棋局日志，下次开新局时她把上一局说出来
+            _record_game(c, g, res)
         out = _state(g, c, say=say)
         out.update({"user_move": res.get("user_move") or text,
                     "engine_move": engine_cn,

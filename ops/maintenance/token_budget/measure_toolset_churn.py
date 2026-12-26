@@ -2,13 +2,11 @@
 """按时间窗对比「工具集是否逐轮抖动」——粘滞机制生效前后各跑一次。
 
 为什么要这个指标：
-  动态检索把工具 schema 换成每轮一变，看起来省了 2.5k 字符，但 schema 排在
-  messages 之前，工具集一变，后面整段历史前缀缓存全部作废（历史均值 18k
-  token）。所以真正的判据不是「集合多小」，而是「相邻两轮是否完全相同」。
+    动态检索把工具 schema 换成每轮一变，看起来省了 2.5k 字符，但 schema 排在
+    token）。所以真正的判据不是「集合多小」，而是「相邻两轮是否完全相同」。
 
 用法：
-  python scripts/token_budget/measure_toolset_churn.py                     # 全日志
-  python scripts/token_budget/measure_toolset_churn.py 2026-11-15 17:03    # 从该时间起
+    python scripts/token_budget/measure_toolset_churn.py # 全日志
 """
 import re
 import sys

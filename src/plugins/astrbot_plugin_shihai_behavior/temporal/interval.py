@@ -6,8 +6,6 @@
     2) 两段时间的相对关系（Allen 的 13 种基本关系）；
     3) 一组约束是否自相矛盾（STP 差分约束 + 负环）。
 
-为什么必须单独一层（2026-11-27 的结论）：
-    之前"今天/明天/几点"的判断散在四个模块里，各自比较数值大小。
     比大小只能回答"谁在前"，回答不了"这两件事是不是打架"——
     体测 13:20 与用户口述的 14:00–16:00 就是这么并存了一整天。
     换成关系谓词 + 约束系统之后，冲突变成可判定、可测试的事实。
@@ -15,7 +13,7 @@
 约定：
     - 时间戳一律 UTC epoch 秒（float）；时区只在渲染时使用；
     - 精度只许三档：minute / hour / day，精度取"来源里最粗的那一档"，
-      渲染不得比存储更细（避免"日级事件显示成 13:20"这种假精确）；
+    渲染不得比存储更细（避免"日级事件显示成 13:20"这种假精确）；
     - 本模块零 IO、零依赖，可单测。
 """
 from __future__ import annotations
@@ -50,7 +48,8 @@ STATUS_UNKNOWN = "unknown"
 
 
 def coarsest(*ps: str) -> str:
-    """取最粗的精度：minute + day → day。"""
+    """取最粗的精度：minute + day → day。
+"""
     best = PRECISIONS[0]
     for p in ps:
         if p in RANK and RANK[p] > RANK[best]:
@@ -77,11 +76,13 @@ class Interval:
 
     @property
     def is_point(self) -> bool:
-        """零长度区间（纯时刻，例如"七点半叫我"）。"""
+        """零长度区间（纯时刻，例如"七点半叫我"）。
+"""
         return self.end == self.start
 
     def status(self, now: float) -> str:
-        """upcoming / ongoing / past —— 只按区间与现在判，不做任何推算。"""
+        """upcoming / ongoing / past —— 只按区间与现在判，不做任何推算。
+"""
         now = float(now)
         if now < self.start:
             return STATUS_UPCOMING
@@ -90,7 +91,8 @@ class Interval:
         return STATUS_PAST
 
     def coarsen(self, precision: str) -> "Interval":
-        """削到指定精度（只会更粗，不会更细）。day 精度按自然日边界归整。"""
+        """削到指定精度（只会更粗，不会更细）。day 精度按自然日边界归整。
+"""
         if RANK[precision] <= RANK[self.precision]:
             return self
         if precision == "hour":
@@ -98,26 +100,29 @@ class Interval:
             e = math.ceil(self.end / 3600.0) * 3600.0
             return Interval(s, e, "hour")
         if precision == "day":
-            # 自然日边界要用本地时区，这里交给调用方用 day_bounds() 处理
+            # 自然日边界要用本地时区，这里交给调用方用 day_bounds 处理
             raise ValueError("day 精度请用 day_bounds(day_start, day_end)")
         return self
 
     # ---------- Allen 关系 ----------
     def relation(self, other: "Interval") -> str:
-        """两段区间的 Allen 关系；退化区间（点）也有一致的答案。"""
+        """两段区间的 Allen 关系；退化区间（点）也有一致的答案。
+"""
         if self.start <= other.start:
             return _rel_raw(self.start, self.end, other.start, other.end)
         return INVERSE[_rel_raw(other.start, other.end, self.start, self.end)]
 
     def conflicts(self, other: "Interval") -> bool:
-        """两件事是否在时间上打架（重叠即冲突；首尾相接不算）。"""
+        """两件事是否在时间上打架（重叠即冲突；首尾相接不算）。
+"""
         return self.relation(other) in (
             "overlaps", "overlapped_by", "during", "contains",
             "starts", "started_by", "finishes", "finished_by", "equals")
 
 
 def _rel_raw(a_s: float, a_e: float, b_s: float, b_e: float) -> str:
-    """Allen 判定内核。调用约定：a_s <= b_s（否则调用方取逆）。"""
+    """Allen 判定内核。调用约定：a_s <= b_s（否则调用方取逆）。
+"""
     if a_s == b_s:
         if a_e == b_e:
             return "equals"
@@ -134,9 +139,7 @@ def _rel_raw(a_s: float, a_e: float, b_s: float, b_e: float) -> str:
     return "contains"
 
 
-# ---------------------------------------------------------------------------
 # STP：一组事件能否同时成立
-# ---------------------------------------------------------------------------
 def stp_inconsistent(
         n: int, edges: Iterable[Tuple[int, int, float]]) -> Optional[List[int]]:
     """差分约束自检：x_to − x_from ≤ c。返回负环上的节点（无冲突返回 None）。
@@ -148,7 +151,8 @@ def stp_inconsistent(
     错位在这套模型里会当场变成可判定的冲突。
 
     实现用 Floyd–Warshall，复杂度 O(n³)；n 是当日事件数（<50），微秒级。
-    """
+
+"""
     INF = float("inf")
     dist = [[INF] * n for _ in range(n)]
     for i in range(n):
@@ -174,6 +178,7 @@ def stp_inconsistent(
 
 
 def interval_constraints(iv: "Interval", i: int, j: int) -> List[Tuple[int, int, float]]:
-    """把一段区间写成两条差分约束：x_j − x_i ≤ dur，x_i − x_j ≤ 0。"""
+    """把一段区间写成两条差分约束：x_j − x_i ≤ dur，x_i − x_j ≤ 0。
+"""
     dur = iv.duration
     return [(i, j, dur), (j, i, 0.0)]

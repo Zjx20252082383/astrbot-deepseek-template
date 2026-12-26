@@ -1,16 +1,13 @@
-"""身份 → 权限的三层判定（不是"双姿态打分"，那是我上一版的错误）。
-
-上一版按"这句话像办事还是像撒娇"连续打分再回转，两个问题：
-1. 身份是可核验的离散事实（sender_id == OWNER_QID 要么成立要么不成立），
-   给它套 σ / EMA 是造轮子，还会引入三个待调参数和"0.79 是不是鑫鑫"这种
-   没有意义的中间态；
+"""1. 身份是可核验的离散事实（sender_id == OWNER_QID 要么成立要么不成立），
+    给它套 σ / EMA 是造轮子，还会引入三个待调参数和"0.79 是不是鑫鑫"这种
+    没有意义的中间态；
 2. 用"话题"决定"姿态"，会让人格随话题漂移——同一句话她一会儿客服一会儿
-   撒娇，这才是精神分裂。
+    撒娇，这才是精神分裂。
 
 所以这里只做一件事：
     mode = if sender_id == OWNER_QID → companion
-           elif sender_id 在熟人名单 → assistant
-           else → restricted
+    elif sender_id 在熟人名单 → assistant
+    else → restricted
 
 σ 只留给 R_o（关系强度），因为"有多熟"确实是连续量；"是谁"不是。
 
@@ -58,7 +55,8 @@ _HINT = {
 
 def mode_for(sender_id: object, owner_qid: object,
              known: Optional[Iterable[object]] = None) -> str:
-    """三层 if-else：零参数、零调参、可回滚。"""
+    """三层 if-else：零参数、零调参、可回滚。
+"""
     sid = str(sender_id or "").strip()
     if sid and sid == str(owner_qid or "").strip():
         return MODE_COMPANION
@@ -78,7 +76,8 @@ def policy(mode: str) -> dict:
 
 
 def memory_tag(sender_id: object, owner_qid: object, origin: str = "") -> str:
-    """归属 tag：owner 层=""、私聊=qq:<号>、群=group:<群号>。与 memory_v2 口径一致。"""
+    """归属 tag：owner 层=""、私聊=qq:<号>、群=group:<群号>。与 memory_v2 口径一致。
+"""
     sid = str(sender_id or "").strip()
     if sid and sid == str(owner_qid or "").strip():
         return "owner"

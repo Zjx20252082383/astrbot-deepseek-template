@@ -1,7 +1,5 @@
 """大肥鱼合集插件入口。
 
-把原来的四个独立插件（告状 / 用量 / 语音 / QQ 工具箱）合并成一个插件：
-
 - 只有一个入口类 ``DafeiyuSuitePlugin``，业务分别放在四个 Mixin 里；
 - 公共能力（配置查找、数据目录、JSON、OneBot 客户端）收在 ``modules/base.py``；
 - 各模块的方法名都加了前缀，避免多继承时静默覆盖；
@@ -32,7 +30,7 @@ from astrbot.api.star import Context, Star
 
 try:  # AstrBot 4.x 推荐写法
     from astrbot.api.web import error_response, json_response, request
-except Exception:  # pragma: no cover - 老版本 / 没有 astrbot.api.web
+except Exception:
     def json_response(data: Any, status_code: int = 200) -> Any:
         return data
 
@@ -88,7 +86,8 @@ _SCHEMA_CACHE: dict[str, Any] | None = None
 
 
 def _has_module(name: str) -> bool:
-    """模块是否可导入（不真的 import，省得触发二进制加载）。"""
+    """模块是否可导入（不真的 import，省得触发二进制加载）。
+"""
     try:
         return importlib.util.find_spec(name) is not None
     except Exception:
@@ -112,7 +111,8 @@ def _items_of(node: Any) -> dict[str, Any]:
 
     配置 schema 的顶层直接就是模块名（没有 "items"），往下每一层才是
     ``{"type": "object", "items": {...}}``，这里统一抹平两种形态。
-    """
+
+"""
     if not isinstance(node, dict):
         return {}
     items = node.get("items")
@@ -122,7 +122,8 @@ def _items_of(node: Any) -> dict[str, Any]:
 
 
 def _iter_leaves(node: Any, path: tuple[str, ...] = ()):
-    """遍历 schema，产出（路径, 叶子配置）二元组。"""
+    """遍历 schema，产出（路径, 叶子配置）二元组。
+"""
     for key, spec in _items_of(node).items():
         next_path = path + (key,)
         if spec.get("type") == "object":
@@ -186,7 +187,8 @@ def _secret_paths() -> list[tuple[str, ...]]:
 
 
 class ViewEvent:
-    """给 Web UI 的「伪事件」：让内部方法以为自己在处理一条管理员消息。"""
+    """给 Web UI 的「伪事件」：让内部方法以为自己在处理一条管理员消息。
+"""
 
     def __init__(self, bot: Any = None, self_id: str = "", sender_id: str = "",
                  sender_name: str = "鑫鑫", group_id: str = "") -> None:
@@ -228,7 +230,8 @@ class ViewEvent:
 
 
 class ViewBot:
-    """把平台客户端包一层，同时兼容 call_action 和 send_xxx_msg 两种调用。"""
+    """把平台客户端包一层，同时兼容 call_action 和 send_xxx_msg 两种调用。
+"""
 
     def __init__(self, client: Any) -> None:
         self._client = client
@@ -304,9 +307,10 @@ class ToolboxSuiteBase(
     def _rehome_handlers(self, module_path: str | None = None) -> None:
         """把子模块里的 Handler / LLM 工具挂到 main 模块路径。
 
-        AstrBot 只按 ``metadata.module_path``（main.py）绑定实例、过滤事件；
-        子模块注册出来的 handler 不归位就不会生效。
-        """
+    AstrBot 只按 ``metadata.module_path``（main.py）绑定实例、过滤事件；
+    子模块注册出来的 handler 不归位就不会生效。
+
+"""
         main_path = module_path or getattr(self, "_home_path", __name__)
         # 子模块与 main.py 是同级目录，模块路径形如 <pkg>.modules.complain；
         # 如果 AstrBot 直接用顶层名加载 main.py，则子模块路径形如 modules.complain。
@@ -376,8 +380,9 @@ class ToolboxSuiteBase(
     def _migrate_legacy_config(self) -> None:
         """把旧四个插件的配置填进新命名空间。
 
-        只在「新配置里还是默认值」时才覆盖，尽量不打乱用户已经在新配置里改过的项。
-        """
+    只在「新配置里还是默认值」时才覆盖，尽量不打乱用户已经在新配置里改过的项。
+
+"""
         schema = _load_schema()
         if not schema:
             return
@@ -405,7 +410,7 @@ class ToolboxSuiteBase(
                 if key not in flat:
                     continue
                 old_value = flat[key]
-                # 说说提醒概率在旧版是 0-1 小数，新版统一为 0-100 百分比
+
                 if (
                     path[-3:] == ("toolbox", "feed", "feed_hint_chance")
                     and isinstance(old_value, (int, float))
@@ -426,7 +431,8 @@ class ToolboxSuiteBase(
             logger.info(f"[suite] 已从旧插件配置迁移 {changed} 项设置")
 
     def _normalize_percent_config(self) -> None:
-        """把历史版本按 0-1 小数保存的概率值换算成百分比整数。"""
+        """把历史版本按 0-1 小数保存的概率值换算成百分比整数。
+"""
         try:
             value = nested_get(self.config, ["toolbox", "feed", "feed_hint_chance"])
         except Exception:
@@ -595,8 +601,8 @@ class ToolboxSuiteBase(
     async def page_state(self):
         """实时状态曲线数据：情绪场六维、熟悉度、念头、阈值。
 
-        前端每 2 秒轮询一次，累积成曲线。
-        """
+    前端每 2 秒轮询一次，累积成曲线。
+"""
         import json as _json
         # 读核心插件的 mind_state.json
         state_file = os.path.join(
@@ -653,7 +659,8 @@ class ToolboxSuiteBase(
         return json_response(data)
 
     def _runtime_info(self) -> dict[str, Any]:
-        """运行环境自检：在安卓 / Linux / Windows 上都能看出缺什么。"""
+        """运行环境自检：在安卓 / Linux / Windows 上都能看出缺什么。
+"""
         return {
             "os": sys.platform,
             "python": platform.python_version(),
@@ -1080,6 +1087,4 @@ class ToolboxSuiteBase(
         })
 
 
-
-# AstrBot 兼容：有些旧版本会按类名查找（以 Plugin 结尾）
 __all__ = ["DafeiyuSuitePlugin"]

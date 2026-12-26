@@ -1,4 +1,5 @@
-"""在不启动 AstrBot 的情况下验证插件参数解析（给 astrbot 造一个假壳）。"""
+"""在不启动 AstrBot 的情况下验证插件参数解析（给 astrbot 造一个假壳）。
+"""
 
 import logging
 import sys

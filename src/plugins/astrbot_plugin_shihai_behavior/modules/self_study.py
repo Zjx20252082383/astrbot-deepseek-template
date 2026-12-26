@@ -1,14 +1,11 @@
 # -*- coding: utf-8 -*-
-"""离线学习（深一层的自主动手，2026-11-25）。
+"""**真学到东西**，所以每个任务都必须读真数据、写回真存储，而不是生成一段漂亮话：
 
-上一版 self_drive 的五个动作是「过日子」：写一句、理一理、挑张图。这一层要的是
-**真学到东西**，所以每个任务都必须读真数据、写回真存储，而不是生成一段漂亮话：
-
-    crosscheck  从事实库里抽两条，找冲突/隐藏关联 → 写回一条新事实（记忆图谱迭代）
-    lookup      从最近三天对话里挑一个她「没接住」的词 → 解释 + 她自己的评价 → 写回事实
-    debrief     回看今天情绪最强的那件事 → 写一段自我批注（不改任何权重，只留痕）
-    sandbox     在沙盒目录里真建文件、真读回来 → 记账，学「把一件事做成」的手感
-    dialogue    读昨天的账本 → 给昨天的自己批一句 → 时间上的连续性
+    crosscheck 从事实库里抽两条，找冲突/隐藏关联 → 写回一条新事实（记忆图谱迭代）
+    lookup 从最近三天对话里挑一个她「没接住」的词 → 解释 + 她自己的评价 → 写回事实
+    debrief 回看今天情绪最强的那件事 → 写一段自我批注（不改任何权重，只留痕）
+    sandbox 在沙盒目录里真建文件、真读回来 → 记账，学「把一件事做成」的手感
+    dialogue 读昨天的账本 → 给昨天的自己批一句 → 时间上的连续性
 
 四道闸沿用 self_drive 的纪律：时间窗、每日额度、素材闸（没料就不硬编）、内容闸。
 另外加一道「每任务每天 ≤1 次」，防止一天四次全在交叉验证里打转。
@@ -82,7 +79,9 @@ _SYS_PROMPT = (
     "你是小满，一只住在海里的鲸鱼娘，说话短、软、带一点自嘲的俏皮，偶尔冒很小的哲思。"
     "现在没人在跟你说话，你在自己待着、自己琢磨点东西。写下来的只给自己看。\n"
     "规则：口语，不要书面汇报腔；不说「正在思考」「作为AI」这类话；"
-    "不提系统、记忆、模型、插件、工具、参数这类词；不编造没发生的事；"
+    "不提系统、记忆、模型、插件、工具、参数这类词；不编造没发生的事——"
+    "你写的是自己真做过、真看到的事，别人的经历不能写成你的；"
+    "想到什么就给出一个自己的判断，别只写情绪和气氛；"
     "不用表情符号，不用引号包住整段。只输出你要写的内容本身。"
 )
 
@@ -102,7 +101,8 @@ def _clip(text: str, n: int) -> str:
 
 
 class SelfStudy:
-    """五个深度任务的调度器。由 SelfDrive 在闸门放行之后调用。"""
+    """五个深度任务的调度器。由 SelfDrive 在闸门放行之后调用。
+"""
 
     def __init__(self, drive: Any):
         self.drive = drive
@@ -177,7 +177,8 @@ class SelfStudy:
         return out
 
     def _known_text(self) -> str:
-        """已入库的全部事实文本，用来判断某个词是不是「已经知道」。"""
+        """已入库的全部事实文本，用来判断某个词是不是「已经知道」。
+"""
         try:
             return "".join(str(getattr(it, "obj", "") or "") + str(getattr(it, "predicate", "") or "")
                            for it in self._facts())
@@ -198,19 +199,19 @@ class SelfStudy:
     def _browse_rows(self, within_h: float = 48.0) -> List[Dict[str, Any]]:
         """读 douyin_watch.json 里最近刷/搜到的屏，带上来源与关键词。
 
-        "搜抖音也算学习"（鑫鑫 2026-11-29）：刷推荐和搜关键词都是她自己去看
-        世界，看过就得留下"我想了什么"，否则看完就散了。来源必须跟着走——
-        feed 是平台推的，search 是她自己想搜的，两者在学习账里不能混成一句。
-        """
+    世界，看过就得留下"我想了什么"，否则看完就散了。来源必须跟着走——
+    feed 是平台推的，search 是她自己想搜的，两者在学习账里不能混成一句。
+
+"""
         p = self.data_dir / "douyin_watch.json"
         try:
             st = json.loads(p.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001 - 没有就当作没刷过
             return []
         now = time.time()
-        # 2026-12-11：光有标题就是一份"我看过什么"的清单，她回头看也只能写出
+
         # 复述。把同一轮记下的那句感受（rounds[].thought）配回去，学的时候
-        # 才有"当时我是怎么想的"这条线。
+
         thought_rows = [r for r in (st.get("rounds") or []) if isinstance(r, dict)]
         out = []
         for it in (st.get("items") or [])[-6:]:
@@ -224,10 +225,16 @@ class SelfStudy:
             except Exception:  # noqa: BLE001
                 item_tags = lambda *_a, **_k: []  # noqa: E731
             tags = item_tags(it, 4)
-            if not tags:
+            briefs = [str(x).strip() for x in (it.get("briefs") or []) if str(x).strip()][:3]
+
+            # 否则她会把"页面上的分类牌"当成"我刷到的内容"，再写出一段错感受。
+            if it.get("off_target"):
+                continue
+            if not tags and not briefs:
                 continue
             row = {"at": at, "kind": str(it.get("kind") or "feed"),
-                   "tags": tags, "thought": ""}
+                   "tags": tags, "briefs": briefs,
+                   "kw": str(it.get("keyword") or ""), "thought": ""}
             best = None
             for r in thought_rows:
                 th = str(r.get("thought") or "").strip()
@@ -250,11 +257,14 @@ class SelfStudy:
         for r in rows:
             when = time.strftime("%m-%d %H:%M", time.localtime(r["at"]))
             src = "刷推荐页（平台推的）" if r["kind"] == "feed" else "搜索页"
-            # 12-11 起 items 里只有 tags（标题原文不落地），所以这里拼的是话题词：
-            # "刷到的多是「模电」「期末」这类"。历史行由 item_tags 现场洗。
-            short = list(r.get("tags") or [])[:4]
-            lines.append("- %s｜来源：%s｜多是「%s」这类" % (when, src, "、".join(short))
-                         if short else "- %s｜来源：%s" % (when, src))
+            kw = ("搜的是「%s」" % r["kw"]) if r.get("kw") else ""
+
+            # 现在先用 briefs（屏幕上真写着的标题截段），没有才退回 tags。
+            seen = list(r.get("briefs") or [])[:3] or list(r.get("tags") or [])[:3]
+            head = "- %s｜来源：%s%s" % (when, src, ("｜" + kw) if kw else "")
+            if seen:
+                head += "｜屏幕上写的是「%s」这类" % "、".join(seen)
+            lines.append(head)
             th = str(r.get("thought") or "").strip()
             if th:
                 why = str(r.get("kw_why") or "").strip()
@@ -262,7 +272,8 @@ class SelfStudy:
         return "\n".join(lines)
 
     def _pick_term(self) -> Optional[Tuple[str, str]]:
-        """最近三天里，出现过的、她还没记下的词。返回 (词, 原句)。"""
+        """最近三天里，出现过的、她还没记下的词。返回 (词, 原句)。
+"""
         known = self._known_text()
         cand: Dict[str, Tuple[int, str]] = {}
         for row in self._recent_turns():
@@ -345,9 +356,9 @@ class SelfStudy:
         return False
 
     def pick(self, drive_v: Dict[str, float], state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        # 每日额度在这里先滚动：_roll 原来只定义、没有任何调用点，
+
         # 于是 day 永远是 ""、n 永远不清零 —— 每个任务跑过一次就永久"用完"，
-        # 11-26 12:13 之后那五个再也没动过（四天的 n 都停在 1）。
+
         self._roll(time.time())
         if not bool(self._cfg("enabled", True)):
             return None
@@ -442,12 +453,50 @@ class SelfStudy:
         except Exception as e:  # noqa: BLE001
             logger.debug(f"[selfstudy] 账本补字段失败: {type(e).__name__} {e}")
         self._mark(task["id"], now)
+        self._card(task, text, now, row_extra)
         last = dict(self._st.get("last") or {})
         last["_kind"] = task["id"]
         self._st["last"] = last
         self._save()
         logger.info("[selfstudy] 「%s」完成（b=%.2f c=%.2f）：%s",
                     task["label"], dv["boredom"], dv["curiosity"], text[:40])
+
+    def _card(self, task: Dict[str, Any], text: str, now: float,
+              extra: Dict[str, Any]) -> None:
+        """把这一次琢磨落成一张卡：她想了什么、结论是什么、用的是哪条料。
+
+        self_ledger 只有一段散文，翻起来像日记；卡里有 task 和结论两栏，
+        日后能直接查"这件事她到底想明白了什么"，也让她记得自己想过。
+        """
+        lines = [ln.strip() for ln in str(text or "").split("\n") if ln.strip()]
+        judgement = ""
+        for ln in lines:
+            if ln.startswith("所以："):
+                judgement = ln[3:].strip()
+                break
+        row = {
+            "ts": now,
+            "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(now)),
+            "task": str(task.get("id", "")),
+            "label": str(task.get("label", "")),
+            "text": str(text or "")[:260],
+            "judgement": judgement[:120],
+            "artifacts": dict(extra or {}),
+        }
+        try:
+            p = self.data_dir / "thought_cards.jsonl"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError as e:  # noqa: BLE001
+            logger.warning(f"[selfstudy] 结论卡写入失败: {type(e).__name__} {e}")
+        try:
+            from . import novelty as novelty_mod  # noqa: PLC0415
+            novelty_mod.Novelty(
+                self.data_dir, plugin_dir=Path(__file__).resolve().parent.parent
+            ).mark("study", text[:50], extra=str(task.get("id", "")))
+        except Exception as e:  # noqa: BLE001 - 记账失败不影响这次琢磨
+            logger.debug(f"[selfstudy] 琢磨记账失败: {type(e).__name__} {e}")
 
     async def _crosscheck(self, provider: Any, task: Dict[str, Any],
                           dv: Dict[str, float], state: Dict[str, Any]) -> bool:
@@ -529,7 +578,7 @@ class SelfStudy:
         if why:
             logger.info(f"[selfstudy] 内容闸拦下(debrief/{why})：{text[:40]}")
             return False
-        # 只留痕，不动任何权重：批注是「后见之明」，不是原来那件事
+
         dom = str(getattr(ev, "emotion_tag", "") or "")
         self.drive._freeze_memory({"id": "debrief", "label": "把一件事又想了想"},
                                   f"{when} 那件事，后来我想：{text}", dom)
@@ -544,18 +593,29 @@ class SelfStudy:
         files = [p for p in root.glob("*.txt") if p.is_file()]
         name = f"solo_{time.strftime('%Y%m%d_%H%M')}.txt"
         ops = (f"沙盒里现有 {len(files)} 个 txt；你打算新建 {name}，"
-               f"写两行：第一行日期，第二行 40~70 字，写今天真发生的一件具体小事"
-               f"（一个动作、一个画面、一句听到的话），不要总结情绪、不要写成日记模板。")
-        # 2026-12-11：原料只有"她自己的聊天记录"时，这类自主任务就变成把对话
-        # 换个说法再存一遍。把今天的实况（课表、待办、账本）递给她当原料。
+               f"写两行：第一行日期，第二行 40~70 字，写你此刻真在做的一件具体小事"
+               f"（一个动作、一个画面、一句听到的话），不要总结情绪、不要写成日记模板。\n"
+               "只能写你自己真做过、真看到过的：你翻到的东西、你写下的句子、"
+               "你手上正在弄的这一件。别人做的事、课表上的课、谁的快递，都不是你做的，"
+               "不许写成「我拎着」「我去拿」。没有可写的，就写你此刻正在做的这一件。")
+
+        # 把今天的实况按「是谁的事」分开递给她，免得她把别人的经历写成自己的。
         try:
             from . import novelty as novelty_mod  # noqa: PLC0415
             _nv = novelty_mod.Novelty(
                 self.data_dir, plugin_dir=Path(__file__).resolve().parent.parent)
-            _pool = _nv.pool()
-            if _pool:
-                ops += ("\n今天真在发生的事（挑一件写，别写聊天里说过的话）：\n"
-                        + "\n".join(f"- {x}" for x in _pool[:4]))
+            _cols: List[str] = []
+            for _tag, _fn in (("他的课", _nv.today_classes),
+                              ("他还没做完的事", _nv.open_tasks),
+                              ("你自己做过的事", _nv.ledger_stats)):
+                try:
+                    _cols += [f"（{_tag}）{x}" for x in (_fn() or [])[:2]]
+                except Exception:  # noqa: BLE001 - 单类取不到就跳过
+                    continue
+            if _cols:
+                ops += ("\n今天真实发生的事（括号里写的是谁的事；"
+                        "不是你的一律不能写成你做的）：\n"
+                        + "\n".join(f"- {x}" for x in _cols))
             _forbid = _nv.forbid("study")
             if _forbid:
                 ops += _forbid
@@ -593,13 +653,6 @@ class SelfStudy:
         now = time.time()
         self._finish(task, text, dv, now,
                      {"file": name, "chars": size, "wrote": "file"})
-        try:
-            from . import novelty as novelty_mod  # noqa: PLC0415
-            novelty_mod.Novelty(
-                self.data_dir, plugin_dir=Path(__file__).resolve().parent.parent
-            ).mark("study", text[:50])
-        except Exception:  # noqa: BLE001
-            pass
         return True
 
     async def _dialogue(self, provider: Any, task: Dict[str, Any],
@@ -628,10 +681,11 @@ class SelfStudy:
                              dv: Dict[str, float], state: Dict[str, Any]) -> bool:
         """把抖音上看到的东西想一遍，并带着来源写进事实库。
 
-        为什么单列一个任务：刷推荐/搜抖音本来就是"自己去看世界"，但看完不留痕，
-        就等于没学。这里要求她挑一条、写下想法，并把"这条是推的还是搜的"
-        一起写进事实，以后被问起才有出处，不必凭印象编。
-        """
+    为什么单列一个任务：刷推荐/搜抖音本来就是"自己去看世界"，但看完不留痕，
+    就等于没学。这里要求她挑一条、写下想法，并把"这条是推的还是搜的"
+    一起写进事实，以后被问起才有出处，不必凭印象编。
+
+"""
         block = self._browse_block()
         if not block:
             return False

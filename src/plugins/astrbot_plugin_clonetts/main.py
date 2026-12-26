@@ -89,7 +89,8 @@ class CloneTTSPlugin(Star):
         self.context.add_llm_tools(CloneTTSTool(plugin=self))
 
     async def initialize(self):
-        """可选择实现异步的插件初始化方法，当实例化该插件类之后会自动调用该方法。"""
+        """可选择实现异步的插件初始化方法，当实例化该插件类之后会自动调用该方法。
+"""
         logger.info("CloneTTS plugin 已经启用")
 
     @filter.on_decorating_result()
@@ -176,7 +177,8 @@ class CloneTTSPlugin(Star):
             logger.error(f"Error in on_decorating_result: {e}")
 
     def probability(self, percent) -> bool:
-        """以给定百分比概率返回 True（0 = 永不触发，100 = 必定触发）。"""
+        """以给定百分比概率返回 True（0 = 永不触发，100 = 必定触发）。
+"""
         try:
             p = float(percent)
         except (TypeError, ValueError):
@@ -185,7 +187,8 @@ class CloneTTSPlugin(Star):
         return random.random() < (p / 100)
 
     async def terminate(self):
-        """可选择实现异步的插件销毁方法，当插件被卸载/停用时会调用。"""
+        """可选择实现异步的插件销毁方法，当插件被卸载/停用时会调用。
+"""
         logger.info("CloneTTS plugin 已经停用/卸载")
 
     @filter.on_llm_response()
@@ -194,7 +197,7 @@ class CloneTTSPlugin(Star):
                 # 1. 消除标记
                 event.set_extra("voice_silence_mode", False)
 
-                # 2. 核心：将模型的文本强制修改为 \u200b (零宽空格)
+
                 # 这样做的效果：
                 # - Runner 看到 resp 有内容 (len(parts) > 0)，消除 "LLM returned empty" 警告。
                 # - Responder 看到消息链不为空，消除 "消息链全为 Reply" 警告。

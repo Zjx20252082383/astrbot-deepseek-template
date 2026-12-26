@@ -1,4 +1,4 @@
-"""生成后置一致性校验（论文 §18.2 第③步的落地补充）。
+"""生成后置一致性校验。
 
 思想：状态层给出"该有多强"，表达层负责"说出来"。若生成文本的情绪强度
 与 e(t) 明显不符，说明语言层在抢解释权——不重生成也不假装没发生，而是
@@ -57,7 +57,8 @@ def check_against_state(
     target_intensity: float,
     tol: float = 0.35,
 ) -> Dict[str, Any]:
-    """对比文本强度与状态强度。返回是否通过、偏差与建议动作。"""
+    """对比文本强度与状态强度。返回是否通过、偏差与建议动作。
+"""
     sc = score_text(text)
     dev = abs(sc["intensity"] - float(target_intensity))
     ok = dev <= tol
@@ -74,7 +75,8 @@ def check_against_state(
 
 
 def check_temporal_claim(text: str) -> Dict[str, Any]:
-    """时态/催促线索检查：已完成事项被追问是"时序错引"的直接表征。"""
+    """时态/催促线索检查：已完成事项被追问是"时序错引"的直接表征。
+"""
     t = text or ""
     nudge = re.search(r"(好了没|做完了吗|抓紧|快去|别忘了|还没|赶紧)", t)
     return {"nudge": bool(nudge), "hit": nudge.group(0) if nudge else ""}
@@ -87,7 +89,8 @@ _DOWNGRADE_MAP = (
 
 
 def downgrade(text: str) -> str:
-    """强度降级：只换词，不改意思，保持可读。"""
+    """强度降级：只换词，不改意思，保持可读。
+"""
     out = text or ""
     for a, b in _DOWNGRADE_MAP:
         out = out.replace(a, b)

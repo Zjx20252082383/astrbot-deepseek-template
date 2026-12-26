@@ -2,26 +2,23 @@
 """抖音消费端浏览驱动（www.douyin.com），给大肥鱼用。
 
 与 web_douyin.py 的区别：
-    web_douyin.py  → 创作者中心（creator.douyin.com），管自己的作品、评论、发布
+    web_douyin.py → 创作者中心（creator.douyin.com），管自己的作品、评论、发布
     douyin_browse.py → 消费端（www.douyin.com），刷推荐、搜索、看视频、评论别人
 
-鑫鑫要的四件事（2026-11-19）：
     可搜想看的 / 可刷推荐 / 截图后用本地图像识别 / 可评论
 
 为什么整条链路以「截图 + 本地识别」为主而不是解析 DOM：
-    实测抖音消费端的卡片结构频繁变，`a[href*="/video/"]` 在推荐页直接抓不到；
     而截图交 look.py（rapidocr 抄字 + qwen2.5vl 看画面）读出的标题/作者/点赞，
     反而稳定。DOM 只用来做「点哪个」这种必须精确定位的动作。
 
-风控事实（实测，别踩）：
-    headless=True        → 直接「验证码中间页」，搜索页和推荐页都拿不到
-    headless=False 移屏  → 推荐页正常
+    headless=True → 直接「验证码中间页」，搜索页和推荐页都拿不到
+    headless=False 移屏 → 推荐页正常
     搜索结果页 URL 直连 → 仍可能被拦，所以搜索走「点搜索框 + 输入」的真人路径
 
 用法：
-    python douyin_browse.py feed  --rounds 3
+    python douyin_browse.py feed --rounds 3
     python douyin_browse.py search --keyword 猫咪 --rounds 2
-    python douyin_browse.py shot  --url <视频页> --wait 6
+    python douyin_browse.py shot --url <视频页> --wait 6
 """
 from __future__ import annotations
 
@@ -43,18 +40,18 @@ LOCK_WAIT_SECONDS = 75            # 等别人放开的秒数（外层 _run_brows
 
 
 class ProfileBusy(RuntimeError):
-    """profile 正被别人用着。单独拎出来，好在顶层打一个干净的标记。"""
+    """profile 正被别人用着。单独拎出来，好在顶层打一个干净的标记。
+"""
 
 
 def _acquire_lock(timeout: float = LOCK_WAIT_SECONDS) -> bool:
     """抢 profile 锁。抢不到返回 False，由上层打 PROFILE_BUSY。
 
-    2026-11-19 18:17 小满搜「大肥鱼」就是这么失败的：巡逻在同一个 profile 上跑，
     第二个 Chrome 一启动就被系统踢掉（那句乱码其实是「已在另一个浏览器会话中打开」），
     Playwright 只留下一串 "temporary directories cleanup"，
     看着像「浏览器压根没起来」，实际是撞车。
-    """
-    # 2026-11-21：改用 profile_lock 的共享实现（锁里写 pid，抢之前探活，
+"""
+
     # 进程崩了立刻清锁而不是干等 600 秒）。旧实现保留在下面做兜底。
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -99,7 +96,7 @@ def _acquire_lock(timeout: float = LOCK_WAIT_SECONDS) -> bool:
 
 
 def _release_lock() -> None:
-    # 2026-11-21：交给 profile_lock（它只删 pid 属于自己的锁，避免误删别人的）
+
     try:
         from profile_lock import release as _shared_release
         _shared_release()
@@ -113,7 +110,8 @@ def _release_lock() -> None:
 
 
 def _clear_stale_singletons() -> int:
-    """清 profile 里残留的 Singleton*（只在确认没人用时才调用）。"""
+    """清 profile 里残留的 Singleton*（只在确认没人用时才调用）。
+"""
     n = 0
     for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
         p = PROFILE_DIR / name
@@ -127,7 +125,8 @@ def _clear_stale_singletons() -> int:
 
 
 def _profile_busy_error(exc: Exception) -> bool:
-    """Playwright 抛的这堆东西里，有没有「profile 已被占用」的意思。"""
+    """Playwright 抛的这堆东西里，有没有「profile 已被占用」的意思。
+"""
     s = str(exc)
     keys = ("已在另一个", "另一个浏览器会话", "already in use", "ProcessSingleton",
             "SingletonLock", "user data directory is already in use")
@@ -140,7 +139,6 @@ def _profile_busy_error(exc: Exception) -> bool:
 FEED_URL = "https://www.douyin.com/?recommend=1"
 # 说明：搜索结果页直连容易被风控，这里只作为 fallback
 SEARCH_URL = "https://www.douyin.com/search/{kw}?type=video"
-# 单条视频详情页：可直连（实测 cmd_shot --url 走的就是消费端页面）
 VIDEO_URL = "https://www.douyin.com/video/{vid}"
 
 
@@ -201,7 +199,8 @@ def _shot(page, tag: str) -> Path:
 
 
 def _look(img: Path, schema: bool = True) -> dict:
-    """本地识图：rapidocr 抄字 + qwen2.5vl 看画面。失败返回 ok=False。"""
+    """本地识图：rapidocr 抄字 + qwen2.5vl 看画面。失败返回 ok=False。
+"""
     look_py = PROJ / "ops" / "local_vlm" / "look.py"
     if not look_py.exists():
         return {"ok": False, "error": "look.py 不存在"}
@@ -228,10 +227,10 @@ def _pick_texts(texts, limit: int = 60) -> list:
     """给模型的 OCR 文字：先滤界面词，再限量。
 
     顺序不能反。rapidocr 按阅读顺序输出，顶栏和左侧分类条排在最前面，
-    视频标题在里面靠后。以前写 (texts)[:24]，截断点正好落在标题之前，
     于是模型只拿到「抖音精选 / Q搜索 / 充钻石 / 公开课 / 游戏」——看起来
     就像「屏幕上只有一堆按钮」。先滤掉界面词，标题自然浮上来。
-    """
+
+"""
     out = []
     for t in (texts or []):
         t = str(t).strip()
@@ -249,7 +248,8 @@ def _wait_cards(page, timeout: float = 25.0, need: int = 6) -> bool:
     踩过的坑：goto 之后固定 sleep 6 秒，有时只截到顶部导航栏 + 分类标签，
     视频卡片还没挂上来，OCR 只能读到「抖音精选 / 公开课 / 游戏」这类界面元素。
     所以不能靠固定时长，要轮询 img 数量。
-    """
+
+"""
     t0 = time.time()
     while time.time() - t0 < timeout:
         try:
@@ -266,9 +266,9 @@ def _wait_cards(page, timeout: float = 25.0, need: int = 6) -> bool:
 def _scroll_metrics(page) -> tuple:
     """返回 (当前滚动位置, 可滚动的最大值)。
 
-    抖音主页的滚动容器不一定是 window：实测是某个 overflow 的 div 在滚，
     所以两边都量，取大的那个。
-    """
+
+"""
     try:
         return tuple(page.evaluate("""() => {
           const sc=[...document.querySelectorAll('div')].filter(e=>e.scrollHeight>e.clientHeight+50);
@@ -288,11 +288,11 @@ def _scroll_metrics(page) -> tuple:
 def _scroll_once(page, px: int = 900) -> tuple:
     """往下滚一屏，返回滚动后的 (位置, 最大)。
 
-    踩过的坑（2026-11-19 17:20 实测）：原来用 page.mouse.wheel，鼠标从没移动过，
     位置一直在 (0,0)——滚的是左侧导航栏，主体不动，于是「第 1 屏」和「第 2 屏」
     截出来像素级一样、视频 id 也一模一样。现在先用 JS 滚最大的滚动容器，
     JS 没滚成再退回滚轮（且先把鼠标移到内容区）。
-    """
+
+"""
     before, _ = _scroll_metrics(page)
     try:
         page.evaluate("""(px) => {
@@ -326,8 +326,8 @@ def _collect(page, seen: dict) -> dict:
     """收一屏，产出「标题 + 视频 id」成对的卡片，并区分这一屏新增的部分。
 
     为什么要分「新增」：滚过之后旧卡片仍然留在 DOM 里，直接截前 10 个会让第 2 屏
-    看起来和第 1 屏一模一样（2026-11-19 17:20 那两屏就是这么变成「同一屏」的）。
-    """
+
+"""
     cards = _cards(page)
     if cards:
         ids_all = [c["vid"] for c in cards]
@@ -359,32 +359,42 @@ def _collect(page, seen: dict) -> dict:
 
 
 def _video_ids(page) -> list[str]:
-    """从当前页 HTML 里抠视频 id。
+    """从当前屏可见的链接里取视频 id。
 
-    实测推荐页没有任何 `a[href*="/video/"]`（anchor_links=0），
-    但 HTML 字符串里有 29 个 `/video/<19位>` —— 卡片用的是非 a 标签 + 内部数据，
-    所以只能正则抠。抠出来的 id 顺序不可靠，只保证「是这一屏里的」。
-    """
+    不能拿 page.content() 全文正则：隐藏的推荐流容器、预加载的下一屏都还在 HTML 里，
+    抠出来的 id 属于别的屏，跟屏幕上真看到的那几个对不上。只认视口内、卡片区的链接。
+
+"""
     try:
-        html = page.content()
-    except Exception:
+        ids = page.evaluate("""() => {
+          const vh = window.innerHeight || 900;
+          const vw = window.innerWidth || 1440;
+          const out = [];
+          document.querySelectorAll('a[href*="/video/"]').forEach(a => {
+            const r = a.getBoundingClientRect();
+            if (r.width < 40 || r.height < 40) return;
+            if (r.bottom <= 0 || r.top >= vh) return;
+            if (r.left < 0 || r.left > vw * 0.85) return;
+            const m = (a.getAttribute('href') || '').match(/\\/video\\/(\\d{15,})/);
+            if (m && !out.includes(m[1])) out.push(m[1]);
+          });
+          return out;
+        }""") or []
+    except Exception:  # noqa: BLE001
         return []
-    ids = re.findall(r"/video/(\d{15,})", html)
-    return list(dict.fromkeys(ids))
+    return [str(x) for x in ids]
 
 
 def _cards(page) -> list:
     """按卡片抓「视频 id + 标题」，一一对应。
 
-    为什么不再用正则从整页 HTML 抠 id（2026-11-19 22:00 探查）：
     推荐页的卡片元素是 `div.discover-video-card-item`，自带 `data-aweme-id` 属性，
-    30 张卡片 30 个 id，一个不多一个不少——这就是最稳的锚点。之前正则抠整页
     得到的是「出现过 id 的集合」，既无序也可能混进预加载的下一屏，标题只能靠
     `_titles` 单独抓、顺序还对不上，等于「知道有什么、不知道哪个是哪个」。
 
-    标题取卡片内部最合适的叶子文本：优先含 # / ？！ 且 12-80 字的（真实标题），
     退一步取最长的非噪音文本。噪音 = 时长（01:23）、点赞数（72.8万）、「共创」。
-    """
+
+"""
     JS = """() => {
       const noise = t => /^\\d{1,2}:\\d{2}$/.test(t) || /^[\\d.]+[万wW]?$/.test(t)
                         || t === '共创' || t === '广告';
@@ -400,11 +410,39 @@ def _cards(page) -> list:
         });
         return strong || (longest.length >= 8 ? longest : '');
       };
-      const out = [];
+      const vh = window.innerHeight || 1080;
+      const vw = window.innerWidth || 1440;
+      // 只收这一屏真看得见的卡片。整页扫会把预加载的下一屏、屏幕外的模块、
+      // 隐藏着的推荐流容器一起算进来，抽出来的话题就属于别的卡片了。
+      const inView = c => {
+        const r = c.getBoundingClientRect();
+        return r.width > 60 && r.height > 60 && r.bottom > 0 && r.top < vh * 1.25
+               && r.left < vw * 0.85;      // 右侧「搜索」推荐栏不算卡片区
+      };
+      const out = [], seen = new Set();
+      const add = (vid, node) => {
+        if (!/^\\d{15,}$/.test(vid) || seen.has(vid)) return;
+        seen.add(vid);
+        out.push({vid: vid, title: node ? pick(node) : ''});
+      };
+      // 一：带 data-aweme-id 的卡片（推荐页、部分搜索页）。
       document.querySelectorAll('.discover-video-card-item, [data-aweme-id]').forEach(c => {
-        const vid = c.getAttribute('data-aweme-id') || '';
-        if (!/^\\d{15,}$/.test(vid)) return;
-        out.push({vid: vid, title: pick(c)});
+        if (!inView(c)) return;
+        add(c.getAttribute('data-aweme-id') || '', c);
+      });
+      // 二：链接形式的卡片。精选搜索页的卡片只有 a[href*="/video/"]，
+      // 没有 data-aweme-id，只认第一种就整屏抓不到、退回全页扫。
+      document.querySelectorAll('a[href*="/video/"]').forEach(a => {
+        const m = (a.getAttribute('href') || '').match(/\\/video\\/(\\d{15,})/);
+        if (!m) return;
+        let n = a, card = null;
+        for (let i = 0; i < 6 && n.parentElement; i++) {
+          n = n.parentElement;
+          const r = n.getBoundingClientRect();
+          if (r.width > 120 && r.height > 120) { card = n; break; }
+        }
+        if (!card || !inView(card)) return;
+        add(m[1], card);
       });
       return out;
     }"""
@@ -417,18 +455,23 @@ def _cards(page) -> list:
 def _titles(page) -> list:
     """从 DOM 抠视频标题。
 
-    为什么不能只靠 OCR（2026-11-19 实测）：标题是浅灰字压白底，对比度低，
     rapidocr 的阈值直接把它滤掉了 —— 一屏 9 个视频，OCR 只吐出 24 行导航文字，
     标题一个都没认出来。而 DOM 里这些标题是完整文本节点，一抓就有。
 
-    判据：叶子节点、长度 12-80、含 # 或 ？！。这三条能同时排除导航栏
     （"全部/公开课/游戏"这种短词）和点赞数（纯数字）。
-    """
+
+"""
     try:
         return page.evaluate("""() => {
           const out = [];
+          const vh = window.innerHeight || 900;
+          const vw = window.innerWidth || 1440;
           document.querySelectorAll('div,span,p').forEach(e => {
             if (e.children.length) return;
+            const r = e.getBoundingClientRect();
+            if (r.width < 60 || r.height < 8) return;       // 折叠或隐藏的容器
+            if (r.bottom <= 0 || r.top >= vh) return;       // 不在视口里
+            if (r.left < 0 || r.left > vw * 0.85) return;   // 右侧「搜索」推荐栏
             const t = (e.innerText || '').trim().replace(/\\n/g, ' ');
             if (t.length < 12 || t.length > 80) return;
             if (!(t.includes('#') || t.includes('？') || t.includes('！'))) return;
@@ -444,7 +487,6 @@ def _titles(page) -> list:
 def _click_tab(page, name: str, top_max: float = 420) -> bool:
     """点搜索结果页顶部的 Tab（综合 / 视频 / 用户 / 直播）。
 
-    为什么必须点这一下（2026-11-19 实测 search1_153650.png）：
     搜索框回车后落在 `type=general` 的「综合」页 —— 那是**单列巨幕**，
     一条视频占满屏还在自动播放，不是卡片网格。综合页上既拿不到「这一屏
     有哪几个视频」，`_scroll` 滚的也是「下一条推荐」而不是翻列表（两屏截
@@ -453,7 +495,8 @@ def _click_tab(page, name: str, top_max: float = 420) -> bool:
     定位方式：按文字精确匹配 + 只认页面顶部的（`rect.top` 在 0~top_max）。
     加 top 约束是因为「视频」两个字也可能出现在别的地方（筛选栏、标签页），
     底部那些不能点。
-    """
+
+"""
     try:
         pos = page.evaluate("""(args) => {
           const [name, topMax] = args;
@@ -482,7 +525,8 @@ def _click_tab(page, name: str, top_max: float = 420) -> bool:
 
 
 def cmd_feed(rounds: int, do_look: bool) -> int:
-    """刷推荐：每轮截一张图，可选本地识别。"""
+    """刷推荐：每轮截一张图，可选本地识别。
+"""
     pw, ctx, page = _launch(headless=False)
     out = []
     seen = {"ids": set(), "titles": set()}
@@ -510,7 +554,7 @@ def cmd_feed(rounds: int, do_look: bool) -> int:
             out.append(item)
             print("FEED_ROUND:%s" % json.dumps(item, ensure_ascii=False), flush=True)
             if i + 1 < rounds:
-                _scroll(page, 1, 2.0)      # 每屏之后滚一屏（原来固定滚 3 下且滚在导航栏上）
+                _scroll(page, 1, 2.0)
                 page.wait_for_timeout(800)
         print("FEED_JSON:%s" % json.dumps(out, ensure_ascii=False))
         return 0
@@ -519,12 +563,37 @@ def cmd_feed(rounds: int, do_look: bool) -> int:
         pw.stop()
 
 
+def _reanchor(page, keyword: str) -> bool:
+    """确认页面还停在搜索结果上，不在就重新拉回来。
+
+    搜索页会自己退回首页推荐流：客户端路由切换、点完 Tab 被重定向都会触发。
+    退回之后 DOM 仍是同一个推荐流实例，采到的视频 id 与上一轮刷推荐重合，
+    标题跟关键词也就毫无关系。所以每轮采集前先看 URL 在不在 type=video。
+    """
+    try:
+        if "type=video" in (page.url or ""):
+            return True
+    except Exception:
+        pass
+    try:
+        page.goto(SEARCH_URL.format(kw=keyword), wait_until="domcontentloaded",
+                  timeout=45000)
+        page.wait_for_timeout(4000)
+        if "type=video" not in (page.url or ""):
+            _click_tab(page, "视频")
+            page.wait_for_timeout(1800)
+        _wait_cards(page, timeout=15.0, need=4)
+        return "type=video" in (page.url or "")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def cmd_search(keyword: str, rounds: int, do_look: bool) -> int:
     """搜索：走「推荐页 → 点搜索框 → 输入回车」的真人路径，避开直连 URL 的风控。
 
-    定位用 data-e2e="searchbar-input"：实测推荐页里 data-e2e 的稳定锚点只有
     searchbar-input / searchbar-button / im-entry 这几个，比按 placeholder 猜可靠。
-    """
+
+"""
     pw, ctx, page = _launch(headless=False)
     out = []
     try:
@@ -572,15 +641,34 @@ def cmd_search(keyword: str, rounds: int, do_look: bool) -> int:
         if not tabbed:
             print("TAB_MISS url=%s" % (page.url or ""), flush=True)
 
+            # 兜底直接走搜索 URL（type=video），别再靠点击猜自己成没成。
+            try:
+                page.goto(SEARCH_URL.format(kw=keyword),
+                          wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(6000)
+                tabbed = "type=video" in (page.url or "")
+                if not tabbed:
+                    _click_tab(page, "视频")
+                    page.wait_for_timeout(2000)
+                    tabbed = "type=video" in (page.url or "")
+            except Exception as e:  # noqa: BLE001
+                print("TAB_FALLBACK_FAIL: %s %s" % (type(e).__name__, str(e)[:100]), flush=True)
+
         # 切完 Tab 要等网格真的挂上来，否则截到的是空白/骨架
         _wait_cards(page, timeout=20.0, need=4)
 
         seen = {"ids": set(), "titles": set()}
         for i in range(rounds):
+            if i and not _reanchor(page, keyword):
+                print("DRIFT_KEEP:%s" % (page.url or ""), flush=True)
+            # 采集放在截图之前：截图要几百毫秒，这段里搜索页可能已经退回首页。
+            # 先拍后采会得到「图是搜索结果、数据是推荐流」两份对不上的东西。
+            snap = _collect(page, seen)
             img = _shot(page, "search%d" % (i + 1))
             item = {"round": i + 1, "shot": str(img), "name": img.name,
-                    "by_input": typed, "by_tab": tabbed, "url": page.url}
-            item.update(_collect(page, seen))
+                    "by_input": typed, "by_tab": tabbed, "keyword": keyword,
+                    "url": page.url, "on_search": "type=video" in (page.url or "")}
+            item.update(snap)
             if do_look:
                 r = _look(img)
                 item["look"] = {
@@ -628,13 +716,13 @@ def cmd_peek(video_id: str, do_look: bool = True) -> int:
     """打开一条视频，把这一条的材料取回来（标题/作者/描述/互动数据 + 截图识别）。
 
     为什么不用「点卡片」而是直连 video_id：推荐页里卡片不是 a 标签
-    （实测 `a[href*="/video/"]` = 0 个），按 img 定位点封面 Locator.click 会超时；
     而消费端视频页 `https://www.douyin.com/video/<id>` 是正常可访问的页面，
     直连比猜点击坐标稳得多。id 从 feed / search 的 `ids` 里取。
 
     定位策略：优先 data-e2e 锚点（抖音自己给测试留的稳定标记），
     拿不到就留空，最后统一靠截图 OCR 兜一层。
-    """
+
+"""
     url = VIDEO_URL.format(vid=video_id)
     pw, ctx, page = _launch(headless=False)
     try:
@@ -696,7 +784,8 @@ def cmd_comment(video_id: str, text: str, confirm: bool) -> int:
 
     这是整条链路里唯一不可撤销的动作，所以默认只走到「填好但没点发送」，
     必须显式 --confirm 才真的发。填完会截一张图留证。
-    """
+
+"""
     url = "https://www.douyin.com/video/%s" % video_id
     pw, ctx, page = _launch(headless=False)
     try:
@@ -706,10 +795,10 @@ def cmd_comment(video_id: str, text: str, confirm: bool) -> int:
             print("BLOCKED_CAPTCHA")
             return 3
 
-        # 评论框的真实结构（实测，别再猜 textarea / placeholder）：
-        #   外层 div.comment-input-inner-container（未激活时只显示灰色占位字）
-        #   → 点它之后才挂上 Draft.js 编辑器
-        #   → div.public-DraftEditor-content[contenteditable="true"][role="combobox"]
+
+        # 外层 div.comment-input-inner-container（未激活时只显示灰色占位字）
+        # → 点它之后才挂上 Draft.js 编辑器
+        # → div.public-DraftEditor-content[contenteditable="true"][role="combobox"]
         # 所以必须先点容器、等编辑器挂载，再用 keyboard.type（fill 对 Draft.js 无效）。
         activated = False
         try:
@@ -769,13 +858,13 @@ def cmd_comment(video_id: str, text: str, confirm: bool) -> int:
 def cmd_ask(video_id: str, target: str, text: str, confirm: bool) -> int:
     """在别人的视频下评论并 @ 一个账号（豆包 / 抖音求真）。
 
-    实测结构（2026-11-19）：
-      - 输入 `@豆包` 后弹下拉，候选里第一个就是「豆包」
-      - 点候选之后编辑器里变成 <span class="douyin_mention_word">@豆包</span>
-      - 这是真 mention 实体，不是纯文本，对方会收到 @ 通知
+    - 输入 `@豆包` 后弹下拉，候选里第一个就是「豆包」
+    - 点候选之后编辑器里变成 <span class="douyin_mention_word">@豆包</span>
+    - 这是真 mention 实体，不是纯文本，对方会收到 @ 通知
 
     和 cmd_comment 一样，默认只填不发，--confirm 才真的点发送。
-    """
+
+"""
     name = {"doubao": "豆包", "qiuqiu": "抖音求真"}.get(target)
     if not name:
         print("BAD_TARGET:%s（只认 doubao / qiuqiu）" % target)

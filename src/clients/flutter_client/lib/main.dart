@@ -13,6 +13,8 @@ import 'platform_storage_stub.dart'
 import 'server_address.dart';
 import 'settings_page.dart';
 import 'splash_page.dart';
+import 'toolbox_page.dart';
+import 'whale_3d_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -458,6 +460,13 @@ class _ConsolePageState extends State<ConsolePage> {
             onPressed: _retry,
             tooltip: '重新加载',
             icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const Whale3DPage()),
+            ),
+            tooltip: '鲸鱼娘 3D',
+            icon: const Icon(Icons.view_in_ar),
           ),          IconButton(
             onPressed: () => Navigator.of(context).pop(),
             tooltip: '更换地址',
@@ -618,6 +627,12 @@ class _ConsolePageState extends State<ConsolePage> {
               key: ValueKey('chess$_base'),
               base: _base,
             ),
+            // 2026-12-18：工具箱单独成一页——棋盘、快递通知、定时任务都在这儿，
+            // 观测台那边只留「看」的部分。
+            ToolboxPage(
+              key: ValueKey('toolbox$_base'),
+              base: _base,
+            ),
             SettingsPage(
               base: _base,
               floatingSupported: FloatingBridge.supported,
@@ -643,6 +658,11 @@ class _ConsolePageState extends State<ConsolePage> {
             icon: Icon(Icons.grid_on_outlined),
             selectedIcon: Icon(Icons.grid_on),
             label: '棋局',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.widgets_outlined),
+            selectedIcon: Icon(Icons.widgets),
+            label: '工具箱',
           ),
           NavigationDestination(
             icon: Icon(Icons.monitor_heart_outlined),

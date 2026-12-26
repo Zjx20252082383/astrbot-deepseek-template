@@ -1,12 +1,10 @@
-"""意愿格 / 沉默权 的本地实测（不是语法检查，是变量追踪）。
-
-跑法（Windows）：
+"""跑法（Windows）：
     & "C:\\Users\\zjx\\AppData\\Local\\Programs\\python\\Python311\\python.exe" `
-      "E:\\Users\\zjx\\Desktop\\deepseek接QQ小号\\data\\plugins\\astrbot_plugin_shihai_behavior\\tools\\will_selftest.py"
+    "E:\\Users\\zjx\\Desktop\\deepseek接QQ小号\\data\\plugins\\astrbot_plugin_shihai_behavior\\tools\\will_selftest.py"
 
 不连 AstrBot、不发消息、不碰真实数据目录：
-  · 状态写进临时目录（SHIHAI_WILL_DIR）
-  · honor_hold 用假 event / 假 chain 驱动，验证"清空 chain → 发送阶段跳过"
+    · 状态写进临时目录（SHIHAI_WILL_DIR）
+    · honor_hold 用假 event / 假 chain 驱动，验证"清空 chain → 发送阶段跳过"
 每个用例都打印出入参、格子前后值、账本行数、闸门计数，失败就退出码 1。
 """
 
@@ -60,7 +58,8 @@ class Result:
 
 
 class FakeEvent:
-    """只实现 honor_hold 用到的三个入口，避免把 AstrBot 拖进来。"""
+    """只实现 honor_hold 用到的三个入口，避免把 AstrBot 拖进来。
+"""
 
     def __init__(self, text: str = "", extra: dict | None = None,
                  sender: str = "10000001", origin: str = "qq:FriendMessage:10000001"):
@@ -266,7 +265,7 @@ def main() -> int:
             "from .modules import will as will_mod"]
     for token in need:
         check(f"存在 {token}", token in src)
-    # 静默钩子必须排在拆泡之前：否则先拆泡成 extra_bubbles，再清 chain 也拦不住补发
+
     idx_hold = src.index("async def honor_self_hold")
     idx_split = src.index("async def split_result_bubbles")
     idx_quote = src.index("async def quote_when_referring")

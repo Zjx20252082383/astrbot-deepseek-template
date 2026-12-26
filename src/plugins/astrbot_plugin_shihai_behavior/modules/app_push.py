@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """把定时汇报推到手机弹窗（不再只走 QQ 私聊）。
 
-背景：晨间简报、抖音评论巡逻汇报、刷视频分享原来都是 self.sender.send 发到
 QQ 私聊，手机上得开 QQ 才看得见。现在手机端有悬浮球（FloatingService）每 20
 秒轮询 /api/notice，所以同一段文字可以走 serve.py 的内存队列：
-    POST http://127.0.0.1:6191/api/notice  {title, body, expr}
+    POST http://127.0.0.1:6191/api/notice {title, body, expr}
 手机侧会发系统通知 + 在球旁弹卡片。
 
 另外顺手写一份 App 聊天记录（front_end/chat_history.json，与 serve.py 的
@@ -31,8 +30,6 @@ PROJ = REPO
 APP_CHAT_FILE = REPO / "src" / "front_end" / "chat_history.json"
 NOTICE_URL = os.environ.get("SHIHAI_NOTICE_URL", "http://127.0.0.1:6191/api/notice")
 
-# 2026-12-09：最近一次汇报实际走了哪条通道（"app"=手机弹窗，"qq"=QQ 兜底）。
-# 原来 report() 只回 bool，"已发" 到底是发到手机还是 QQ 看不出来，QQ 断了也没人知道。
 LAST_CHANNEL = ""
 
 
@@ -54,7 +51,8 @@ def _post_notice(title: str, body: str, expr: str = "") -> bool:
 
 
 async def push_notice(title: str, body: str, expr: str = "") -> bool:
-    """异步推一条弹窗。返回是否真的入队成功。"""
+    """异步推一条弹窗。返回是否真的入队成功。
+"""
     import asyncio
 
     return await asyncio.to_thread(_post_notice, title, body, expr)
@@ -64,7 +62,8 @@ def append_app_chat(item: dict, limit: int = 400) -> None:
     """往 App 聊天记录里追加一条（结构与 serve.py 的 _chat_save 完全一致）。
 
     只写 assistant 角色的汇报；失败就放弃，不能因为写记录把定时任务搞挂。
-    """
+
+"""
     row = {"role": str(item.get("role") or "assistant"),
            "text": str(item.get("text") or ""),
            "ts": float(item.get("ts") or time.time())}
@@ -76,7 +75,7 @@ def append_app_chat(item: dict, limit: int = 400) -> None:
         data = json.loads(APP_CHAT_FILE.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
             data = {}
-    except Exception:  # noqa: BLE001 - 首次没有文件
+    except Exception:
         data = {}
     items = data.get("items")
     if not isinstance(items, list):
@@ -99,12 +98,12 @@ async def report(title: str, body: str, *, expr: str = "",
     """汇报的标准出口：先推弹窗 + 记 App 聊天，再按 fallback 决定要不要走 QQ。
 
     fallback 给的是一个 awaitable callable，比如
-        lambda: self.sender.send(body, single=True)
+    lambda: self.sender.send(body, single=True)
     append=False 用在调用方自己已经写过 App 聊天记录（比如抖音巡逻的
     _write_app_chat）的场合，免得同一段文本在聊天页里出现两遍。
-    both=True 是 2026-12-11 加的晨间简报专用口径：手机弹窗和 QQ 私聊都要发，
     不再"推得动就不走 QQ"。App 聊天记录仍然只写一次，不重复记账。
-    """
+
+"""
     if append:
         append_app_chat({"role": "assistant", "text": body, "expr": expr,
                          "via": "app", "kind": "report"})

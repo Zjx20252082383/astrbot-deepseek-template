@@ -1,9 +1,9 @@
 """运行时不变式审计：把四条不变量做成可观测的计数器。
 
-论文 §19（拟）的自检表：
-    I1 时序单调   timeline.check_temporal_order
-    I2 通道隔离   channels.audit_channels
-    I3 表达归界   persona.scan_persona / check_m_fields
+（拟）的自检表：
+    I1 时序单调 timeline.check_temporal_order
+    I2 通道隔离 channels.audit_channels
+    I3 表达归界 persona.scan_persona / check_m_fields
     I4 解释权唯一 persona.arbitrate（字段重叠即抛错）
 
 每次生成前跑一遍，失败记 guard_trace.jsonl 一行；不抛异常中断对话，

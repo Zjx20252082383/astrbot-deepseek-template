@@ -1,17 +1,17 @@
 """识海·一致性守护（astrbot_plugin_shihai_guard）——框架适配层。
 
 职责（只读 z(t)，不写快状态）：
-  1. 生成前：把 R_t、when 标签、时序纪律、ψ 渲染的表达参数注入提示词；
-  2. 生成前：跑四条不变量的审计，违规只降级不中断；
-  3. 生成后：强度/时态校验，必要时降级输出。
+    1. 生成前：把 R_t、when 标签、时序纪律、ψ 渲染的表达参数注入提示词；
+    2. 生成前：跑四条不变量的审计，违规只降级不中断；
+    3. 生成后：强度/时态校验，必要时降级输出。
 
 配置项（data/config/astrbot_plugin_shihai_guard_config.json）：
-  enabled           总开关
-  r_t_limit         R_t 条数（默认 4）
-  r_t_hours         R_t 时间窗（默认 24）
-  inject_style      是否注入 ψ 渲染的表达参数
-  postcheck         是否启用生成后校验
-  intensity_tol     强度偏差容忍（默认 0.35）
+    enabled 总开关
+    r_t_limit R_t 条数（默认 4）
+    r_t_hours R_t 时间窗（默认 24）
+    inject_style 是否注入 ψ 渲染的表达参数
+    postcheck 是否启用生成后校验
+    intensity_tol 强度偏差容忍（默认 0.35）
 """
 
 from __future__ import annotations
@@ -102,11 +102,12 @@ class ShihaiGuardPlugin(Star):
     async def inject_context(self, event: AstrMessageEvent, req: ProviderRequest):
         """融合版注入职责（避免与 behavior 意图包双重注入）：
 
-        - R_t / G_active / 时序纪律：由 shihai_behavior 的意图包出口负责
-          （版本更强：含指代时间词换算与主动消息归属声明），此处不再重复注入；
-        - 本插件只注入 behavior 没有的增量：ψ 渲染的表达参数（I3）；
-        - 同时对 behavior 已组装好的完整提示词跑 I1–I4 审计并写 guard_trace。
-        """
+    - R_t / G_active / 时序纪律：由 shihai_behavior 的意图包出口负责
+    （版本更强：含指代时间词换算与主动消息归属声明），此处不再重复注入；
+    - 本插件只注入 behavior 没有的增量：ψ 渲染的表达参数；
+    - 同时对 behavior 已组装好的完整提示词跑 I1–I4 审计并写 guard_trace。
+
+"""
         if not _flag(self.config.get("enabled")):
             return
         try:

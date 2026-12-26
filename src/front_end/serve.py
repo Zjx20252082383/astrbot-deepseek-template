@@ -4,9 +4,9 @@
 做两件事：
 1. 把观测台 HTML 从 http://127.0.0.1:6191/ 提供出去（避免 file:// 打不开 fetch）；
 2. 作为 AstrBot 的反向代理：登录拿 dashboard JWT，再把 /api/plug/astrbot_plugin_shihai/{state,cmd}
-   转发给真正在跑的心智核。前端只跟本进程说话，数据永远来自同一个 engine 实例。
+    转发给真正在跑的心智核。前端只跟本进程说话，数据永远来自同一个 engine 实例。
 
-用法：python serve.py   （然后浏览器打开 http://127.0.0.1:6191/）
+用法：python serve.py （然后浏览器打开 http://127.0.0.1:6191/）
 """
 
 from __future__ import annotations
@@ -40,9 +40,9 @@ BASE = Path(__file__).resolve().parent
 def _find_root(start: Path) -> Path:
     """仓库根：往上找同时有 config/ 与 data/ 的那一层。
 
-    2026-12-04 目录重构后本文件从 front_end/ 搬到 src/front_end/，
     不能再写 BASE.parent（会停在 src/）。以后布局再动只改这一处。
-    """
+
+"""
     for p in [start, *start.parents]:
         if (p / "config").is_dir() and (p / "data").is_dir():
             return p
@@ -61,7 +61,6 @@ ACTION_LOG_FILE = DATA_ROOT / "data" / "plugin_data" / "shihai" / "action_log.js
 _ingest_lock = threading.Lock()
 
 HOST = "0.0.0.0"
-# 正式端口是 6191。8899 只是 11-19 临时改的一次，已回退；
 # 端口以 serve_config.json 的 port 为唯一真相源，缺省回到 6191。
 PORT = 6191
 ASTRBOT = os.environ.get("ASTRBOT_BASE", "http://127.0.0.1:6185")
@@ -101,7 +100,8 @@ _LEVEL_CN = {"INFO": "INFO", "WARN": "WARNING", "WARNING": "WARNING", "ERROR": "
 
 
 def _append_action_log(text: str, now: float | None = None) -> None:
-    """把一条外部事件按核心摄入格式追加到 action_log.jsonl（每行一个 JSON）。"""
+    """把一条外部事件按核心摄入格式追加到 action_log.jsonl（每行一个 JSON）。
+"""
     text = (text or "").strip()
     if not text:
         return
@@ -112,15 +112,20 @@ def _append_action_log(text: str, now: float | None = None) -> None:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-# ---------- 短信非 LLM 规则过滤（写 action_log 之前拦截，无外部依赖） ----------
 FILTER_STATS_FILE = BASE / "sms_filter_stats.json"
 _URL_RE = re.compile(r"https?://[^\s]+|www\.[^\s]+", re.IGNORECASE)
 _DEFAULT_VERIFY_KW = ["验证码", "校验码", "动态码", "安全码", "验证代码", "短信码", "口令", "取件码"]
 _DEFAULT_MARKETING_KW = ["退订", "回T", "回TD", "回N", "回t", "拒收", "免打扰", "拒绝接收"]
+# 快递短信长得就像验证码（「取件码」+4~8 位数字），命中 verification 规则就会被
+# 静默丢掉——而被丢掉的恰恰是最该提醒的一类。命中快递特征时跳过验证码/营销规则。
+_EXPRESS_HINT_RE = re.compile(
+    r"(取件码|提货码|取货码|领件码|快递|包裹|驿站|丰巢|菜鸟|快递柜|"
+    r"顺丰|京东物流|中通|圆通|申通|韵达|邮政|EMS|ems|极兔|德邦|丹鸟|百世)")
 
 
 class SmsFilter:
-    """纯规则、无 LLM、无外部依赖的短信前置过滤。线程安全，计数持久化。"""
+    """纯规则、无 LLM、无外部依赖的短信前置过滤。线程安全，计数持久化。
+"""
 
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
@@ -171,7 +176,8 @@ class SmsFilter:
             return json.loads(json.dumps(self.stats, ensure_ascii=False))
 
     def check(self, sender: str, content: str) -> tuple:
-        """返回 (是否放行, 原因, 可能截断后的正文)。调用方已确认 enabled。"""
+        """返回 (是否放行, 原因, 可能截断后的正文)。调用方已确认 enabled。
+"""
         now = time.time()
         with self.lock:
             sender = (sender or "").strip()
@@ -201,14 +207,17 @@ class SmsFilter:
                 arr.append(now)
                 self._hits[sender] = arr
 
+            # 快递短信走自己的通道：不能被当成验证码/营销短信丢掉
+            express_like = bool(_EXPRESS_HINT_RE.search(content))
+
             v = self.cfg.get("verification", {})
-            if v.get("enabled", True):
+            if v.get("enabled", True) and not express_like:
                 kws = v.get("keywords", _DEFAULT_VERIFY_KW)
                 if any(k in content for k in kws) and self._digit_re.search(content):
                     return self._drop("verification", sender, content)
 
             mk = self.cfg.get("marketing", {})
-            if mk.get("enabled", True):
+            if mk.get("enabled", True) and not express_like:
                 kws = mk.get("keywords", _DEFAULT_MARKETING_KW)
                 prefixes = [str(x).strip() for x in mk.get("sender_prefixes", [])]
                 if any(k in content for k in kws) or \
@@ -226,9 +235,117 @@ class SmsFilter:
 
 SMS_FILTER = SmsFilter(_scfg.get("sms_filter", {}))
 
+# ---------- 短信落账：让 /api/ingest 收到的短信真的进待办链路 ----------
+# 不提醒，所以"快递短信一条没提醒"。现在按信使插件同一套字段落进
+# sms_records.json，行为插件的 task_engine.ingest_sms 下一轮就会建成待办。
+SMS_RECORDS_FILE = DATA_ROOT / "data" / "plugin_data" / "shihai_sms" / "sms_records.json"
+_SMS_LOCK = threading.Lock()
+_SMS_KEEP_DAYS = 30
+_SMS_MAX_RECORDS = 500
+_SMS_PICKUP_RE = re.compile(
+    r"(?:取件码|提货码|取货码|领件码|凭码|取件号)[码号:：\s]*([0-9A-Za-z\-]{3,15})")
+_SMS_PICKUP_DASH_RE = re.compile(r"(?<![0-9A-Za-z])([0-9]{1,3}-[0-9]{1,2}-[0-9]{2,5})(?![0-9A-Za-z])")
+_SMS_WAYBILL_RE = re.compile(r"(?<![0-9A-Za-z])([A-Z]{2,4}[0-9]{10,15})(?![0-9A-Za-z])")
+_SMS_CARRIER_RE = re.compile(
+    r"(顺丰|京东|中通|圆通|申通|韵达|邮政|EMS|ems|极兔|德邦|丹鸟|"
+    r"宅急送|跨越|百世)")
+# 驿站/柜子单独一组：它说明"放哪儿"，不是承运商。
+# 承运商被写成了"菜鸟"，快递公司整个丢了。
+_SMS_STATION_RE = re.compile(r"(菜鸟驿站|丰巢智能柜|丰巢|快递超市|快递柜|驿站)")
+_SMS_PLACE_RE = re.compile(
+    r"(?:菜鸟驿站|丰巢智能柜|丰巢|快递超市|快递柜|驿站)"
+    r"(?:[（(][^）)]{0,12}[）)])?"
+    r"(?:[\u4e00-\u9fff]{0,6}[店柜站点])?")
+_SMS_TAIL_RE = re.compile(r"1[3-9]\d{9}|(1[3-9]\d)[*]{4}(\d{4})")
+_SMS_STATUS_RULES = (
+    (re.compile(r"已签收|签收成功|已领取|已取出|已收货"), "已签收"),
+    (re.compile(r"正在派送|派送中|即将派送|派件|送货上门|即将送达|马上就到"), "派送中"),
+    (re.compile(r"已到|已存放|已投入|已放至|已放入|待取件|请及时领取|代收点|自提柜|驿站"), "到站待取"),
+    (re.compile(r"运输中|转运|已发货|已揽收|揽件|运送"), "运输中"),
+)
+
+
+def _sms_express_of(text: str):
+    """按信使插件同一套规则判快递：取件码/单号/状态至少两类证据。
+"""
+    if not text:
+        return None
+    m_carrier = _SMS_CARRIER_RE.search(text)
+    m_station = _SMS_STATION_RE.search(text)
+    m_waybill = _SMS_WAYBILL_RE.search(text)
+    m_pickup = _SMS_PICKUP_RE.search(text)
+    pickup = m_pickup.group(1) if m_pickup else ""
+    if not pickup:
+        m_dash = _SMS_PICKUP_DASH_RE.search(text)
+        if m_dash and (m_carrier or m_station):
+            pickup = m_dash.group(1)
+    status = ""
+    for pat, name in _SMS_STATUS_RULES:
+        if pat.search(text):
+            status = name
+            break
+    if not (pickup or (m_waybill and status)
+            or ((m_carrier or m_station) and (pickup or m_waybill or status))):
+        return None
+    m_place = _SMS_PLACE_RE.search(text)
+    m_tail = _SMS_TAIL_RE.search(text)
+    tail = ""
+    if m_tail:
+        digits = re.sub(r"\D", "", m_tail.group(0))
+        tail = digits[-4:] if len(digits) >= 4 else m_tail.group(0)
+    return {
+        "carrier": m_carrier.group(1) if m_carrier else (m_station.group(1) if m_station else "快递"),
+        "waybill": m_waybill.group(1) if m_waybill else "",
+        "pickup": pickup,
+        "status": status or "有新消息",
+        "phone_tail": tail,
+        "place": m_place.group(0) if m_place else "",
+        "summary": re.sub(r"\s+", " ", text).strip()[:200],
+    }
+
+
+def _sms_ingest(frm: str, content: str, ts: float | None = None) -> dict:
+    """把一条短信落进信使插件的账本，返回 {ok, express}。
+"""
+    import hashlib
+
+    now = float(ts or time.time())
+    # 去重键与信使插件保持一致（同一分钟同发件人同正文算同一条），
+    # 否则两条通道各写一行，任务引擎会建出两张同码的待办。
+    dedup = hashlib.md5(f"{frm}|{content}|{int(now) // 60}".encode("utf-8")).hexdigest()
+    express = _sms_express_of(content)
+    rec = {
+        "dedup": dedup,
+        "ts": int(now),
+        "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+        "sender": (frm or "").strip(),
+        "text": content,
+        "express": express,
+    }
+    with _SMS_LOCK:
+        rows = []
+        try:
+            if SMS_RECORDS_FILE.exists():
+                rows = json.loads(SMS_RECORDS_FILE.read_text(encoding="utf-8-sig")) or []
+        except (OSError, ValueError):
+            rows = []
+        if any(r.get("dedup") == dedup for r in rows if isinstance(r, dict)):
+            return {"ok": False, "express": express, "reason": "duplicate"}
+        rows.append(rec)
+        cutoff = now - _SMS_KEEP_DAYS * 86400
+        rows = [r for r in rows if isinstance(r, dict) and float(r.get("ts") or 0) >= cutoff]
+        rows = rows[-_SMS_MAX_RECORDS:]
+        try:
+            SMS_RECORDS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            _write_json_atomic(SMS_RECORDS_FILE, rows)
+        except OSError as exc:
+            return {"ok": False, "express": express, "reason": f"写不进账本：{exc}"}
+    return {"ok": True, "express": express}
+
 
 def _read_tail(path: Path, limit: int = 400) -> list[str]:
-    """按字节倒着读，避免把 19MB 的全量日志读进内存。"""
+    """按字节倒着读，避免把 19MB 的全量日志读进内存。
+"""
     if not path.exists():
         return []
     with open(path, "rb") as fh:
@@ -244,7 +361,8 @@ _WORD_MAP = (("dafeiyu_core", "shihai_core"), ("dafeiyu", "shihai"), ("小鱼", 
 
 
 def _sanitize(text):
-    """日志常带插件内部旧模块名，展示前统一改写。"""
+    """日志常带插件内部旧模块名，展示前统一改写。
+"""
     if not text:
         return text
     for a, b in _WORD_MAP:
@@ -282,7 +400,8 @@ def _port_open(host: str, port: int, timeout: float = 0.6) -> bool:
 
 
 def _established_to(port: int) -> int:
-    """数一下有多少条已建立的连接到该端口：反向 ws 里就是 QQ 侧真的连上来了。"""
+    """数一下有多少条已建立的连接到该端口：反向 ws 里就是 QQ 侧真的连上来了。
+"""
     try:
         import psutil  # 可选依赖
     except Exception:  # noqa: BLE001
@@ -374,7 +493,8 @@ def call_plugin(method: str, tail: str, body=None, plugin: str | None = None):
     """tail = 'state' | 'action' | ...；plugin 默认走老前缀，新能力传 PLUGIN_WEB。
 
     401 时刷新 token 重试一次。
-    """
+
+"""
     plug = plugin or PLUGIN
     url = f"{ASTRBOT}/api/plug/{plug}/{tail}"
     for attempt in (0, 1):
@@ -393,19 +513,17 @@ def call_plugin(method: str, tail: str, body=None, plugin: str | None = None):
 # 插件的 Web API 前缀是目录名本身；旧的 PLUGIN 常量留给观测台不动。
 PLUGIN_WEB = "astrbot_plugin_shihai_behavior"
 CHAT_FILE = BASE / "chat_history.json"
-# 2026-11-24 和 dsh-Go 共用的记忆桥：那边每聊完一轮就写两行进来，小满这边聊天时能读到。
 # 单独一个 jsonl，不混进 chat_history，免得 App 聊天页被另一端的记录灌满。
 BRIDGE_FILE = BASE / "dshgo_memory.jsonl"
 BRIDGE_LOCK = threading.Lock()
 BRIDGE_KEEP = 2000            # 只留最近 2000 行，再老的丢掉
-# 2026-11-24 鑫鑫：239MB 的 APK 从 App 里发不出去（「文件过大，暂不支持查看」），
-# 改成一条能直接在手机浏览器点开的下载链接。只发 releases 目录里的白名单文件。
 RELEASES_DIR = ROOT / "releases"
 DL_ALLOW = {"dsh-go-1.3.0-arm64.apk", "SHA256SUMS", "dshgo-memory-bridge.md"}
 
 
 def _dl_index_html() -> bytes:
-    """打开 /dl/ 就是一页下载入口：手机上点一下就能存，省得再复制长链接。"""
+    """打开 /dl/ 就是一页下载入口：手机上点一下就能存，省得再复制长链接。
+"""
     import html
     items = []
     for name in sorted(DL_ALLOW):
@@ -504,7 +622,32 @@ PHONE_LOCK = threading.Lock()
 PHONE_MAX_QUEUE = 6           # 堆到 6 条还没执行就别再塞，防模型连点刷屏
 PHONE_WAIT = 45.0             # 调用方最多等这么久（手机 2 秒一轮，正常 3 秒内回）
 PHONE_TASK_TTL = 90           # 一条指令过了 90 秒还没被取走就作废
-PHONE_LAST_SEEN = [0.0]       # 手机最近一次来拉指令的时间，判断「在不在线」
+# 手机最近一次来拉指令的时间，判断「在不在线」。落盘，免得一重启就问"手机从没来过"。
+PHONE_SEEN_FILE = DATA_ROOT / "data" / "plugin_data" / "shihai_phone" / "last_seen.txt"
+_PHONE_SEEN_WRITTEN = [0.0]
+
+
+def _phone_seen_load() -> float:
+    try:
+        return float(PHONE_SEEN_FILE.read_text(encoding="utf-8").strip() or 0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _phone_seen_touch(ts: float) -> None:
+    """十秒才落一次盘：轮询是 2 秒一轮，每轮都写会把磁盘刷坏。
+"""
+    if ts - _PHONE_SEEN_WRITTEN[0] < 10:
+        return
+    _PHONE_SEEN_WRITTEN[0] = ts
+    try:
+        PHONE_SEEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PHONE_SEEN_FILE.write_text(str(int(ts)), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+PHONE_LAST_SEEN = [_phone_seen_load()]
 PHONE_STATS = {"sent": 0, "ok": 0, "err": 0, "last_err": ""}
 
 
@@ -517,7 +660,8 @@ def _phone_clamp(v, lo: float, hi: float, default=None):
 
 
 def _phone_prepare(action: str, args: dict | None) -> dict:
-    """把动作校验成手机端能直接执行的样子；不认识的动作直接拒。"""
+    """把动作校验成手机端能直接执行的样子；不认识的动作直接拒。
+"""
     if action not in PHONE_ALLOWED:
         raise ValueError(f"不认识的动作 {action}；只支持 {sorted(PHONE_ALLOWED)}")
     a = dict(args or {})
@@ -561,8 +705,8 @@ def _phone_prepare(action: str, args: dict | None) -> dict:
         return {}
 
     if action == "read":
-        # 鑫鑫 2026-11-24 明确说不要主动读屏：屏幕内容省 token，操作够用就行。
-        # 现在改成了他后来拍板的「按需看一眼」，走 look 这个动作。
+
+
         raise ValueError("read 已关闭：要读一次界面文字请用 look")
     if action == "key":
         k = str(a.get("key") or "").strip().lower()
@@ -612,7 +756,8 @@ def _phone_enqueue(action: str, args: dict | None, note: str = "",
 
 
 def _phone_take(wait: float = 2.0) -> dict | None:
-    """手机端来拉一条指令；没活就挂 2 秒再回，省得空转烧电。"""
+    """手机端来拉一条指令；没活就挂 2 秒再回，省得空转烧电。
+"""
     deadline = time.time() + max(0.0, min(10.0, wait))
     while True:
         with PHONE_LOCK:
@@ -624,9 +769,11 @@ def _phone_take(wait: float = 2.0) -> dict | None:
                 if slot is not None:
                     slot["taken"] = True
                 PHONE_LAST_SEEN[0] = time.time()
+                _phone_seen_touch(PHONE_LAST_SEEN[0])
                 return task
         if time.time() >= deadline:
             PHONE_LAST_SEEN[0] = time.time()
+            _phone_seen_touch(PHONE_LAST_SEEN[0])
             return None
         time.sleep(0.12)
 
@@ -660,7 +807,8 @@ def _bridge_chat(text: str, timeout: int = DESK_TIMEOUT, image_path: str = "") -
 
     image_path 给的是本机绝对路径：桥插件会把它当成 QQ 私聊里的那张图一起注入，
     所以手机发截图问「这是什么」时，也是她本人在看、在答、在挑表情。
-    """
+
+"""
     if not OWNER_QID:
         raise RuntimeError("没配 owner_qid，不知道以谁的身份说这句")
     rid = os.urandom(8).hex()
@@ -695,7 +843,8 @@ def _bridge_inject(text: str, image_path: str = "") -> str:
     一句话的往返不再占着这一个 HTTP 请求，连发几句可以真正并行。
 
     返回 rid（仅用于日志/排查）。
-    """
+
+"""
     if not OWNER_QID:
         raise RuntimeError("没配 owner_qid，不知道以谁的身份说这句")
     rid = os.urandom(8).hex()
@@ -773,9 +922,9 @@ def _chat_append(items_in: list, reply: str, expr: str = "",
                  kind: str = "") -> None:
     """把一问一答写进 App 聊天记录（截图问图也走这里）。
 
-    为什么要单独一个：/api/vision 原来只回卡片的 reply，不落历史，手机聊天页
     里就看不到「我截了张图问了一句、她怎么答的」，几次截图之后页面还是空的。
-    """
+
+"""
     with CHAT_LOCK:
         hist = _chat_load()
         hist["date"] = _today()
@@ -792,7 +941,8 @@ def _chat_append(items_in: list, reply: str, expr: str = "",
 
 def _bridge_append(role: str, text: str, ts: float | None = None,
                    source: str = "dshgo", kind: str = "") -> dict:
-    """dsh-Go 那边的一问一答写进来。role 只收 user/assistant，text 截 2000 字。"""
+    """dsh-Go 那边的一问一答写进来。role 只收 user/assistant，text 截 2000 字。
+"""
     body = str(text or "").strip()
     if not body:
         return {"status": "error", "message": "text 不能为空"}
@@ -815,7 +965,8 @@ def _bridge_append(role: str, text: str, ts: float | None = None,
 
 
 def _bridge_prune() -> None:
-    """行数超了就重写一遍只留尾部，别让这个文件无限长。"""
+    """行数超了就重写一遍只留尾部，别让这个文件无限长。
+"""
     try:
         if not BRIDGE_FILE.exists():
             return
@@ -861,7 +1012,8 @@ def _bridge_count() -> int:
 
 def _bridge_recall(query: str = "", limit: int = 10,
                    hours: float = 0.0) -> list:
-    """按关键词捞（不分大小写，空格拆词，命中任一算），空 query 就是最近几条。"""
+    """按关键词捞（不分大小写，空格拆词，命中任一算），空 query 就是最近几条。
+"""
     since = time.time() - hours * 3600 if hours else 0.0
     rows = _bridge_rows(limit=400, since=since)
     words = [w for w in str(query or "").replace("，", " ").replace(",", " ")
@@ -877,7 +1029,8 @@ def _bridge_recall(query: str = "", limit: int = 10,
 
 
 def _bridge_note(minutes: float = 60) -> str:
-    """她说话时垫一句「手机上那边刚聊过什么」，两边才像同一个人。"""
+    """她说话时垫一句「手机上那边刚聊过什么」，两边才像同一个人。
+"""
     rows = _bridge_rows(limit=3, since=time.time() - minutes * 60)
     if not rows:
         return ""
@@ -900,7 +1053,8 @@ def _persona_hint() -> str:
 
 
 def _mem_load(path, key: str) -> list:
-    """按 mtime 缓存的 JSON 读取：整份 fact/event 有 700KB 上下，每轮都解析太浪费。"""
+    """按 mtime 缓存的 JSON 读取：整份 fact/event 有 700KB 上下，每轮都解析太浪费。
+"""
     try:
         mt = path.stat().st_mtime
     except Exception:  # noqa: BLE001
@@ -923,7 +1077,8 @@ def _mem_load(path, key: str) -> list:
 
 
 def _mem_text(row: dict) -> str:
-    """把三元组拼回一句人话，和 /记忆 指令的输出格式保持一致。"""
+    """把三元组拼回一句人话，和 /记忆 指令的输出格式保持一致。
+"""
     subj = str(row.get("subject") or "").strip()
     pred = str(row.get("predicate") or "").strip()
     obj = str(row.get("obj") or "").strip()
@@ -937,7 +1092,8 @@ def _recall_memory(query: str, top: int = 6, skip: list[str] | None = None) -> l
 
     这里不走语义向量：memory_v2 的 fact 是结构化短句，用 2-gram 命中 +
     权重排序，命中的必然是这句话里真出现过的词，比向量扩散更不容易跑偏。
-    """
+
+"""
     q = str(query or "").strip()
     if not q:
         return []
@@ -986,7 +1142,8 @@ def _recent_events(limit: int = 12, skip: list[str] | None = None) -> list[str]:
     memory_v2 的 event content 已经是"这一小段聊了什么"的完整摘要
     （「认识第20天，鑫鑫说要告别：…账上还有220元…」），比老图谱那句
     生切下来的「聊到：xxx」信息量大得多，直接拿来当"最近聊过"最省事。
-    """
+
+"""
     rows = _mem_load(MEM_EVENT, "event")
     if not rows:
         return []
@@ -1026,7 +1183,8 @@ def _remember_memory(text: str, sender: str = "owner") -> None:
     这个接口没有 weight 参数，写进去一律是 is_core（0.85、不衰减），
     所以门槛要自己守住：问句、太短、太杂的都不写，
     否则聊上几百轮会把 537 条正经事实淹成一堆"我刚刚说啥来着"。
-    """
+
+"""
     clean = str(text or "").strip()
     if len(clean) < 6 or len(clean) > 60:      # 太短没价值，太长是复述不是事实
         return
@@ -1042,13 +1200,13 @@ def _remember_memory(text: str, sender: str = "owner") -> None:
         pass
 
 
-# 主导情绪低于这个值就不报具体情绪。六维都落在 0.02 上下时 max() 只是「相对最大」，
-# 把 love=0.015 说成「黏人」，鑫鑫会以为她当真黏着，实际是平静——11-20 已被问到过。
+# 主导情绪低于这个值就不报具体情绪。六维都落在 0.02 上下时 max 只是「相对最大」，
 _MOOD_MIN = 0.05
 
 
 def _dom_mood(e) -> tuple[str, str, float]:
-    """取主导情绪：(维度, 中文词, 数值)。低于 _MOOD_MIN 时中文词返回空串。"""
+    """取主导情绪：(维度, 中文词, 数值)。低于 _MOOD_MIN 时中文词返回空串。
+"""
     if not isinstance(e, dict) or not e:
         return "", "", 0.0
     try:
@@ -1062,7 +1220,8 @@ def _dom_mood(e) -> tuple[str, str, float]:
 
 
 def _mood_brief() -> tuple[str, str]:
-    """从插件实时状态里取一句情绪 + 最想要的，给模型当现状。取不到就留空。"""
+    """从插件实时状态里取一句情绪 + 最想要的，给模型当现状。取不到就留空。
+"""
     try:
         _, payload = call_plugin("GET", "state")
         state = (payload or {}).get("state") or {}
@@ -1094,10 +1253,10 @@ def _mood_brief() -> tuple[str, str]:
 def _install_ipv4_first() -> None:
     """让出站连接优先走 IPv4。
 
-    2026-11-23 实测：这台机器解析阿里云百炼域名时先拿到两条 IPv6，
     urllib 会先试它们（黑洞，每条卡 20 秒左右），一次「你好」要 42 秒才回来。
     强行只留 IPv4 后同一次请求 0.6 秒。局域网/本机都是 IPv4，不受影响。
-    """
+
+"""
     orig = socket.getaddrinfo
     if getattr(orig, "_shihai_ipv4", False):
         return
@@ -1162,7 +1321,6 @@ def _llm_chat(messages: list, timeout: int = 60, max_tokens: int = 700,
 # 只在这里读模型 key，安卓端永远不碰密钥；图片格式先按魔数校验再送云端。
 # 提示词只负责"这是谁发给你的什么"，怎么说话交给她自己的人格设定，
 # 别写成一份人机对照表（那是读屏软件，不是她）。
-# 2026-11-23：这条默认提示词只服务手机悬浮球截上来的图 —— 说明「这是手机屏，
 # 不是电脑桌面」，免得她把两样东西答混（电脑那张走 desk_look_screen，自带 prompt）。
 _VISION_PROMPT = "这是鑫鑫手机上截的整屏，不是电脑桌面。用一两句话说他这会儿在哪个界面、在做什么。"
 _IMAGE_KINDS = (
@@ -1177,9 +1335,9 @@ _IMAGE_KINDS = (
 def _vision_config() -> tuple[str, str, str]:
     """复用主模型（同一把 key，配置里已声明 image 模态）。
 
-    实测当前工作区的专用 MaaS 端点不提供 qwen-vl-plus（404），
     而 deepseek-v4.1-flash-1017 本身支持图片输入，所以直接走主模型。
-    """
+
+"""
     return _llm_config()
 
 
@@ -1222,7 +1380,8 @@ def _vision_cloud(blob: bytes, kind: str, prompt: str, timeout: int = 90) -> str
 
 def _ollama_generate(model: str, blob: bytes, prompt: str, options: dict,
                      timeout: int = 150) -> str:
-    """本机 Ollama 看图：一次一帧，非流式。"""
+    """本机 Ollama 看图：一次一帧，非流式。
+"""
     body = {
         "model": model,
         "prompt": prompt,
@@ -1243,10 +1402,8 @@ def _ollama_generate(model: str, blob: bytes, prompt: str, options: dict,
     return text
 
 
-# 识图（单张截图问答）的本地兜底：还是原来那只读图模型。
 _VISION_LOCAL_MODEL = "qwen2.5vl:3b"
 # 一起看（每 7 秒一帧）专用：MiniCPM-V 4.7 1B，本机 Ollama 手动建的模型。
-# 2026-11-23 鑫鑫定的分工：一起看走 MiniCPM-V，识图走原来读图那条链路。
 # 1B 的 Q8 约 1GB + mmproj 1.1GB，热态一帧约 6 秒，刚好不拖 7 秒的节奏。
 _LIVE_VLM_MODEL = "minicpm-v4.7-1b"
 
@@ -1254,9 +1411,9 @@ _LIVE_VLM_MODEL = "minicpm-v4.7-1b"
 def _shrink_vlm(blob: bytes, max_side: int = 1600) -> bytes:
     """手机整屏截图（1224×2700 这类竖图）直接塞给 3B 会超上下文。
 
-    2026-12-03 实测：原图 token 4111 > 默认 4096，Ollama 回错；
     长边压到 1600 后约 1500 token，字仍认得出。PIL 不可用时原样返回。
-    """
+
+"""
     try:
         from PIL import Image
         import io as _io
@@ -1275,7 +1432,8 @@ def _shrink_vlm(blob: bytes, max_side: int = 1600) -> bytes:
 
 
 def _vision_local(blob: bytes, prompt: str, timeout: int = 150) -> str:
-    """云端不可用时的兜底：本机 Ollama qwen2.5vl:3b（冷启动可能很慢）。"""
+    """云端不可用时的兜底：本机 Ollama qwen2.5vl:3b（冷启动可能很慢）。
+"""
     blob = _shrink_vlm(blob)
     opts = {"temperature": 0.2, "num_predict": 160, "num_ctx": 8192,
             # 3B 的视觉模型偶尔会陷进复读（Ollama 回 500 prediction aborted,
@@ -1306,7 +1464,8 @@ def _vision_local(blob: bytes, prompt: str, timeout: int = 150) -> str:
 
 
 def _vision_live(blob: bytes, prompt: str, timeout: int = 60) -> str:
-    """一起看这一帧交给 MiniCPM-V 4.7 1B 看（本机 GPU，图不出门）。"""
+    """一起看这一帧交给 MiniCPM-V 4.7 1B 看（本机 GPU，图不出门）。
+"""
     return _ollama_generate(
         _LIVE_VLM_MODEL, blob, prompt,
         # 4096 上下文正好装一帧手机屏；输出掐到 90 token，一句话就够。
@@ -1330,7 +1489,7 @@ def _live_same(text: str) -> bool:
 
     一起刷抖音时画面几秒才换一次，不去重就是每 7 秒给她复读一遍同样的描述，
     手机列表会被"看着"刷满。
-    """
+"""
     import difflib
     prev = str(_LIVE_LAST.get("text") or "")
     _LIVE_LAST["text"] = text
@@ -1354,7 +1513,8 @@ _LIVE_LOG = BASE / "live_scene_log.jsonl"
 
 
 def _live_log_append(seg: dict) -> None:
-    """一段收尾时落一行归档：只有一句话和起止时间，不存图、不存帧。"""
+    """一段收尾时落一行归档：只有一句话和起止时间，不存图、不存帧。
+"""
     if seg.get("logged"):
         return
     seg["logged"] = True
@@ -1370,7 +1530,8 @@ def _live_log_append(seg: dict) -> None:
 
 
 def _live_observe(text: str) -> dict:
-    """把一帧描述并进场景段，返回这段是不是新开的。"""
+    """把一帧描述并进场景段，返回这段是不是新开的。
+"""
     import difflib
     now = time.time()
     _LIVE_SEEN["ts"] = now
@@ -1402,7 +1563,8 @@ def _live_observe(text: str) -> dict:
 
 
 def _live_rows(since: float, limit: int = 40) -> list:
-    """窗口内的段：内存里的最近段 + 归档里更早的部分，去重后按时间排。"""
+    """窗口内的段：内存里的最近段 + 归档里更早的部分，去重后按时间排。
+"""
     rows = []
     try:
         if _LIVE_LOG.exists():
@@ -1433,7 +1595,8 @@ def _live_recap(minutes: float) -> dict:
 
     这是唯一会进上下文的东西：峰值两百来字，用完即弃，
     不写聊天记录、不进长期记忆。
-    """
+
+"""
     now = time.time()
     rows = _live_rows(now - minutes * 60)
     parts = []
@@ -1460,11 +1623,11 @@ def _live_recap(minutes: float) -> dict:
 def _live_note(minutes: float = 8) -> str:
     """正在陪看时给聊天加一句「现场」：她要知道现在的画面，才不会拿旧图当现在。
 
-    2026-11-23 鑫鑫反馈：一边开着一起看，问「你看了些啥」，她答的却是以前在 QQ
     里看过的插图（蓝头发女仆装那张）——因为聊天走的是 QQ 那条会话，看不到 live
     这条链路的画面段。这里把最近 8 分钟看到的段落垫在她这句前面。
     超过 2 分钟没再看到帧就当没在陪看，不加。
-    """
+
+"""
     now = time.time()
     if now - float(_LIVE_SEEN["ts"]) > 120:
         return ""
@@ -1482,11 +1645,47 @@ def _live_note(minutes: float = 8) -> str:
 
 
 def _chat_with_live(text: str, extra: str = "") -> str:
-    """聊天文本前垫一句现场（只在陪看时垫），需要时末尾再跟上「安静/可以说了」的说明。"""
+    """聊天文本前垫一句现场（只在陪看时垫），需要时末尾再跟上「安静/可以说了」的说明。
+"""
     note = _live_note()
     bridge = _bridge_note(60)
     parts = [p for p in (note, bridge, str(text or ""), extra) if p]
     return "\n".join(parts)
+
+
+# ── 他这会儿在哪儿说话：手机聊天页 / 悬浮球 / QQ ─────────────────────
+# 手机聊天页和悬浮球最后都落到 /api/chat，再经桥注入 QQ 那条会话，
+# 隔了半小时以上才动手机，就把「从 QQ 那边转过来」讲出来，免得她以为
+# 还在同一个对话框里，也免得她把"刚才"说串。
+_VENUE_FILE = DATA_ROOT / "plugin_data" / "shihai" / "last_venue.json"
+_VENUE_GAP = 1800          # 半小时内算同一场，超过就算换了地方
+
+
+def _venue_note(venue: str = "phone") -> str:
+    now = time.time()
+    prev: dict = {}
+    try:
+        if _VENUE_FILE.exists():
+            prev = json.loads(_VENUE_FILE.read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001
+        prev = {}
+    last = str(prev.get("venue") or "")
+    last_at = float(prev.get("at") or 0) or 0.0
+    gap = (now - last_at) if last_at else 1e12
+    try:
+        _VENUE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _VENUE_FILE.write_text(
+            json.dumps({"venue": venue, "at": now}, ensure_ascii=False), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    if venue == "phone":
+        if last == "phone" and gap < _VENUE_GAP:
+            return "（他这会儿在手机上跟我说话。）"
+        if gap < _VENUE_GAP:
+            return "（他刚从 QQ 那个窗口换到识海 App 里接着说——两个都在手机上，只是地方换了。）"
+        return ("（隔了一阵，他这会儿是在识海 App 里找我，不是 QQ 对话框；"
+                "两边都算手机，别当成他换了台设备。）")
+    return ""
 
 
 # ── 她自己挑时机说一句 ────────────────────────────────────────────
@@ -1497,14 +1696,14 @@ _LIVE_SPOKE_GAP = 12          # 新画面之间至少隔 12 秒再换一句，�
 _LIVE_LAST_SPOKE = {"ts": 0.0}
 
 # 插话用的人设：只取「她是谁 + 说话方式」这一小段。
-# 以前这里塞的是整份 PERSONA_BASE（一千多字），光预填就要几十秒，
 # 等她一句等到画面都换了。短版本照样是她的口气。
 _LIVE_PERSONA = ("你是小满，鑫鑫身边那条鲸鱼娘，蓝白配色、穿女仆装。说话短、口语、"
                  "带点黏人和调皮的劲儿，偶尔自嘲。不说客套话，不提自己是模型。")
 
 
 def _live_her_line(desc: str):
-    """返回她要说的那句；她选"不说"返回 ""；模型没调通返回 None（退旁白）。"""
+    """返回她要说的那句；她选"不说"返回 ""；模型没调通返回 None（退旁白）。
+"""
     if not PERSONA_BASE and not _LIVE_PERSONA:
         return None
     sys_msg = (_LIVE_PERSONA + "\n\n"
@@ -1531,7 +1730,6 @@ def _live_her_line(desc: str):
 
 
 # ── 看完一段视频，说下想法 ────────────────────────────────────────
-# 2026-11-23 鑫鑫：别每帧都念画面。陪他把一段视频（画面一直在变的那阵）看完，
 # 再针对「整个过程」说一句她的想法 —— 比逐帧解说像人。
 _LIVE_RUN = {"frames": [], "start": 0.0, "last": 0.0, "quiet": 0}
 _LIVE_RUN_MAX = 14           # 一段最多记 14 帧（约 100 秒）
@@ -1542,7 +1740,8 @@ _LIVE_THOUGHT_LAST = {"ts": 0.0}
 
 
 def _live_run_summary(frames: list) -> str:
-    """挑几帧按时间顺序拼一句：开头、三分之一、三分之二、结尾。"""
+    """挑几帧按时间顺序拼一句：开头、三分之一、三分之二、结尾。
+"""
     if len(frames) <= 5:
         return "；".join(frames)
     idx = (0, len(frames) // 3, 2 * len(frames) // 3, len(frames) - 1)
@@ -1550,7 +1749,8 @@ def _live_run_summary(frames: list) -> str:
 
 
 def _live_run_push(text: str):
-    """记一帧画面；「一段视频」刚看完时返回要点摘要（否则 None）。"""
+    """记一帧画面；「一段视频」刚看完时返回要点摘要（否则 None）。
+"""
     import difflib
     now = time.time()
     run = _LIVE_RUN
@@ -1578,7 +1778,7 @@ def _live_run_push(text: str):
     run["last"] = now
     if len(frames) > _LIVE_RUN_MAX:
         del frames[:-_LIVE_RUN_MAX]
-    # 2026-11-23 鑫鑫：打游戏时画面不会停，得按时间收：满 2.5 分钟也收一段，
+
     # 从这段里挑几句给他一句陪玩式的话，然后重新起一段接着看。
     if (now - float(run["start"]) >= _LIVE_RUN_FORCE
             and len(frames) >= _LIVE_RUN_MIN):
@@ -1589,7 +1789,6 @@ def _live_run_push(text: str):
 
 
 # ── 「先安静一下」 ────────────────────────────────────────────────
-# 2026-11-23 鑫鑫：打游戏时每两三分钟插一句，但他说「先安静」就得真闭嘴。
 # 默认静默 10 分钟；说「可以说话了」立刻恢复。只在他最近在陪看时认这几句话，
 # 免得平时闲聊里蹦出个「安静」也被当成指令。
 _LIVE_MUTE = {"until": 0.0, "seconds": 600}
@@ -1604,7 +1803,8 @@ def _live_muted() -> bool:
 
 
 def _live_mute_apply(text: str) -> str:
-    """他这句话是不是在下「安静 / 可以说了」的指令；是就记下来并返回给她的一句说明。"""
+    """他这句话是不是在下「安静 / 可以说了」的指令；是就记下来并返回给她的一句说明。
+"""
     if time.time() - float(_LIVE_SEEN["ts"]) > 300:
         return ""            # 五分钟没一起看，就当他只是随口说的
     body = str(text or "")
@@ -1627,7 +1827,7 @@ def _live_mute_apply(text: str) -> str:
 _LIVE_ASK_PAT = re.compile(
     r"(看了(些)?(什|啥)么|看了些啥|你看到|看到什么|看到啥|在看什么|在干嘛|"
     r"刚才.{0,8}(什么|啥|哪个)|这个视频|那段视频|这视频|当前画面|"
-    # 2026-11-23 23:57 鑫鑫问的是「你看了吗」——四个字没进上面的词表，
+
     # 这句话被当普通闲聊丢给 QQ 会话，她照着人设回「我这边只看得到电脑，手机上的看不见」，
     # 明明一起看开着。把这类短问法补进来。
     r"看了(吗|没|么)|你看了|看到(了)?(吗|没)|看见(了)?(吗|没)|"
@@ -1639,10 +1839,10 @@ _LIVE_ASK_PAT = re.compile(
 def _live_answer(question: str):
     """他问「你看了些什么」时就地用画面段回答，别让她去翻 QQ 里的旧图。
 
-    2026-11-23 鑫鑫两次踩到：一起看开着问这句，她答的都是以前在 QQ 里看过的
     蓝头发女仆装插图 —— 聊天那条会话一提到「看了」，第一反应就是那张图。
     这类问题干脆不送进 QQ，直接拿最近 24 分钟的画面段，让她用自己的口气答。
-    """
+
+"""
     if not _LIVE_ASK_PAT.search(str(question or "")):
         return ""
     q = str(question or "")
@@ -1687,7 +1887,8 @@ def _live_answer(question: str):
 
 
 def _live_thought(summary: str):
-    """看完一段视频后她的一句想法；觉得没什么可说的返回 ""，模型没通返回 None。"""
+    """看完一段视频后她的一句想法；觉得没什么可说的返回 ""，模型没通返回 None。
+"""
     if not _LIVE_PERSONA:
         return None
     sys_msg = (_LIVE_PERSONA + "\n\n"
@@ -1716,7 +1917,8 @@ _VISION_CARD_CHARS = 100
 
 
 def _brief_reply(text: str, limit: int = _VISION_CARD_CHARS) -> str:
-    """把看图回复压到 limit 字内，尽量断在句末；没句号就截断加省略号。"""
+    """把看图回复压到 limit 字内，尽量断在句末；没句号就截断加省略号。
+"""
     s = re.sub(r"\s+", " ", str(text or "")).strip()
     if len(s) <= limit:
         return s
@@ -1732,7 +1934,8 @@ def _brief_reply(text: str, limit: int = _VISION_CARD_CHARS) -> str:
 
 
 def _vision_api(self):
-    """POST /api/vision —— {image|image_base64, prompt}，回文字描述。"""
+    """POST /api/vision —— {image|image_base64, prompt}，回文字描述。
+"""
     body = self._read_body() or {}
     q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
     direct = (q.get("direct", [""])[0] or "").strip().lower() in ("1", "true", "yes")
@@ -1801,7 +2004,7 @@ def _vision_api(self):
                              "model": model})
             return
         seg = _live_observe(text)
-        # 2026-11-23 鑫鑫：「理解完一个新视频的过程后说下想法」。
+
         # 先把这帧记进「这一段视频」，等画面停下来（连续两帧同屏）再一次性点评；
         # 光是划两下、翻两页的，不算视频，不点评。
         thought = ""
@@ -1837,9 +2040,9 @@ def _vision_api(self):
                          "seg": seg["id"], "seg_frames": seg["frames"],
                          "seg_span": seg["span"], "model": her_model})
         return
-    # 识图纯本地（2026-11-23 鑫鑫选的）：qwen2.5vl:3b 在本机读，截图不出这台电脑，
+
     # 也不再让模型二次加工她的口气——读到什么就回什么。
-    # 想回到「先交给她本人」那条链路，把 data/config 里的 vision_local_only 改成 0。
+
     if VISION_LOCAL_ONLY:
         try:
             reply = _vision_local(blob, prompt, timeout=60)
@@ -1978,7 +2181,8 @@ def _expression_prompt(prev: str = "") -> str:
 
 
 def _split_expression(text: str) -> tuple[str, str]:
-    """把模型回复里的 [[expr:id]] 摘掉，返回 (正文, 合法表情 id)。"""
+    """把模型回复里的 [[expr:id]] 摘掉，返回 (正文, 合法表情 id)。
+"""
     raw = str(text or "")
     ids = _expression_ids()
     default = _default_expression()
@@ -1994,7 +2198,7 @@ def _pick_expression(text: str, prev: str = "") -> str:
     """看图 / 兜底链路：让文本模型选一个表情，失败/选不出就回默认。
 
     prev 是她上一张脸：情绪有惯性，没明显转向就输出 same，别一句一换。
-    """
+"""
     default = _default_expression()
     catalog = _expression_catalog()
     if not catalog:
@@ -2034,7 +2238,8 @@ def _pick_expression(text: str, prev: str = "") -> str:
 
 
 def _last_expr() -> str:
-    """聊天记录里最后一张她挂着的脸，给情绪惯性当先验用。"""
+    """聊天记录里最后一张她挂着的脸，给情绪惯性当先验用。
+"""
     try:
         hist = _chat_load()
         for m in reversed(hist.get("items") or []):
@@ -2052,7 +2257,8 @@ def _expr_now_file() -> "pathlib.Path":
 
 
 def _expr_now_read() -> dict:
-    """桌宠手动换的那张脸（谁换的、什么时候）。没有文件就是空的。"""
+    """桌宠手动换的那张脸（谁换的、什么时候）。没有文件就是空的。
+"""
     try:
         import json as _j
         d = _j.loads(_expr_now_file().read_text(encoding="utf-8"))
@@ -2078,7 +2284,8 @@ def _expr_of(mood, reply="", prev="") -> str:
     """统一表情出口：她自己在回复里挑的 mood 优先，非法/缺省才回落到文本推断。
 
     电脑桌宠的气泡、手机聊天页、手机悬浮球都吃这一个结果，才不会各挑一个。
-    """
+
+"""
     m = str(mood or "").strip().lower()
     if m and m in _expression_ids():
         return m
@@ -2086,7 +2293,8 @@ def _expr_of(mood, reply="", prev="") -> str:
 
 
 def _speak_b64(text: str) -> str | None:
-    """让插件把这句话合成语音，返回 data URI；失败就返回 None（文字照样能用）。"""
+    """让插件把这句话合成语音，返回 data URI；失败就返回 None（文字照样能用）。
+"""
     if not text:
         return None
     try:
@@ -2100,7 +2308,8 @@ def _speak_b64(text: str) -> str | None:
 
 
 def _voice_prune(keep: int = 200) -> None:
-    """语音文件只留最近 keep 个，别让 assets/voice 无限长胖。"""
+    """语音文件只留最近 keep 个，别让 assets/voice 无限长胖。
+"""
     try:
         files = sorted(VOICE_DIR.glob("*.w*"), key=lambda p: p.stat().st_mtime)
         for old in files[:-keep]:
@@ -2114,7 +2323,8 @@ def _voice_persist(audio_uri: str | None) -> str | None:
 
     聊天历史里只放这个 URL：base64 一进 json 就是几十上百 KB，
     历史越攒越读不动，而静态文件走 /assets/ 直接就能放。
-    """
+
+"""
     if not audio_uri or not audio_uri.startswith("data:"):
         return None
     try:
@@ -2135,7 +2345,8 @@ def _voice_persist(audio_uri: str | None) -> str | None:
 
 
 def _chat_attach_audio(url: str | None) -> None:
-    """把语音文件 URL 挂到刚记下的那条助手消息上，历史里就能带出语音条。"""
+    """把语音文件 URL 挂到刚记下的那条助手消息上，历史里就能带出语音条。
+"""
     if not url:
         return
     try:
@@ -2152,9 +2363,9 @@ def _chat_attach_audio(url: str | None) -> None:
         print(f"[chat] 语音挂到历史失败：{exc}", flush=True)
 
 
-
 def call_dashboard(method: str, path: str, body=None, query: str = ""):
-    """转发到 dashboard 原生 /api 路径（cron/persona），401 自动重登一次。"""
+    """转发到 dashboard 原生 /api 路径（cron/persona），401 自动重登一次。
+"""
     url = ASTRBOT + path + (("?" + query) if query else "")
     for attempt in (0, 1):
         token = ensure_token(force=attempt == 1)
@@ -2172,7 +2383,8 @@ def call_dashboard(method: str, path: str, body=None, query: str = ""):
 
 
 def _default_session() -> str:
-    """根据当前平台 id 与用户 QQ 拼出 cron 目标会话。"""
+    """根据当前平台 id 与用户 QQ 拼出 cron 目标会话。
+"""
     platform_id = "qq"
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8-sig") as fh:
@@ -2198,7 +2410,8 @@ def _read_json_file(path: Path):
 
 
 def _commitments_payload():
-    """承诺账簿的只读、脱敏视图；原始 tag/src 会话标识不出服务端。"""
+    """承诺账簿的只读、脱敏视图；原始 tag/src 会话标识不出服务端。
+"""
     raw = _read_json_file(COMMITMENTS_FILE)
     rows = raw if isinstance(raw, list) else raw.get("items", [])
     now = time.time()
@@ -2256,8 +2469,9 @@ def _commitments_payload():
 
 DEFAULT_TASK_CONTEXT = {
     "timezone": "Asia/Shanghai",
-    "class_end": "16:00",
-    "station_close": "18:00",
+    # 下课时间不再由人手填：课表本来就不固定，写死一个点等于替她编出发时刻。
+    # 没有课表时一律按"关门前 remind_before_close_minutes 分钟动身"排。
+    "station_close": "23:00",
     "walk_minutes": 8,
     "pickup_location": "菜鸟驿站",
     "quiet_hours": [23, 7],
@@ -2281,7 +2495,8 @@ def _as_hhmm(value: str) -> str:
 
 
 def _update_task_context(patch: dict):
-    """校验并合并写回 task_context.json，返回 (ok, message, merged)。"""
+    """校验并合并写回 task_context.json，返回 (ok, message, merged)。
+"""
     current = {}
     try:
         current = _read_json_file(TASK_CONTEXT_FILE)
@@ -2291,12 +2506,6 @@ def _update_task_context(patch: dict):
     merged.update({k: v for k, v in current.items() if k in DEFAULT_TASK_CONTEXT})
     errors = []
 
-    if "class_end" in patch:
-        v = _as_hhmm(patch["class_end"])
-        if v:
-            merged["class_end"] = v
-        else:
-            errors.append("下课时间需为 HH:MM")
     if "station_close" in patch:
         v = _as_hhmm(patch["station_close"])
         if v:
@@ -2349,7 +2558,8 @@ def _update_task_context(patch: dict):
 
 
 def _memory_items(q: str = "", limit: int = 30, offset: int = 0, sort: str = "created"):
-    """直接读图谱文件，返回记忆节点（只读，不经过会自行覆写的 engine）。"""
+    """直接读图谱文件，返回记忆节点（只读，不经过会自行覆写的 engine）。
+"""
     with open(GRAPH_FILE, "r", encoding="utf-8") as fh:
         data = json.load(fh)
     nodes = data.get("nodes", {})
@@ -2379,11 +2589,12 @@ def _graph_payload(max_nodes: int = 2500, max_edges: int = 5000) -> dict:
     """记忆星云数据：只读图谱文件，返回裁剪后的节点与边。
 
     裁剪口径（为什么不是全量）：
-      · 节点按 激活度 a / 连边数 / 最近活跃 的合成分降序取前 N；
-      · 边只保留两端都在保留集里的，按权重降序取前 M；
-      · 边用节点索引 [ui, vi, w] 压缩，比 [id, id, w] 省一半体积。
+    · 节点按 激活度 a / 连边数 / 最近活跃 的合成分降序取前 N；
+    · 边只保留两端都在保留集里的，按权重降序取前 M；
+    · 边用节点索引 [ui, vi, w] 压缩，比 [id, id, w] 省一半体积。
     全量推给浏览器会让首帧卡住，而权重极低的边在视觉上本来就是噪声。
-    """
+
+"""
     with open(GRAPH_FILE, "r", encoding="utf-8") as fh:
         data = json.load(fh)
     raw_nodes = data.get("nodes", {}) or {}
@@ -2455,6 +2666,35 @@ def _graph_payload(max_nodes: int = 2500, max_edges: int = 5000) -> dict:
     }
 
 
+_AUDIT_CACHE = {"ts": 0.0, "data": None}
+
+
+def _audit_payload(compact=True):
+    """审计看板数据：复用 ops/audit_board.py 的聚合函数，30 秒缓存。
+
+    账本里 audit 已近千行，手机端会周期性刷，不缓存等于每两秒重读一遍磁盘。
+    compact=True 给手机端：条数砍到 40、长文截断，payload 约 14 KB。
+
+"""
+    now = time.time()
+    if _AUDIT_CACHE["data"] is not None and now - _AUDIT_CACHE["ts"] < 30:
+        return _AUDIT_CACHE["data"]
+    import importlib.util
+
+    src = ROOT / "ops" / "audit_board.py"
+    if not src.exists():
+        raise RuntimeError("找不到 ops/audit_board.py")
+    spec = importlib.util.spec_from_file_location("shihai_audit_board", str(src))
+    if spec is None or spec.loader is None:
+        raise RuntimeError("audit_board.py 无法加载")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    data = mod.build_payload(compact=compact)
+    _AUDIT_CACHE["ts"] = now
+    _AUDIT_CACHE["data"] = data
+    return data
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ShihaiConsole/1.0"
 
@@ -2463,7 +2703,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _is_private_client(self) -> bool:
         """内网设备免 token：服务绑 0.0.0.0 但没有公网映射，
-        内网互访（手机、同网段设备）不该被鉴权挡在 401 页。"""
+    内网互访（手机、同网段设备）不该被鉴权挡在 401 页。
+
+"""
         ip = str(self.client_address[0] if self.client_address else "")
         if ip in ("127.0.0.1", "::1"):
             return True
@@ -2483,10 +2725,10 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     # ==================== 时间曲线：history.jsonl 服务端聚合 ====================
-    # 以前手机是整包拉 assets/history.jsonl（29 MB / 14 万行，每 10 秒一次），
+
     # 一转就卡死。这里在电脑上按「时间窗 + 桶宽」先算好平均值，手机只拿几百个点。
     SERIES_KEYS = ("happy", "sad", "angry", "fear", "surprise", "love",
-                   # 2026-12-04 参数合并：u（冲动）与 θ（门槛）合成一条带符号的
+
                    # 「表达意愿度」= u − θ；「总体情绪强度」（‖e‖）删掉，它只是六维的换算。
                    "edrive", "r",
                    # 自主动手（内驱力）：探索欲/活跃度 + 想琢磨点什么
@@ -2495,9 +2737,10 @@ class Handler(BaseHTTPRequestHandler):
     def _drive_now(self) -> dict:
         """自主动手的两个参数（读插件算好的那份，不在这里重算）。
 
-        插件行为层每轮看门狗会更新 self_drive_state.json 里的 boredom / curiosity，
-        这里只读、只做四舍五入；文件不在（还没重启过插件）就返回空，曲线照旧。
-        """
+    插件行为层每轮看门狗会更新 self_drive_state.json 里的 boredom / curiosity，
+    这里只读、只做四舍五入；文件不在（还没重启过插件）就返回空，曲线照旧。
+
+"""
         p = ROOT / "data" / "plugin_data" / "shihai" / "self_drive_state.json"
         try:
             with open(p, "r", encoding="utf-8") as fh:
@@ -2615,9 +2858,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _serve_release(self, name: str, head_only: bool = False):
-        """把 releases 里的安装包发出去：分块写、支持 Range（手机下载器会断点续传）。"""
+        """把 releases 里的安装包发出去：分块写、支持 Range（手机下载器会断点续传）。
+"""
         name = urllib.parse.unquote(name or "")
-        # 2026-11-24：从聊天里复制链接会带上不可见字符（NBSP / 零宽空格），
+
         # 粘贴到浏览器就变成 ...apk%C2%A0%E2%80%8B，白名单一比对就对不上。
         name = re.sub(r"[\u00a0\u200b-\u200f\u2028\u2029\ufeff\s]", "", name)
         name = os.path.basename(name)
@@ -2706,7 +2950,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ==================== 手机聊天：动作入口 ====================
     def _desk_sticker_save(self, body: dict) -> dict:
-        """桥插件送来的贴纸（base64）落成本地图片，回一个 http 路径。"""
+        """桥插件送来的贴纸（base64）落成本地图片，回一个 http 路径。
+"""
         st = body.get("sticker")
         if not isinstance(st, dict) or not st.get("b64"):
             return body
@@ -2728,7 +2973,8 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def _desk_reply_api(self):
-        """POST /api/desk_reply?id=xxx —— 桥插件把她的回复送回本机。"""
+        """POST /api/desk_reply?id=xxx —— 桥插件把她的回复送回本机。
+"""
         rid = urllib.parse.parse_qs(
             urllib.parse.urlparse(self.path).query).get("id", [""])[0]
         body = self._desk_sticker_save(self._read_body() or {})
@@ -2771,7 +3017,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"status": "ok"})
 
     def _chat_api(self):
-        """POST /api/chat —— 拼人格 + 状态，调模型，必要时顺手合成语音。"""
+        """POST /api/chat —— 拼人格 + 状态，调模型，必要时顺手合成语音。
+"""
         body = self._read_body() or {}
         text = str(body.get("text") or "").strip()[:2000]
         if not text:
@@ -2779,7 +3026,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         want_voice = bool(body.get("voice"))
         # 一边陪看一边问「你看了些什么」：就地用画面段回答，不送进 QQ ——
-        # 送进去她就会翻到以前 QQ 里看过的图，答非所问。
+
         live_reply = _live_answer(text)
         if live_reply:
             try:
@@ -2797,7 +3044,7 @@ class Handler(BaseHTTPRequestHandler):
             # 她边答边被打断，都跟 QQ 里的手感一致。
             try:
                 # 「先安静一下 / 可以说话了」这类指令只在这条消息里生效，不动她的人设
-                mute_note = _live_mute_apply(text)
+                mute_note = (_live_mute_apply(text) + " " + _venue_note()).strip()
                 rid = _bridge_inject(_chat_with_live(text, mute_note))
             except Exception as exc:  # noqa: BLE001
                 print(f"[chat] 流式注入失败：{exc}", flush=True)
@@ -2817,7 +3064,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if CHAT_VIA_QQ:
             try:
-                out = _bridge_chat(_chat_with_live(text, _live_mute_apply(text)))
+                out = _bridge_chat(_chat_with_live(
+            text, (_live_mute_apply(text) + " " + _venue_note()).strip()))
                 reply = str(out.get("text") or "").strip()
                 sticker_url = str(out.get("sticker_url") or "").strip()
                 sticker_note = str(out.get("sticker_note") or "").strip()
@@ -2922,7 +3170,7 @@ class Handler(BaseHTTPRequestHandler):
             reply, expr = _split_expression(reply)
             reply = (reply or "……嗯。").strip()
             # 她自己决定要不要用声音：只有把整句包进 <voice> 才会合成语音。
-            # 以前是每条都能点「读/唱」，那是工具感；这里改成 QQ 那种「这条是语音」。
+
             spoken = None
             vm = re.search(r"<voice>(.*?)</voice>", reply, re.S | re.I)
             if vm:
@@ -2947,7 +3195,8 @@ class Handler(BaseHTTPRequestHandler):
                          "voice": bool(spoken), "mood": mood, "expr": expr})
 
     def _voice_api(self, action: str):
-        """POST /api/voice/{speak,sing} —— 文本进，base64 wav 出。"""
+        """POST /api/voice/{speak,sing} —— 文本进，base64 wav 出。
+"""
         body = self._read_body() or {}
         text = str(body.get("text") or "").strip()
         if not text:
@@ -2969,7 +3218,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"status": "error", "message": str(exc)})
 
     def _avatar_api(self):
-        """GET/POST /api/avatar —— 查两张头像；POST {who, image(base64 png)} 换一张。"""
+        """GET/POST /api/avatar —— 查两张头像；POST {who, image(base64 png)} 换一张。
+"""
         if self.command == "GET":
             rows = {}
             for who, name in AVATAR_NAMES.items():
@@ -3012,7 +3262,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"status": "error", "message": str(exc)[:120]})
 
     def _stt_api(self):
-        """POST /api/voice/stt —— 把 multipart 原样转给插件的 voice/stt。"""
+        """POST /api/voice/stt —— 把 multipart 原样转给插件的 voice/stt。
+"""
         try:
             n = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(n) if n else b""
@@ -3035,7 +3286,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"status": "error", "message": str(exc)})
 
     def _cover_api(self):
-        """POST /api/voice/cover —— {audio_base64} 转成 RVC 翻唱，回二进制 wav。"""
+        """POST /api/voice/cover —— {audio_base64} 转成 RVC 翻唱，回二进制 wav。
+"""
         body = self._read_body() or {}
         b64 = str(body.get("audio") or "")
         model = str(body.get("model") or COVER_MODEL).strip() or COVER_MODEL
@@ -3089,34 +3341,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"status": "error", "message": f"翻唱没成：{exc}"})
 
 
-_AUDIT_CACHE = {"ts": 0.0, "data": None}
-
-
-def _audit_payload(compact=True):
-    """审计看板数据：复用 ops/audit_board.py 的聚合函数，30 秒缓存。
-
-    账本里 audit 已近千行，手机端会周期性刷，不缓存等于每两秒重读一遍磁盘。
-    compact=True 给手机端：条数砍到 40、长文截断，payload 约 14 KB。
-    """
-    now = time.time()
-    if _AUDIT_CACHE["data"] is not None and now - _AUDIT_CACHE["ts"] < 30:
-        return _AUDIT_CACHE["data"]
-    import importlib.util
-
-    src = ROOT / "ops" / "audit_board.py"
-    if not src.exists():
-        raise RuntimeError("找不到 ops/audit_board.py")
-    spec = importlib.util.spec_from_file_location("shihai_audit_board", str(src))
-    if spec is None or spec.loader is None:
-        raise RuntimeError("audit_board.py 无法加载")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    data = mod.build_payload(compact=compact)
-    _AUDIT_CACHE["ts"] = now
-    _AUDIT_CACHE["data"] = data
-    return data
-
-
     def do_GET(self):
         if not self._check_access():
             self._send(401, {"status": "error", "message": "unauthorized"})
@@ -3129,7 +3353,7 @@ def _audit_payload(compact=True):
                              "port": PORT, "time": int(time.time())})
             return
         if path == "/api/expr":
-            # 2026-11-23：给「桌宠手动换表情」用的广播通道。
+
             # 手机悬浮球轮询这里，就能跟桌宠保持一致。
             rec = _expr_now_read()
             self._send(200, {"status": "ok", "expr": rec["expr"], "ts": rec["ts"]})
@@ -3223,8 +3447,8 @@ def _audit_payload(compact=True):
                 since = 0.0
             with CHAT_LOCK:
                 data = _chat_load()
-            # 2026-11-20 鑫鑫定：聊天记录跨天不再清空。
-            # 原来这里是 if data["date"] != 今天: 整份丢成空列表，
+
+
             # 于是前一天聊完，第二天一点进去就是白的，看着像「什么都没存」。
             # 现在只把 date 当作「最后一次写入是哪天」，不再拿它当清空开关。
             if data.get("date") != _today():
@@ -3468,7 +3692,15 @@ def _audit_payload(compact=True):
                     return
             line = f"收到来自 {frm} 的短信：{content}" if frm else f"收到短信：{content}"
             _append_action_log(line)
-            self._send(200, {"code": 0, "msg": "ok"})
+            # 真的落账：解析快递字段并写进信使账本，任务引擎下一轮就会建待办、发提醒
+            try:
+                ing = _sms_ingest(frm, content)
+            except Exception as exc:  # noqa: BLE001
+                ing = {"ok": False, "reason": f"落账异常：{exc}"}
+            self._send(200, {"code": 0, "msg": "ok",
+                             "express": bool(ing.get("express")),
+                             "recorded": bool(ing.get("ok")),
+                             **({"reason": ing["reason"]} if ing.get("reason") else {})})
             return
         if path == "/api/cron/jobs":
             try:
@@ -3615,11 +3847,29 @@ def _audit_payload(compact=True):
             self._send(200, {"status": "error", "message": str(e)})
 
 
+def _prewarm_chess() -> None:
+    """开机就把棋盘那套插件模块 import 好。
+
+    为什么：chess_service.core 第一次调用要 import 整个行为插件（含 LLM 客户端等），
+    （「连不上：TimeoutException after 0:00:06」），同时观测台的 /api/ping
+
+"""
+    if _chess is None:
+        return
+    try:
+        t0 = time.time()
+        _chess.snapshot()
+        print(f"[识海控制台] 棋盘预热完成 {time.time() - t0:.1f}s", flush=True)
+    except Exception as exc:  # noqa: BLE001 - 预热失败不能拦住服务
+        print(f"[识海控制台] 棋盘预热失败：{exc}", flush=True)
+
+
 def main():
     if not CONFIG_FILE.exists():
         raise SystemExit(f"找不到 AstrBot 配置：{CONFIG_FILE}")
     print(f"[识海控制台] 服务地址 http://{HOST}:{PORT}/")
     print(f"[识海控制台] 数据来源 {ASTRBOT}/api/plug/{PLUGIN}/state")
+    threading.Thread(target=_prewarm_chess, name="chess-prewarm", daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 
 

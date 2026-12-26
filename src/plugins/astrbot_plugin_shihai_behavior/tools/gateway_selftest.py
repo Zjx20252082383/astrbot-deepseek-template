@@ -1,7 +1,4 @@
-"""工具网关的名字解析实测：注册名 ≠ 方法名时还找不找得到。
-
-复现的是 2026-12-01 两次真实失败：
-  18:37 / 19:28 她调 call_tool name=qq_set_signature，网关回「没有这个工具」。
+"""18:37 / 19:28 她调 call_tool name=qq_set_signature，网关回「没有这个工具」。
 第一版修法是「按 __module__ 认本插件」，自测里把 __module__ 设成带
 astrbot_plugin_shihai_behavior 的字符串，于是测试全绿、线上全红——真实进程里
 toolbox.py 的模块名是 `modules.toolbox`（AstrBot 把插件目录塞进 sys.path 后
@@ -47,15 +44,18 @@ MARK = "modules.toolbox"
 
 
 class Fake:
-    """只模仿关键形状：方法名 tool_set_signature / 注册名 qq_set_signature。"""
+    """只模仿关键形状：方法名 tool_set_signature / 注册名 qq_set_signature。
+"""
 
     async def tool_set_signature(self, event, signature: str,
                                  owner_asked: bool = False, reason: str = ""):
-        """改个性签名（假实现，只回显）。"""
+        """改个性签名（假实现，只回显）。
+"""
         return f"OK sig={signature} owner={owner_asked} reason={reason}"
 
     async def call_tool(self, event, name: str = "", args: str = "{}"):
-        """总机。"""
+        """总机。
+"""
         return "menu"
 
 
@@ -66,12 +66,14 @@ obj = Fake()
 
 
 def _foreign():
-    """插件目录之外的一个函数，用来验证「不越界转发」。"""
+    """插件目录之外的一个函数，用来验证「不越界转发」。
+"""
     return "foreign"
 
 
 def _load_foreign() -> object:
-    """把 _foreign 编译到临时目录的文件里，源文件不在插件目录下。"""
+    """把 _foreign 编译到临时目录的文件里，源文件不在插件目录下。
+"""
     src = "def foreign_impl(event):\n    return 'foreign'\n"
     tmp = Path(tempfile.mkdtemp(prefix="gwselftest_")) / "outside_plugin.py"
     tmp.write_text(src, encoding="utf-8")
@@ -88,7 +90,8 @@ class _FT:
 
 
 def _decorated_pairs() -> list[tuple[str, str]]:
-    """扫插件源码：@filter.llm_tool(name="注册名") 紧跟的 def 方法名。"""
+    """扫插件源码：@filter.llm_tool(name="注册名") 紧跟的 def 方法名。
+"""
     import re
     dec = re.compile(
         r'@filter\.llm_tool\(\s*(?:name\s*=\s*)?["\'](\w+)["\']')
@@ -175,7 +178,7 @@ def main() -> int:
     print(f"  变量：{out[:70]}…\n")
 
     print("G7 每个注册名都要能回接（不能只测 qq_set_signature）")
-    # 2026-12-03 的教训：G2 只测了签名一个名字，qq_post_feed 照样在线上回
+
     # 「没有这个工具」。这里把插件源码里所有 `@filter.llm_tool(name="X")`
     # 扫出来，一次性全测——以后再加带名字的工具，漏的会被这条抓出来。
     try:

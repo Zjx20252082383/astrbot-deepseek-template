@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""生成 LaTeX 主文件：tex 版 ch1/ch2/ch45 + v2 版 ch2b/ch3/ch4（tex 目录缺后三章）。"""
+"""生成 LaTeX 主文件：tex 版 ch1/ch2/ch45 + v2 版 ch2b/ch3/ch4（tex 目录缺后三章）。
+"""
 import os, shutil, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))

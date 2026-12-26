@@ -1,9 +1,8 @@
 """抖音汇报自测：一轮一条、自带主语和时间、≤100 字、打上 proactive-report。
 
-2026-12-03 鑫鑫定的规矩：
-  1. 汇报拆条，一轮一条，每条 ≤100 字，主语是"我"，时间在句首；
-  2. 搜索词读结构化事实（rounds.keyword），另开只读工具 douyin_my_day；
-  3. 主动汇报归档时标 kind=proactive-report，回读才知道"这是我自己发的日报"。
+    1. 汇报拆条，一轮一条，每条 ≤100 字，主语是"我"，时间在句首；
+    2. 搜索词读结构化事实（rounds.keyword），另开只读工具 douyin_my_day；
+    3. 主动汇报归档时标 kind=proactive-report，回读才知道"这是我自己发的日报"。
 
 跑法：python tools/douyin_report_selftest.py
 """

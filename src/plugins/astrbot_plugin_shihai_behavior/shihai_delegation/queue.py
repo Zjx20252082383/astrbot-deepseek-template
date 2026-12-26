@@ -70,9 +70,9 @@ def _claim() -> dict | None:
 def _finish(jid: str, state: str, result: dict | None) -> bool:
     """只有还处于 running 的单才允许被 worker 落结果。
 
-    2026-12-14：加了 state='running' 这个 CAS。否则用户中途 cancel（state 已是
     cancelled），worker 跑完回来还是会把它刷成 done，等于"撤了又自己复活"。
-    """
+
+"""
     with _LOCK:
         c = _conn()
         cur = c.execute("UPDATE jobs SET state=?, result=?, finished=? "
@@ -118,7 +118,8 @@ def cancel(jid: str, reason: str = "用户撤回") -> dict:
 
     Trae 那条路只能停掉"等待脚本"，它已经粘进 Trae 会话的指令撤不回来——
     这是 GUI 自动化的硬限制，不是这里偷懒，返回文案里如实说。
-    """
+
+"""
     proc = None
     with _LOCK:
         c = _conn()
@@ -148,7 +149,6 @@ def cancel(jid: str, reason: str = "用户撤回") -> dict:
     return {"ok": True, "was": st, "reason": reason}
 
 
-
 def job(jid: str) -> dict:
     c = _conn()
     row = c.execute("SELECT id,kind,state,result,attempt,created,finished FROM jobs WHERE id=?",
@@ -161,7 +161,8 @@ def job(jid: str) -> dict:
 
 
 def progress(jid: str) -> dict:
-    """给聊天层用的一句话。不阻塞：查一次就返回，没完成就如实说“还在做”。"""
+    """给聊天层用的一句话。不阻塞：查一次就返回，没完成就如实说“还在做”。
+"""
     j = job(jid)
     if not j["ok"]:
         return j
@@ -198,7 +199,8 @@ def stats() -> dict:
 
 
 def recover() -> dict:
-    """进程重启时调用：把僵死的 running 标为 interrupted，可重跑的直接回队列。"""
+    """进程重启时调用：把僵死的 running 标为 interrupted，可重跑的直接回队列。
+"""
     now, out = time.time(), {"interrupted": 0, "requeued": 0}
     with _LOCK:
         c = _conn()
@@ -244,7 +246,8 @@ def _loop(interval: float = 2.0) -> None:
 
 
 def start(workers: int = 1) -> dict:
-    """起守护线程。worker 数建议 1：既省额度，也免得同时烧两张图。"""
+    """起守护线程。worker 数建议 1：既省额度，也免得同时烧两张图。
+"""
     global WORKER_STARTED
     if WORKER_STARTED:
         return {"started": False, "reason": "已在运行"}

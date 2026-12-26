@@ -140,6 +140,9 @@ header{
 .btn.send{background:var(--ice);border-color:var(--ice);color:#fff;box-shadow:0 2px 8px rgba(79,127,214,.25)}
 .btn:disabled{opacity:.42}
 .btn.rec{background:var(--err);border-color:var(--err);color:#fff;box-shadow:0 0 0 4px rgba(217,87,87,.14)}
+/* 语音回复开关：开着的时候边框亮起来，一眼能看出"她现在会发语音" */
+.btn.on{background:var(--ice);border-color:var(--ice);color:#fff;box-shadow:0 2px 8px rgba(79,127,214,.25)}
+#vrep{font-size:14px;font-family:var(--sans)}
 #sing{
   flex:0 0 auto;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);
   background:var(--panel);color:var(--warn);display:grid;place-items:center;padding:0;font-size:16px;cursor:pointer;
@@ -223,6 +226,9 @@ header{
       <rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/>
     </svg>
   </button>
+  <!-- 语音回复开关：跟 QQ 一样，她「发语音」的时候才是语音条。
+       默认关着，你按一下，她后面的话就带语音条（文字折在「转文字」里）。 -->
+  <button class="btn" id="vrep" title="语音回复">语</button>
   <textarea id="txt" rows="1" placeholder="跟小满说点什么…"></textarea>
   <button class="btn send" id="send" title="发送">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -441,6 +447,26 @@ async function api(path,opt){
 let lastTs=0;          // 已经上屏的最新一条 ts
 let awaiting=0;        // 发出去了还没等到回话的条数（用来点「…」）
 let waitFrom=0;
+/* 语音回复：默认关。开着的时候，她那句话服务端会顺手合成一遍音频，
+   上屏就是一个语音条（文字折在「转文字」里）——像 QQ，不再每条都挂个点不动的喇叭。 */
+let voiceReply = localStorage.getItem('sh_voice_reply')==='1';
+function paintVrep(){
+  const b=$('#vrep');
+  if(!b) return;
+  b.classList.toggle('on', voiceReply);
+  b.title = voiceReply ? '语音回复：开（她的回话会带语音条，点▶听）' : '语音回复：关（纯文字）';
+}
+const vrepEl=$('#vrep');
+if(vrepEl){
+  paintVrep();
+  vrepEl.onclick=()=>{
+    voiceReply=!voiceReply;
+    localStorage.setItem('sh_voice_reply', voiceReply?'1':'0');
+    paintVrep();
+    toast(voiceReply?'她的回话会带语音条，点 ▶ 听；文字都在「转文字」里':'改回纯文字');
+  };
+}
+
 function send(text){
   text=(text||'').trim();
   if(!text) return;
@@ -448,7 +474,7 @@ function send(text){
   add('me',text);
   awaiting++;waitFrom=Date.now();typing(true);
   fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text,voice:false,wait:0})})
+      body:JSON.stringify({text,voice:voiceReply,wait:0})})
     .then(r=>r.json())
     .then(j=>{
       if(j.status!=='ok'){
@@ -468,7 +494,9 @@ async function pollNew(){
     const j=await api('/api/chat/history?since='+encodeURIComponent(lastTs||0));
     const items=(j.items||[]).filter(m=>m.role!=='user');
     for(const m of items){
-      addMsg('bot',m.text,null,m.ts,m.expr,m.image,true);
+      /* 2026-12-18：这里以前把 audio 传成 null，所以她真发了语音，手机也只显示
+         一段字——「收不到语音」就是这个。历史行里带 audio 就按语音条上屏。 */
+      addMsg('bot',m.text,m.audio||null,m.ts,m.expr,m.image,true);
       if(m.expr) pushExpr(m.expr);
       lastTs=Math.max(lastTs,Number(m.ts)||0);
     }
@@ -554,16 +582,19 @@ async function startRec(){
     if(blob.size<1200){toast('太短了，再说一句');return;}
     toast('听着…');
     try{
-      // 录音转文字这条路还没接通，先明确告诉鑫鑫，别让他对着手机白说一遍。
-      toast('语音输入还没接通，先打字给我吧');return;
-      /* 接通后改成下面这段
-      const b64=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(String(f.result).split(',')[1]);f.readAsDataURL(blob);});
-      const r=await fetch('/api/voice/stt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audio:b64,mime:blob.type})});
-      const j=await r.json();
-      if(!r.ok||!j.text) throw new Error(j.message||'没听清');
+      /* 2026-12-18 解封：/api/voice/stt 这条路服务端早就有了，之前一直卡在这里的
+         一句「还没接通」——鑫鑫按着麦克风说完，手机连请求都没发出去。
+         现在真发，并且先转成 wav：插件那边（suite.page_voice_stt）只认
+         multipart 里名为 file 的字段，后端 MiMo ASR 要 wav/mp3，
+         而手机录出来的是 webm/opus，直接丢过去会被判"识别失败"。 */
+      const wav=await blobToWav(blob);
+      const fd=new FormData();
+      fd.append('file',wav,'in.wav');
+      const r=await fetch('/api/voice/stt',{method:'POST',body:fd});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok||!j.text) throw new Error(j.message||j.error||'没听清');
       toast('');
       send(j.text);
-      */
     }catch(e){toast('没听清：'+e.message);}
   };
   mr.start();
@@ -573,6 +604,36 @@ async function startRec(){
 function stopRec(){
   if(window.__mr&&recording){try{window.__mr.stop()}catch(_){}}
 }
+/* 录音是 webm/opus，后端 STT 只吃 wav：在这里解码成 16-bit 单声道 PCM。
+   16k 采样够听清，文件也小；不引任何库，AudioContext 自带解码。 */
+function blobToWav(blob){
+  return new Promise((resolve,reject)=>{
+    const fr=new FileReader();
+    fr.onerror=()=>reject(new Error('读不出录音'));
+    fr.onload=async()=>{
+      try{
+        const ac=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000});
+        const buf=await ac.decodeAudioData(fr.result.slice(0));
+        const ch=buf.getChannelData(0), sr=buf.sampleRate, n=ch.length;
+        const ab=new ArrayBuffer(44+n*2), dv=new DataView(ab);
+        const wr=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+        wr(0,'RIFF'); dv.setUint32(4,36+n*2,true); wr(8,'WAVE');
+        wr(12,'fmt '); dv.setUint32(16,16,true); dv.setUint16(20,1,true);
+        dv.setUint16(22,1,true); dv.setUint32(24,sr,true); dv.setUint32(28,sr*2,true);
+        dv.setUint16(32,2,true); dv.setUint16(34,16,true);
+        wr(36,'data'); dv.setUint32(40,n*2,true);
+        for(let i=0;i<n;i++){
+          const s=Math.max(-1,Math.min(1,ch[i]));
+          dv.setInt16(44+i*2, s<0?s*0x8000:s*0x7fff, true);
+        }
+        try{ac.close();}catch(_){}
+        resolve(new Blob([ab],{type:'audio/wav'}));
+      }catch(e){reject(new Error('这段录音转不成 wav：'+e.message));}
+    };
+    fr.readAsArrayBuffer(blob);
+  });
+}
+
 $('#mic').addEventListener('pointerdown',e=>{e.preventDefault();startRec();});
 $('#mic').addEventListener('pointerup',e=>{e.preventDefault();stopRec();});
 $('#mic').addEventListener('pointercancel',stopRec);

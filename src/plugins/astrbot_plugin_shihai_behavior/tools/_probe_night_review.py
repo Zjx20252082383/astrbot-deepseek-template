@@ -2,26 +2,25 @@
 """夜间保温复习 —— 只读探针（不写库、不重启、不动意愿格）。
 
 用法：
-    python tools/_probe_night_review.py            # 用默认 memory_v2 路径
+    python tools/_probe_night_review.py # 用默认 memory_v2 路径
     python tools/_probe_night_review.py --base D:\path\to\memory_v2
-    python tools/_probe_night_review.py --top 5    # 多看几条
+    python tools/_probe_night_review.py --top 5 # 多看几条
 
 它回答一个问题：今晚若只复习 3 条，该挑哪 3 条、为什么、复习完能多撑几天。
 
 判据（与 memory.py 同一套常数，不另造公式）：
-    事实层 strength = weight      0.30 是 MIN_FACT_SCORE，这里当"还撑得住吗"的参考线
-    情景层 strength = a           0.35 是 MIN_EVENT_SCORE，同上
-    S  = (1+2*imp)*(1+1.5*min(recalls,12))          事实
-    S  = 上式 *(1+2*peak_u)                          情景
-    alpha = ln2/(半衰期*24h) / S                     （15/90/30 天）
-    days_left = ln(strength/门槛) / alpha / 24       「还有几天掉出去」
+    事实层 strength = weight 0.30 是 MIN_FACT_SCORE，这里当"还撑得住吗"的参考线
+    情景层 strength = a 0.35 是 MIN_EVENT_SCORE，同上
+    S = (1+2*imp)*(1+1.5*min(recalls,12)) 事实
+    S = 上式 *(1+2*peak_u) 情景
+    alpha = ln2/(半衰期*24h) / S （15/90/30 天）
+    days_left = ln(strength/门槛) / alpha / 24 「还有几天掉出去」
 
 注意：weight/a 只是排序项，不是硬门 —— 字面重合 (overlap*2.0) 足够时，
 低权重条目仍可能被捞回。所以这里的门槛只当"强度刻度"用，不当过滤器。
 
-为什么不按 R 挑：retention() 用的是 last_update_ts，而每个 tick 的 decay_to()
+为什么不按 R 挑：retention 用的是 last_update_ts，而每个 tick 的 decay_to
 都会把 last_update_ts 刷成 now，所以运行时算出来的 R 恒等于 1.0 ——
-本次实测 471 条存活事实、151 条可用事件，R 的最小值与均值都是 1.0000。
 真正随时间变的是 weight / a 这两个"强度"字段。
 """
 from __future__ import annotations
@@ -155,12 +154,14 @@ def candidates(base, now, skip_sources):
 
 
 def norm_text(text):
-    """去重口径：只留汉字/数字/字母，避免标点与空格差异漏掉重复。"""
+    """去重口径：只留汉字/数字/字母，避免标点与空格差异漏掉重复。
+"""
     return "".join(ch for ch in str(text) if ch.isalnum())
 
 
 def dedupe_text(rows):
-    """规则 B：同一段文本只留一条 —— 权重最高者，其次 last_recall_ts 最新者。"""
+    """规则 B：同一段文本只留一条 —— 权重最高者，其次 last_recall_ts 最新者。
+"""
     best = {}
     for r in rows:
         k = norm_text(r["text"])[:40]
@@ -255,4 +256,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

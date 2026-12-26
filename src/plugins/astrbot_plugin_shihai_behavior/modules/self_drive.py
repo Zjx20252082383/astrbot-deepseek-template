@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """自主动手（内驱力）：没人理的时候，她自己给自己找事做。
 
-为什么单独一层（2026-11-25，鑫鑫原话「能不能让她有内驱力，自己捣鼓东西」）：
     现有的主动行为（主动说说 / 画画 / 唱歌 / 闲聊 / 承诺提醒 / 抖音评论）
     全都挂在「外界输入」或「关系目标 g_relation」上——鑫鑫不说话，它们要么
     不发，要么就是在等他回。缺的是**不对人**的那一半：无聊攒到一定程度，
@@ -17,19 +16,17 @@
     3) 内容闸：20–160 字、不出现工具名/字段名/「识海」这类只有鑫鑫听得懂的词。
 
 驱动量（不是情绪，是「探索欲/活跃度」和「想」）：
-    boredom  = clamp((距上次说话的小时数 - 1) / 8) × 时段系数
-               对外显示名 2026-12-04 改为「探索欲（活跃度）」：数值不变，同一个量——
-               越久没人说话越坐不住、越想找点事做。白天攒得最快，晚上慢一点。
-    curiosity = 0.25 + 0.5·surprise + 0.25·happy + 素材丰富度加成
-               今天有新鲜事、情绪起伏大时更容易想琢磨点什么。
+    boredom = clamp((距上次说话的小时数 - 1) / 8) × 时段系数
+    越久没人说话越坐不住、越想找点事做。白天攒得最快，晚上慢一点。
+    curiosity = clamp(floor + (1-floor)·(0.55·今日素材 + 0.30·surprise + 0.15·happy))
+    floor 默认 0.45（self_drive.curiosity_floor 可调）：今天没新事也不至于不琢磨。
+    今天有新鲜事、情绪起伏大时更容易想琢磨点什么。
     score = max(boredom, curiosity)，过阈值才动，且按 score 做概率放行。
 
-2026-12-03 与「本子」整合（鑫鑫原话：代码只管记账和放行）：
     这一层只保留"什么时候有空"——时间窗、每天额度、间隔、聊着天时让路；
     "做什么"先问她本子上自己写的那一条（self_book.offerable），她没写过才退回
-    固定动作库。递过去的只有她原话和"要不要现在往前挪一步"，不替她定内容；
-    做没做、收没收都由她自己 close_wish 决定，这边只在自己账本里记一笔带
-    wish_id 的条目。
+    固定动作库。做没做、收没收都由她自己 close_wish 决定，这边只在自己账本里
+    记一笔带 wish_id 的条目。
 """
 from __future__ import annotations
 
@@ -109,7 +106,8 @@ def _hhmm(ts: float) -> str:
 
 
 class SelfDrive:
-    """自主动手调度器：由看门狗每轮 tick，自己决定要不要干活。"""
+    """自主动手调度器：由看门狗每轮 tick，自己决定要不要干活。
+"""
 
     def __init__(self, plugin: Any, data_dir: Path):
         self.plugin = plugin
@@ -198,15 +196,15 @@ class SelfDrive:
         surprise = _clamp01(e.get("surprise", 0.0))
         happy = _clamp01(e.get("happy", 0.0))
         n_mat = len(self._today_material())
-        # 好奇心不再挂 0.30 的常数底。旧式 0.30 + 0.5·surprise + 0.25·happy + 0.1·素材，
-        # 而真实数据里 happy≈0.008、surprise≈0.0001、素材常为 0，于是它整周钉在 0.302，
-        # 观测台上就是一条直线。现在让"今天有多少新东西"做主：
-        # 素材 55%、意外 30%、愉悦 15%，只留 0.05 的底（没素材也不至于归零）。
-        # 阈值 0.36 不变：2 条素材 0.40、3 条 0.57 可过，0 条 0.05 不过 —— 触发频率与旧版
-        # 大体一致，但取值范围从 0.30~0.40 拉到 0.05~0.72，曲线才看得出起伏。
+
+        # 「今天有多少新东西」做主：素材 55%、意外 30%、愉悦 15%。
+        # 取值范围落在 floor~1 之间，观测台上才看得出起伏。
         mat = min(1.0, n_mat / 3.0)
         novelty = 0.55 * mat + 0.30 * surprise + 0.15 * happy
-        curiosity = _clamp01(0.05 + 0.95 * novelty)
+        # 好奇要有一个不靠外界的底：今天没新事入库、情绪也平，不代表她就不琢磨事。
+        # 没有这个底，curiosity 会钉在 0.056 左右，放假或宅家一整天她一次都不动手。
+        floor = _clamp01(float(self._cfg("curiosity_floor", 0.45) or 0.0))
+        curiosity = _clamp01(floor + (1.0 - floor) * novelty)
         # 刚干过一次的余温：驱动量打折，避免连着干（间隔闸之外的软约束）。
         # 只打「探索欲（活跃度）」——"想琢磨点什么"是情绪/素材驱动的，刚干的余温不该
         # 把好奇心也一起压掉，否则它永远停在门槛下面。
@@ -219,7 +217,8 @@ class SelfDrive:
 
     # ---------------- 素材 ----------------
     def _today_material(self, limit: int = 8) -> List[str]:
-        """今天的真实事件（只读记忆库，取不到就空）。"""
+        """今天的真实事件（只读记忆库，取不到就空）。
+"""
         mv2 = getattr(self.plugin, "_memv2", None)
         if mv2 is None:
             return []
@@ -236,7 +235,8 @@ class SelfDrive:
         return out
 
     def _face_tags(self, limit: int = 22) -> List[str]:
-        """图库标签清单（按文件名切，和 sticker_tags 同口径）。"""
+        """图库标签清单（按文件名切，和 sticker_tags 同口径）。
+"""
         try:
             root = self.plugin._sticker_dir()  # DafeiyuCoreMixin 的图库根（每次现读）
         except Exception:  # noqa: BLE001
@@ -268,11 +268,7 @@ class SelfDrive:
 
     def _pick_wish(self) -> Optional[Dict[str, Any]]:
         """有闲有时间时，先问她本子上自己写的那件事——而不是我先替她挑一件事。
-
-        2026-12-03 整合：这一层只负责"什么时候有空"（时间窗、额度、安静闸），
-        "做什么"归她自己的本子。她没写过东西时，才退回原来的动作库。
-        递过去的 prompt 只是她原话 + "要不要现在往前挪一点"，不替她定内容。
-        """
+"""
         if not bool(self._cfg("use_wishes", True)):
             return None
         try:
@@ -323,7 +319,8 @@ class SelfDrive:
         return "\n".join(lines)[:200]
 
     def _passes(self, text: str, min_len: int = 20) -> str:
-        """内容闸：返回空串=通过，否则返回拦下的原因。"""
+        """内容闸：返回空串=通过，否则返回拦下的原因。
+"""
         if len(text) < min_len:
             return "太短"
         if any(w in text for w in _BAN_WORDS):
@@ -355,8 +352,8 @@ class SelfDrive:
         per_day = max(0, int(self._cfg("per_day", 4) or 4))
         if per_day <= 0 or int(self._st.get("today_n") or 0) >= per_day:
             return
-        # 2026-12-11：固定 90 分钟会让她像排班——34 个间隔里 24 个落在 85~95 分钟。
-        # 改成区间随机，今天几次之间不再等距。
+
+
         _lo = max(30, int(self._cfg("min_interval_min", 90) or 90))
         _hi = max(_lo, int(self._cfg("min_interval_max", _lo) or _lo))
         gap_min = random.randint(_lo, _hi)
@@ -365,7 +362,7 @@ class SelfDrive:
         if not self._in_window(now):
             return
         # 有人正在说话就别自己找事：最近 quiet_after_user_min 分钟（默认 30）
-        # 内有过用户消息，这轮直接跳过。原来只压 boredom，curiosity 完全不看
+
         # 场景，于是正聊着天她后台照样跑一次"逮着一件事往下想"，白烧一次调用。
         quiet_min = max(0, int(self._cfg("quiet_after_user_min", 30) or 0))
         if quiet_min:
@@ -390,7 +387,7 @@ class SelfDrive:
                 return
             logger.info("[selfstudy] 本轮没学成，退回轻动作")
             # 失败也要退避：不记时间的话看门狗 20 秒一轮就重试一次
-            # （11-26 10:34–10:39 dialogue 因为 APIConnectionError 连试 5 次）。
+
             self._st["last_at"] = time.time()
             self._save()
         action = self._pick_wish() or self._pick_action(dv, self._today_material())
@@ -426,12 +423,12 @@ class SelfDrive:
             logger.warning(f"[selfdrive] 生成失败（{action['label']}）: {type(e).__name__} {e}")
             return
         # plan 的指令写的是"不超过 20 字"，闸却要求 ≥20 字——结构上几乎永远
-        # 过不去（11-27 实测连发 15 次全是"太短"）。给它单独放宽到 6 字。
+
         min_len = 6 if str(action.get("id")) in ("plan", "own_wish") else 20
         why = self._passes(text, min_len=min_len)
         if why:
             # 被闸掉也要记一次尝试时间：否则下一个 tick（20 秒后）立刻重来，
-            # 11-27 11:40–11:46 六分钟就烧掉 15 次模型调用。
+
             self._st["last_at"] = time.time()
             self._save()
             logger.info(f"[selfdrive] 内容闸拦下（{why}）：{text[:40]}")
@@ -480,7 +477,8 @@ class SelfDrive:
             logger.warning(f"[selfdrive] 账本写入失败: {type(e).__name__} {e}")
 
     def _freeze_memory(self, action: Dict[str, Any], text: str, dom: str) -> None:
-        """冻成一条记忆事件：日后能被召回/时间线带到，而不是只躺在 jsonl 里。"""
+        """冻成一条记忆事件：日后能被召回/时间线带到，而不是只躺在 jsonl 里。
+"""
         mv2 = getattr(self.plugin, "_memv2", None)
         if mv2 is None:
             return
@@ -509,7 +507,8 @@ class SelfDrive:
 
     async def _maybe_ping(self, action: Dict[str, Any], text: str,
                           dv: Dict[str, float]) -> None:
-        """可选冒泡：一天最多一次，且夜间不吵。"""
+        """可选冒泡：一天最多一次，且夜间不吵。
+"""
         if dv["score"] < 0.75:
             return
         h = int(time.localtime().tm_hour)
@@ -533,7 +532,8 @@ class SelfDrive:
 
     # ---------------- 对外：给自己的账本摘几条 ----------------
     def digest(self, n: int = 3) -> str:
-        """最近 n 条自主动手记录，一行一条（给需要时拼进提示词/工具用）。"""
+        """最近 n 条自主动手记录，一行一条（给需要时拼进提示词/工具用）。
+"""
         try:
             lines = self.ledger_path.read_text(encoding="utf-8").splitlines()
         except OSError:

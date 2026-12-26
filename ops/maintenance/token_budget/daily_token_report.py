@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""按天 + 最近逐次统计 [cache-diag] 的真实 token 与缓存命中，折算成钱。"""
+"""按天 + 最近逐次统计 [cache-diag] 的真实 token 与缓存命中，折算成钱。
+"""
 import re
 import collections
 from pathlib import Path

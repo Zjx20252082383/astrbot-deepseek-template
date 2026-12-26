@@ -2,9 +2,9 @@
 """桌面端 → AstrBot 的最小客户端。
 
 流程（全部走 AstrBot 自己的 WebUI 接口，不碰 QQ 链路）：
-    1. POST /api/auth/login           拿 JWT（账号密码直接读 AstrBot 的 data/cmd_config.json）
-    2. POST /api/chat/post_file       上传截图，拿 attachment_id
-    3. POST /api/chat/send            SSE 流式拿回复（parts 列表里可带 image）
+    1. POST /api/auth/login 拿 JWT（账号密码直接读 AstrBot 的 data/cmd_config.json）
+    2. POST /api/chat/post_file 上传截图，拿 attachment_id
+    3. POST /api/chat/send SSE 流式拿回复（parts 列表里可带 image）
 
 凭据不写第二份：默认读 <项目根>/data/cmd_config.json 的 dashboard 段；
 需要换端口/账号时，在 desktop_pet/ 下放 astrbot_client.json：
@@ -26,7 +26,8 @@ def _find_ab_cfg():
     """向上逐级找工作目录下的 data/cmd_config.json。
 
     AstrBot 的 data 可能落在 src/ 下，也可能落在仓库根，写死一层会读空。
-    """
+
+"""
     d = APP_DIR
     while True:
         p = os.path.join(d, "data", "cmd_config.json")
@@ -49,7 +50,8 @@ class AstrBotError(RuntimeError):
 
 
 def load_conn():
-    """返回 (base, username, password)。"""
+    """返回 (base, username, password)。
+"""
     base, user, pwd = DEFAULT_BASE, None, None
     if os.path.exists(OVERRIDE):
         try:
@@ -75,7 +77,8 @@ def load_conn():
 
 
 def grab_screen(path, max_w=1280):
-    """整屏抓一张图，缩到 max_w 宽（够模型看清，又不至于太肥）。"""
+    """整屏抓一张图，缩到 max_w 宽（够模型看清，又不至于太肥）。
+"""
     from PIL import ImageGrab
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -92,7 +95,8 @@ def stt_transcribe(wav_path, base=None, timeout=60):
     serve.py 把整包原样转给 AstrBot 插件，插件那边只认字段名 `file`，
     所以必须自己拼 multipart，不能发 JSON（网页版那段死代码就是发 JSON）。
     返回识别文本；失败抛 AstrBotError，message 已经是人话。
-    """
+
+"""
     with open(wav_path, "rb") as f:
         data = f.read()
     if len(data) < 4000:
@@ -152,7 +156,8 @@ class AstrBotClient:
 
     # ---------- 对话 ----------
     def chat(self, text, image_path=None, timeout=150):
-        """发一条（可选带截图），返回回复文本。SSE 里取 complete 事件。"""
+        """发一条（可选带截图），返回回复文本。SSE 里取 complete 事件。
+"""
         for attempt in (0, 1):
             try:
                 return self._chat_once(text, image_path, timeout)

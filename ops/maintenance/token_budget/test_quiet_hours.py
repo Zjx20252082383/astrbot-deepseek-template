@@ -1,7 +1,7 @@
 """错峰闸门单测：忙/闲判定、到闲时的秒数、以及与"免打扰"的语义分离。
 
 跑法：
-  python scripts/token_budget/test_quiet_hours.py
+    python scripts/token_budget/test_quiet_hours.py
 """
 from __future__ import annotations
 

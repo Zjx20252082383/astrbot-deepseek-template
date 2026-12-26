@@ -2,17 +2,17 @@
 """直接读值的单元测试：不重启、不看现象，只断言函数返回值。
 
 覆盖本轮两个「改在状态管理核心路径」的点：
-  1) modules.memory._mem_rel_time —— 必须**天级分桶**（同一天内一字不变）
-  2) modules.tool_retriever.ToolRetriever._sticky_merge —— 会话粘滞的复用/切换判定
+    1) modules.memory._mem_rel_time —— 必须**天级分桶**（同一天内一字不变）
+    2) modules.tool_retriever.ToolRetriever._sticky_merge —— 会话粘滞的复用/切换判定
 
 为什么要绕开运行时验证：这两处错了不会报错，只会让记忆时间标注失真、
 缓存分层错配，日志里看不出来。只有直接断言返回值才抓得住。
 
 关于加载方式：
-  · memory.py 牵连 base/commitments/memory_v2 等一堆模块，为了**不把测试
+    · memory.py 牵连 base/commitments/memory_v2 等一堆模块，为了**不把测试
     绑在它们身上**，这里用 AST 从**真实源码文件**里抽出 _mem_rel_time 这一个
     函数节点来编译执行——测的是线上那份代码，不是另抄一份副本。
-  · tool_retriever.py 依赖少，用一个合成包把它和 tool_families 装进去。
+    · tool_retriever.py 依赖少，用一个合成包把它和 tool_families 装进去。
 
 跑法：python -m unittest discover -s scripts/token_budget/tests -v
 """
@@ -75,7 +75,8 @@ _install_astrbot_stubs()
 
 
 def _load_from_source(filename, func_name):
-    """从模块源码里抽出某个函数节点并编译执行（测的就是线上那份源码）。"""
+    """从模块源码里抽出某个函数节点并编译执行（测的就是线上那份源码）。
+"""
     src = (MOD_DIR / filename).read_text(encoding="utf-8")
     tree = ast.parse(src)
     for node in ast.walk(tree):
@@ -90,7 +91,8 @@ def _load_from_source(filename, func_name):
 
 
 class TestMemRelTime(unittest.TestCase):
-    """相对时间必须按天分桶——按分钟/小时会让记忆块每分钟产出新文本，打碎前缀缓存。"""
+    """相对时间必须按天分桶——按分钟/小时会让记忆块每分钟产出新文本，打碎前缀缓存。
+"""
 
     @classmethod
     def setUpClass(cls):
@@ -112,7 +114,8 @@ class TestMemRelTime(unittest.TestCase):
         self.assertEqual(self.fn(now - 10 * 86400), "10天前")
 
     def test_stable_within_minute(self):
-        """核心断言：跨分钟调用，同一 ts 的输出必须完全相同。"""
+        """核心断言：跨分钟调用，同一 ts 的输出必须完全相同。
+"""
         ts = int(time.time()) - 3600
         a = self.fn(ts)
         time.sleep(0.2)
@@ -127,7 +130,8 @@ class TestMemRelTime(unittest.TestCase):
 
 
 class TestStickyMerge(unittest.TestCase):
-    """会话粘滞：top-1 命中在前一轮集合内就原样复用，否则整体切换。"""
+    """会话粘滞：top-1 命中在前一轮集合内就原样复用，否则整体切换。
+"""
 
     @classmethod
     def setUpClass(cls):
@@ -184,7 +188,8 @@ class TestStickyMerge(unittest.TestCase):
         self.assertEqual(r._sticky_merge("s1", ["z"], [big[0]]), ["z"])
 
     def test_high_risk_never_dropped(self):
-        """红线：高危工具必须常驻，粘滞不能把它换掉。"""
+        """红线：高危工具必须常驻，粘滞不能把它换掉。
+"""
         r = self._retriever()
         r._index = {"shell_run": {"text": "shell", "vec": [1.0]},
                     "read_file": {"text": "read", "vec": [1.0]}}

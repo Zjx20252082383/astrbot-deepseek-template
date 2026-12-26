@@ -2,12 +2,12 @@
 """工具描述冗余度体检：列出向量最相近的工具对。
 
 为什么需要——检索精度的上限由「工具之间能不能区分」决定：
-  如果两个工具的描述向量几乎重合，动态检索选中哪个基本靠运气，
-  top-k 再怎么调也救不回来；这种情形正确处置是**合并工具**，
-  而不是继续调相似度权重。
+    如果两个工具的描述向量几乎重合，动态检索选中哪个基本靠运气，
+    top-k 再怎么调也救不回来；这种情形正确处置是**合并工具**，
+    而不是继续调相似度权重。
 
 数据源：data/plugin_data/astrbot_plugin_qq_toolbox/tool_index.json
-        {name: {"text": 描述文本, "vec": 1024 维}}
+    {name: {"text": 描述文本, "vec": 1024 维}}
 用法：python scripts/token_budget/tool_similarity_pairs.py [阈值，默认 0.85]
 """
 import json

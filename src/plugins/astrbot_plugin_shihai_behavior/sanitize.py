@@ -8,7 +8,6 @@
 
 import re
 
-# 时间锚：〔11-21 12:24〕、［11-21 12:24］、[11-21 12:24]（方括号只在含日期时间时处理）
 _STAMP = re.compile(
     r"[〔［\[]\s*\d{1,2}[-/月]\d{1,2}[日]?\s*[ T]?\d{1,2}[:：]\d{1,2}(?:[:：]\d{1,2})?\s*[〕］\]]"
 )
@@ -27,7 +26,8 @@ def _strip_paren_blocks(text):
     - 全角 （...） 一律候选；半角 (...) 需含至少一个汉字才候选（避免误伤英文缩写与代码）。
     - 块长 ≤ 400 字；跨行允许。
     - 括号嵌套时按最外层处理。
-    """
+
+"""
     out = []
     i = 0
     n = len(text)
@@ -70,7 +70,8 @@ def sanitize_meta_lines(text):
     顺序有讲究：成对括号必须先剥（它支持跨行）。若先跑行级规则，
     跨行独白的第一行会被单独砍掉，剩下「很多）」这样的尾巴留在正文里
     —— 12:29 那条就是这样漏出来的。
-    """
+
+"""
     if not text:
         return ""
     t = str(text)
@@ -85,13 +86,15 @@ def sanitize_meta_lines(text):
 
 
 def sanitize_or_ellipsis(text, placeholder="……"):
-    """出站写上下文用：清空则给占位符，避免空 assistant 行。"""
+    """出站写上下文用：清空则给占位符，避免空 assistant 行。
+"""
     t = sanitize_meta_lines(text)
     return t if t else placeholder
 
 
 def has_contamination(text):
-    """是否含污染标记（供探针统计用）。"""
+    """是否含污染标记（供探针统计用）。
+"""
     if not text:
         return False
     t = str(text)

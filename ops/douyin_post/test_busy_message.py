@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""验证 draw.py 里「profile 撞车」的人话映射与报错清洗（不依赖 AstrBot 运行时）。"""
+"""验证 draw.py 里「profile 撞车」的人话映射与报错清洗（不依赖 AstrBot 运行时）。
+"""
 import ast
 import pathlib
 

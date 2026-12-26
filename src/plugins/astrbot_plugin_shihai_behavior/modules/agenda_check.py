@@ -1,19 +1,14 @@
 # -*- coding: utf-8 -*-
-"""日程核验：晨报/提醒开口之前，先把账逐条核一遍。
-
-为什么要有这一层（2026-11-27，鑫鑫原话「加个每日早报前核验日程」）：
-    晨报只认 commitments 里的「open」，可 open 不等于「还没发生」。那本账
+"""晨报只认 commitments 里的「open」，可 open 不等于「还没发生」。那本账
     只在三种情况下才关：到点提醒过、他自己说不用了、或者被人手动删掉。
-    于是一条 11-13 记下的「明天考数学竞赛」，到 11-27 仍然挂着 open，
     早报照样把它念一遍——这就是「她记岔了」的真实来源。
 
     核验不做推断、不做时间算术，只查三件能被机器判定的事：
-        1) 状态是不是还 open（别把已关掉的账又念一次）；
-        2) 到期时间是不是已经过去（过去的不该出现在「今天要做」里）；
-        3) 他本人有没有在逐字库里说过「考完了 / 取消了 / 不用了」这类
-           完成信号，且那句话里提到了这条账的关键词。
+    1) 状态是不是还 open（别把已关掉的账又念一次）；
+    2) 到期时间是不是已经过去（过去的不该出现在「今天要做」里）；
+    3) 他本人有没有在逐字库里说过「考完了 / 取消了 / 不用了」这类
+    完成信号，且那句话里提到了这条账的关键词。
 
-    任何一条命中就把它剔掉并留证据（第几条、命中哪句、原话时间）。
     剔掉不等于改账：核验只负责「今天不念它」+ 记一行审计，账本状态还是
     由 commitments 自己管——两处都改会让状态互相打架。
 
@@ -67,11 +62,11 @@ _GENERIC = {"今天", "明天", "后天", "上午", "下午", "晚上", "早上"
 def item_keywords(text: str, max_n: int = 6) -> List[str]:
     """从一条账里取出可用于「他后来的话」的关键词。
 
-    做法很土但稳：剥掉祈使外壳 → 只留汉字串（「明天上午9:00-11:30数学竞赛」
     里的数字和符号会把词粘成「30数学竞赛」，所以数字一律当分隔符）→ 剥掉
     时间前缀 → 太长的段切 4 字滑窗。中文里一件事的名字通常就是那几个字
     （「数学竞赛」「体测」「模电期末」），不引入分词库。
-    """
+
+"""
     body = str(text or "").strip()
     for s in _SHELL:
         body = body.replace(s, " ")
@@ -103,9 +98,9 @@ def _owner_rows(transcript: Any, t0: float, t1: float,
     """取 owner 说过的话（从这笔账被记下那一刻起）。
 
     注意**不能只留最近 N 条**：最早的账可能隔了两周才被核验，截尾会把它
-    之后那句「考完了」正好切掉（11-27 实测：全场 4042 条，截 400 条就漏证据）。
     所以默认不截；每条账按自己的 created_ts 在用时二次过滤。
-    """
+
+"""
     if transcript is None or not hasattr(transcript, "get_range"):
         return []
     try:
@@ -119,7 +114,8 @@ def _owner_rows(transcript: Any, t0: float, t1: float,
 def _completion_evidence(text: str, keywords: Sequence[str],
                          rows: Sequence[Dict[str, Any]],
                          since: float = 0.0) -> Optional[Dict[str, Any]]:
-    """在他后来的话里找「提到这件事 + 说它已经完了」的那一句。"""
+    """在他后来的话里找「提到这件事 + 说它已经完了」的那一句。
+"""
     if not rows or not keywords:
         return None
     for r in rows:
@@ -144,13 +140,14 @@ def verify_commitments(items: Sequence[Any], *, transcript: Any = None,
     提醒的场景本来就是「due 刚到」，用过期的尺子去量会把所有该提醒的全剔掉。
 
     返回 (留下的, 剔掉的)。剔掉的一份是 dict：
-        {"text", "reason", "detail", "due_ts", "evidence"}
-    """
+    {"text", "reason", "detail", "due_ts", "evidence"}
+
+"""
     now = float(now or time.time())
     kept: List[Any] = []
     dropped: List[Dict[str, Any]] = []
 
-    # 一次把 owner 的原话取回来，N 条账共用，别按条去查库
+
     t0 = now
     for x in items:
         try:
@@ -172,7 +169,7 @@ def verify_commitments(items: Sequence[Any], *, transcript: Any = None,
             created = float(getattr(x, "created_ts", 0) or 0)
         except (TypeError, ValueError):
             created = 0.0
-        # 2026-11-27：过期要看**结束**。14:00–16:00 的事在 15:00 还在进行，
+
         # 按开始戳判会把正在进行的事核验掉（"他已经考完了"是误判）。
         try:
             end_ts = float(getattr(x, "end_ts", 0) or 0)
@@ -215,7 +212,8 @@ def verify_commitments(items: Sequence[Any], *, transcript: Any = None,
 
 
 def record(path: str, day: str, dropped: Sequence[Dict[str, Any]]) -> None:
-    """把剔掉的理由落一行审计，方便事后查「为什么今早没念这条」。"""
+    """把剔掉的理由落一行审计，方便事后查「为什么今早没念这条」。
+"""
     if not dropped or not path:
         return
     try:

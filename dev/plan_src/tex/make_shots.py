@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""把 15 张截图拼成 3 张 3x2 版式图，每格带短标签，避免 Word 表格裁切。"""
+"""把 15 张截图拼成 3 张 3x2 版式图，每格带短标签，避免 Word 表格裁切。
+"""
 import os
 from PIL import Image, ImageDraw, ImageFont
 
