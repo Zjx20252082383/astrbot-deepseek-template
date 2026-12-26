@@ -154,3 +154,15 @@ dev/tools/_plan_src.*
 /final.py
 *.bak-*
 /src/front_end/sms_filter_stats.json
+
+# --- 运行期日志与临时输出：不进版本库 ---
+/src/front_end/*.txt
+/src/front_end/*.log
+/src/front_end/serve.py.bak*
+/src/front_end/dshgo_memory.jsonl
+/src/front_end/live_scene_log.jsonl
+/src/front_end/data/cmd_config.json
+# Flutter 构建缓存（含 .plugin_symlinks）
+**/ephemeral/
+# 抖音抓取截图是流程产物
+/ops/douyin_post/*.png
