@@ -166,3 +166,7 @@ dev/tools/_plan_src.*
 **/ephemeral/
 # 抖音抓取截图是流程产物
 /ops/douyin_post/*.png
+
+# 外部工具包与运行日志
+/ops/douyin_post/*.apk
+/ops/douyin_post/*.log
