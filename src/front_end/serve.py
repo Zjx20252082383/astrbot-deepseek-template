@@ -792,6 +792,63 @@ def _phone_finish(tid: str, ok: bool, detail: str = "") -> bool:
     return True
 
 
+def _douyin_board(limit: int = 20) -> dict:
+    """她跟抖音那边的往来：刷过什么、回过谁的评论、发过什么作品。
+
+    三块数据不在同一处：浏览在 shihai/douyin_watch.json，回过的评论和发的作品
+    在 data/douyin_media 下。手机端一次拿全，省得页面上拼三个请求。
+"""
+    pdir = ROOT / "data" / "plugin_data" / "shihai"
+    mdir = ROOT / "data" / "douyin_media"
+
+    watched = []
+    try:
+        d = json.loads((pdir / "douyin_watch.json").read_text(encoding="utf-8"))
+        for it in (d.get("items") or [])[-limit:]:
+            at = float(it.get("at") or 0)
+            watched.append({
+                "t": time.strftime("%m-%d %H:%M", time.localtime(at)) if at else "",
+                "keyword": str(it.get("keyword") or ""),
+                "kind": "搜索" if str(it.get("kind") or "") == "search" else "推荐",
+                "tags": [str(x) for x in (it.get("tags") or [])][:8],
+                "briefs": [str(x) for x in (it.get("briefs") or [])][:12],
+                "ids": [str(x) for x in (it.get("ids") or [])][:12],
+                "off_target": bool(it.get("off_target")),
+                "shot": str(it.get("shot") or ""),
+            })
+    except Exception as exc:  # noqa: BLE001 - 台账没生成过就显示空，不影响别的块
+        print(f"[douyin] 读浏览台账失败: {exc}")
+
+    replied = []
+    try:
+        rows = json.loads((mdir / "replied_comments.json").read_text(encoding="utf-8"))
+        for r in (rows or [])[-limit:]:
+            ts = float(r.get("ts") or 0)
+            replied.append({
+                "t": time.strftime("%m-%d %H:%M", time.localtime(ts)) if ts else "",
+                "name": str(r.get("name") or ""),
+                "orig": str(r.get("orig") or "")[:160],
+                "reply": str(r.get("reply") or "")[:160],
+            })
+    except Exception:  # noqa: BLE001
+        pass
+
+    posts = []
+    try:
+        last = json.loads((mdir / ".last_post.json").read_text(encoding="utf-8"))
+        posts.append({"t": "", "file": "", "title": str(last.get("title") or ""),
+                      "caption": str(last.get("caption") or ""),
+                      "kind": str(last.get("kind") or "")})
+        for p in sorted(mdir.glob("post_*.png"), key=lambda x: x.stat().st_mtime)[-limit:]:
+            mt = p.stat().st_mtime
+            posts.append({"t": time.strftime("%m-%d %H:%M", time.localtime(mt)),
+                          "file": p.name})
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {"status": "ok", "watched": watched, "replied": replied, "posts": posts}
+
+
 def _phone_status() -> dict:
     with PHONE_LOCK:
         pending = len(PHONE_QUEUE)
@@ -2857,6 +2914,43 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(404)
         self.end_headers()
 
+    def _serve_douyin_shot(self, name: str):
+        """把小满刷抖音时的现场截图发给手机端。
+
+        采集脚本把截图落在 ops/douyin_post/_browse 下，台账里只存文件名，
+        这里按文件名取，取之前过一遍 basename，别让人拿 ../ 穿出去。
+"""
+        name = os.path.basename(urllib.parse.unquote(name or ""))
+        if not name or not name.endswith(".png"):
+            self._send(404, {"status": "error", "message": "没有这张图"})
+            return
+        f = ROOT / "ops" / "douyin_post" / "_browse" / name
+        if not f.is_file():
+            self._send(404, {"status": "error", "message": "截图已不在"})
+            return
+        try:
+            self._send(200, f.read_bytes(), "image/png")
+        except OSError as exc:
+            self._send(500, {"status": "error", "message": f"读图失败：{exc}"})
+
+    def _serve_douyin_post(self, name: str):
+        """她发出去的图文作品，文件就是 data/douyin_media 下的 post_*.png。
+
+        只认这个前缀，别的一律不给，免得整个媒体目录被当成静态目录读出去。
+"""
+        name = os.path.basename(urllib.parse.unquote(name or ""))
+        if not name.startswith("post_") or not name.endswith(".png"):
+            self._send(404, {"status": "error", "message": "没有这张图"})
+            return
+        f = ROOT / "data" / "douyin_media" / name
+        if not f.is_file():
+            self._send(404, {"status": "error", "message": "图不在了"})
+            return
+        try:
+            self._send(200, f.read_bytes(), "image/png")
+        except OSError as exc:
+            self._send(500, {"status": "error", "message": f"读图失败：{exc}"})
+
     def _serve_release(self, name: str, head_only: bool = False):
         """把 releases 里的安装包发出去：分块写、支持 Range（手机下载器会断点续传）。
 """
@@ -3381,6 +3475,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"status": "empty", "ts": int(time.time())})
             else:
                 self._send(200, {"status": "task", "task": task})
+            return
+        if path == "/api/douyin/board":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                limit = max(1, min(60, int((q.get("limit") or ["20"])[0])))
+            except ValueError:
+                limit = 20
+            self._send(200, _douyin_board(limit))
+            return
+        if path.startswith("/douyin_shot/"):
+            self._serve_douyin_shot(path[len("/douyin_shot/"):])
+            return
+        if path.startswith("/douyin_post/"):
+            self._serve_douyin_post(path[len("/douyin_post/"):])
             return
         if path == "/api/phone/status":
             self._send(200, _phone_status())

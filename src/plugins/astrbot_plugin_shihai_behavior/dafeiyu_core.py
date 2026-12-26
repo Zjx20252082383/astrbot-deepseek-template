@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """大肥鱼的扩展权限插件：查资料 / 戳一戳，仅鑫鑫可用。发说说/改签名已迁移到 dafeiyu_toolbox。
 """
+from . import _paths
 from ._paths import REPO
 import asyncio
 import base64
@@ -27,6 +28,10 @@ from .persona_loader import voice_prompt
 # 见本文件末尾的 configure_identity。未配置时身份判定退化为「所有人都是非鑫鑫」。
 OWNER_QID = ""
 OWNER_QIDS: set[str] = set()
+
+# 自动语音的出厂概率：配置里没写这一项时按它走。
+# 不能拿 0 当缺省——概率 0 等于语音出口永久关闭，只能靠情绪极值或长消息强行开口。
+_SPEAK_PROB_DEFAULT = 0.12
 
 # 目的：把"冷启动"和"前缀断裂"从数据里直接读出来，不再靠人工比对重启时间表。
 # 与重启无必然关系，而与"这一轮是否改写了历史"（长文档瘦身 / 窗口裁剪 / 打断补录）有关。
@@ -1111,16 +1116,21 @@ class DafeiyuCoreMixin:
     语音照发；而语音回复不进对话历史，会把多轮上下文截断，所以必须真的可关。
 
 """
-        try:
-            p = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                "config", "astrbot_plugin_shihai_behavior_config.json")
-            with open(p, encoding="utf-8-sig") as f:
-                cfg = json.load(f)
-            pct = cfg.get("voice", {}).get("speak", {}).get("speak_prob_percent", 0)
+        name = "astrbot_plugin_shihai_behavior_config.json"
+        for p in (_paths.DATA / "config" / name, _paths.REPO / "config" / name):
+            try:
+                with open(p, encoding="utf-8-sig") as f:
+                    cfg = json.load(f)
+            except FileNotFoundError:
+                continue
+            except Exception:  # noqa: BLE001 - 坏文件按没配处理，别静音
+                continue
+            pct = cfg.get("voice", {}).get("speak", {}).get("speak_prob_percent", None)
+            if pct is None:
+                return _SPEAK_PROB_DEFAULT
             return max(0.0, min(1.0, float(pct) / 100.0))
-        except Exception:
-            return 0.0
+        # 配置文件不在：用默认概率，不能返回 0 —— 返回 0 等于把语音出口永久关掉
+        return _SPEAK_PROB_DEFAULT
 
     def _log_voice(self, event, sent: bool, reason: str, e_z: float = 0.0):
         """语音触发埋点。48 小时后要回答"声音跟状态走"是变好还是变吵。
@@ -1220,21 +1230,24 @@ class DafeiyuCoreMixin:
         try:
             now_ts = time.time()
             buf = list(getattr(self, "_mem_buffer", []) or [])
-            # 60 秒内连着说话 = 在快速刷消息，插一条语音只会打断
-            if len(buf) >= 2 and (now_ts - float(buf[-2].get("ts", 0.0))) < 60:
+            # 十几秒内又发一条 = 他正在赶着说，这时候插语音会打断节奏。
+            # 一分钟内说过几句是正常聊天，不能拿它当刷屏。
+            if len(buf) >= 2 and (now_ts - float(buf[-2].get("ts", 0.0))) < 12:
                 dense = True
             long_msg = len(str(getattr(event, "message_str", "") or "")) >= 30
         except Exception:  # noqa: BLE001
             pass
-        if soft_block or dense or hour_now >= 23 or hour_now < 6:
-            why = ("低落只发文字" if soft_block
-                   else ("快速刷屏" if dense else "深夜"))
+        if soft_block or hour_now >= 23 or hour_now < 6:
+            why = "低落只发文字" if soft_block else "深夜"
             self._log_voice(event, False, why, e_z)
-            return                  # 这几档一律只用文字
+            return                  # 这两档一律只用文字
         if long_msg:
             force = True            # 对方正在认真说一件事，用声音接更合适
-        if not force and _random.random() > self._auto_voice_prob():
-            self._log_voice(event, False, "抽签未中", e_z)
+        prob = self._auto_voice_prob()
+        if dense:
+            prob *= 0.3             # 他正连着说：概率压到三成，但不至于彻底没声音
+        if not force and _random.random() > prob:
+            self._log_voice(event, False, "快速刷屏" if dense else "抽签未中", e_z)
             return
 
         first = chain[0] if chain else None

@@ -320,7 +320,10 @@ def build_q() -> dict:
 
 def build_gate() -> list[dict]:
     rows = read_jsonl("feed_gate.jsonl")
+    # ok 是账本字段：True = 这条能发到空间。手机端读的是 pass，
+    # 所以两个键都给，别让同一份判定在两处读出相反的意思。
     return [{"t": ts2t(r.get("ts")), "ok": bool(r.get("ok")),
+             "pass": bool(r.get("ok")),
              "reason": str(r.get("reason", "")), "text": str(r.get("text", "")),
              "speaker": str(r.get("speaker", ""))} for r in rows[-20:]]
 

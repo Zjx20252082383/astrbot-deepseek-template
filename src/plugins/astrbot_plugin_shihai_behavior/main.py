@@ -2800,6 +2800,26 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
                     action.get("label"), score,
                     text[:40] or outcome.get("media", ""))
 
+    async def _verify_phone_claim(self, claim: Dict[str, Any]) -> None:
+        """主动消息里说了「闹钟定好了」时，当场核对手机有没有真回执。
+
+    装饰器那道守卫只管被动回复；她半夜想起来主动说一句，走的是 emit，
+    装饰器够不到这里，同一句话就又能空口说一次。核对不成就进待补队列，
+    心跳里的 _retry_phone_backlog 会补上并告诉她本人。
+"""
+        try:
+            ok, detail = await asyncio.to_thread(phone_mod.ensure, claim)
+        except Exception as e:  # noqa: BLE001 - 核对失败不能把这条消息弄成异常
+            logger.warning(f"[手机守卫] 主动消息核对失败: {type(e).__name__} {e}")
+            return
+        sent = str(claim.get("sentence", "") or "")[:30]
+        if ok:
+            logger.info("[手机守卫] 主动消息里的闹钟已落实：%s（%s）",
+                        sent, str(detail)[:40])
+        else:
+            logger.warning("[手机守卫] 主动消息里的闹钟没落地，已进待补队列：%s｜%s",
+                           sent, str(detail)[:80])
+
     async def _retry_phone_backlog(self) -> None:
         """把「说定了但没落地」的闹钟补上，补成了主动告诉他一声。
 """
@@ -3314,6 +3334,22 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
             self._write_audit(rec)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[识海行为] 审计落盘失败: {type(e).__name__} {e}")
+        # 她说了「闹钟定好了」「名字里写了句话」这类完成体，就得有手机回执。
+        # 主动消息不经过 on_decorating_result，装饰器那道守卫够不到这个出口。
+        if ok and body:
+            try:
+                claim = phone_mod.find_claim(body)
+            except Exception:  # noqa: BLE001
+                claim = None
+            if claim:
+                try:
+                    asyncio.get_running_loop().create_task(
+                        self._verify_phone_claim(claim))
+                except RuntimeError:      # 不在事件循环里：先记账，等心跳补
+                    try:
+                        phone_mod.queue_pending(claim)
+                    except Exception:  # noqa: BLE001
+                        pass
         return {"ok": ok, "action": aid, "decision": dec}
 
     def _finalize(self, action: Dict[str, Any], anchor: Dict[str, Any],
