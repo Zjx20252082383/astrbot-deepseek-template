@@ -33,13 +33,21 @@ class _PromisePageState extends State<PromisePage> {
       _error = null;
     });
     try {
-      final r = await apiGet(widget.base, '/api/commitments',
-          timeout: const Duration(seconds: 10));
+      final raw = await apiGet(
+        widget.base,
+        '/api/commitments',
+        timeout: const Duration(seconds: 10),
+      );
+      // 服务端把内容包在 data 层里，网页端与旧版客户端读的层级不同，两层都认。
+      final r = (raw['data'] is Map)
+          ? (raw['data'] as Map).map((k, v) => MapEntry('$k', v))
+          : raw;
       final items = (((r['items'] as List?) ?? const [])
           .whereType<Map>()
           .map((m) => m.map((k, v) => MapEntry('$k', v)))
           .toList());
-      final summary = (r['summary'] as Map?)?.map((k, v) => MapEntry('$k', v)) ??
+      final summary =
+          (r['summary'] as Map?)?.map((k, v) => MapEntry('$k', v)) ??
           const <String, dynamic>{};
       if (!mounted) return;
       setState(() {
@@ -68,7 +76,8 @@ class _PromisePageState extends State<PromisePage> {
     if (text.isNotEmpty) return text;
     final ts = _num(m['due_ts']);
     if (ts <= 0) return '';
-    final t = DateTime.fromMillisecondsSinceEpoch((ts * 1000).round()).toLocal();
+    final t = DateTime.fromMillisecondsSinceEpoch((ts * 1000).round())
+        .toLocal();
     String p(int n) => n < 10 ? '0$n' : '$n';
     return '${p(t.month)}-${p(t.day)} ${p(t.hour)}:${p(t.minute)}';
   }
@@ -108,9 +117,13 @@ class _PromisePageState extends State<PromisePage> {
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
                 children: [
                   if (_error != null) ...[
-                    Text(_error!,
-                        style: TextStyle(
-                            color: theme.colorScheme.error, fontSize: 12.5)),
+                    Text(
+                      _error!,
+                      style: TextStyle(
+                        color: theme.colorScheme.error,
+                        fontSize: 12.5,
+                      ),
+                    ),
                     const SizedBox(height: 10),
                   ],
                   _summaryCard(theme),
@@ -165,10 +178,12 @@ class _PromisePageState extends State<PromisePage> {
     );
   }
 
-  Widget _block(ThemeData theme,
-      {required String title,
-      required String hint,
-      required List<Map<String, dynamic>> rows}) {
+  Widget _block(
+    ThemeData theme, {
+    required String title,
+    required String hint,
+    required List<Map<String, dynamic>> rows,
+  }) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -183,8 +198,13 @@ class _PromisePageState extends State<PromisePage> {
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
             child: Row(
               children: [
-                Text(title,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Text(hint, style: const TextStyle(fontSize: 11.5, color: kDim)),
               ],
@@ -223,14 +243,14 @@ class _PromisePageState extends State<PromisePage> {
         status == 'done'
             ? Icons.check_circle_outline
             : overdue
-                ? Icons.error_outline
-                : Icons.radio_button_unchecked,
+            ? Icons.error_outline
+            : Icons.radio_button_unchecked,
         size: 20,
         color: overdue
             ? const Color(0xFFD9534F)
             : status == 'done'
-                ? const Color(0xFF3E9E6A)
-                : kIce,
+            ? const Color(0xFF3E9E6A)
+            : kIce,
       ),
       title: Text(
         '${m['text'] ?? ''}',
