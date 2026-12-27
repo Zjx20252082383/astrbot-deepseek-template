@@ -52,6 +52,69 @@ class AnalysisTests(unittest.TestCase):
         del data["intent"]
         return {**data, **changes}
 
+    def test_shared_model_streams_and_continues_after_both_tools(self):
+        import tempfile
+        data = self.dialogue(context=[], constraints={}, question="这个月钱花在哪了？下月想省300元，怎么做？")
+        for base, model in [("https://api.deepseek.com", "deepseek-v4-pro"),
+                            ("https://example.invalid/compatible-mode/v1", "deepseek-v4.1-flash-1017")]:
+            calls = []
+            def respond(req, timeout):
+                calls.append(json.loads(req.data))
+                index = len(calls)
+                if index == 1:
+                    delta = {"tool_calls": [{"index": 0, "id": "a", "function": {
+                        "name": "calculate", "arguments": json.dumps({"expressions": ["shopping+living"]})}}]}
+                elif index == 2:
+                    delta = {"tool_calls": [{"index": 0, "id": "b", "function": {
+                        "name": "simulate_spending", "arguments": json.dumps({
+                            "goal": 300, "changes": [{"category": "delivery", "replace": 5, "with_category": "canteen"}]})}}]}
+                else:
+                    delta = {"content": "先看**外卖**。"}
+                event = {"choices": [{"delta": delta, "finish_reason": "stop" if index == 3 else "tool_calls"}]}
+                response = io.BytesIO(b"data: " + json.dumps(event).encode() + b"\n\ndata: [DONE]\n")
+                response.status = 200
+                return response
+
+            with tempfile.TemporaryDirectory() as tmp, patch.object(service, "build_opener") as opener:
+                opener.return_value.open.side_effect = respond
+                approved = (base, "synthetic", model, "test")
+                budget = core.TeamBudget(Path(tmp))
+                parts = []
+                result = service.provider(approved, service.dialogue_messages(data, "系统"),
+                                          budget=budget, dialogue=True, values=service.dialogue_values(data),
+                                          emit=parts.append)
+                self.assertEqual(result, "先看**外卖**。")
+                self.assertEqual(parts, [result])
+                self.assertEqual(len(calls), 3)
+                self.assertTrue(all(c["model"] == model and c["stream"] for c in calls))
+                self.assertEqual(calls[0]["messages"][-1]["content"], data["question"])
+                self.assertEqual(calls[0]["tools"], service.TOOLS)
+                self.assertEqual(calls[1]["messages"][-1]["tool_call_id"], "a")
+                self.assertEqual(calls[2]["messages"][-1]["tool_call_id"], "b")
+                self.assertIn("720", calls[1]["messages"][-1]["content"])
+                self.assertNotIn("error", calls[2]["messages"][-1]["content"])
+                self.assertIn("60", calls[2]["messages"][-1]["content"])
+                self.assertNotIn("tools", calls[2])
+                if base.endswith("/v1"):
+                    self.assertNotIn("thinking", calls[0])
+
+    def test_device_binding_survives_restart_and_revocation(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            access = core.DeviceAccess(directory, "小满")
+            access.publish_code()
+            code = (directory / "pairing.txt").read_bytes()
+            token = access.redeem(code)
+            self.assertFalse(access.redeem(code))
+            self.assertEqual(len(token), 43)
+            restarted = core.DeviceAccess(directory, "小满")
+            restarted.publish_code()
+            self.assertTrue(restarted.accepts(token))
+            restarted.revoke(token)
+            self.assertFalse(access.accepts(token))
+            self.assertTrue((directory / "pairing.txt").exists())
+
     def test_dialogue_open_expression_and_one_call(self):
         for text in ("嗯，明白了。", "外卖共480元。", "时间也有价值。", "可以把常用物品放在门口，避免临时买重。"):
             data = self.dialogue()
@@ -134,6 +197,63 @@ class AnalysisTests(unittest.TestCase):
         self.assertIn("error", trial(dict(category="delivery", replace=5)))
         self.assertIn("error", trial(dict(swap, replace=21)))
         self.assertNotIn("{{", service.calculate("{{total-goal}}", values))
+
+    def spending(self, changes, **options):
+        values = service.dialogue_values(self.dialogue(context=[]))
+        call = {"name": "simulate_spending", "arguments": json.dumps(dict(changes=changes, **options))}
+        return service.execute(call, values, service.calculate, service.decimal_amount)
+
+    def test_final_budget_includes_transfers_in_either_order(self):
+        swap = dict(category="delivery", replace=5, with_category="canteen")
+        budget = dict(category="canteen", budget=180, source="user")
+        for changes in ([swap, budget], [budget, swap]):
+            trial = self.spending(changes, goal=100)
+            self.assertEqual((trial["saved"], trial["new_total"], trial["gap"]), ("60.00", "1380.00", "40.00"))
+            summary = service.tool_feedback(trial, service.LEDGER_LABELS)
+            self.assertEqual(summary["食堂用户提供"], {"最终预算": "180.00"})
+            self.assertEqual(trial["balances"]["delivery"]["change"], "-120.00")
+            self.assertEqual(trial["balances"]["canteen"]["change"], "60.00")
+        self.assertIn("error", self.spending([swap, dict(budget, budget=50)]))
+        self.assertIn("error", self.spending([dict(swap, with_category="food")]))
+        self.assertIn("error", self.spending([dict(swap, with_category="unknown", replacement_price=3)]))
+
+    def test_independent_combinations_and_limit(self):
+        swap = dict(category="delivery", replace=5, with_category="canteen")
+        trial = self.spending([swap], goal=100, max_replace=5, alternatives=[
+            [dict(swap, replace=9)], [swap, dict(category="living", budget=260)],
+            [dict(category="delivery", replace=5, replacement_price=15)]])
+        first, invalid, combined, estimate = trial["scenarios"]
+        self.assertNotIn("minimum_for_goal", first["items"][0])
+        self.assertEqual(first["items"][0]["maximum_possible_saving"], "60.00")
+        self.assertIn("error", invalid)
+        self.assertTrue(combined["reached"])
+        self.assertEqual(combined["new_total"], "1340.00")
+        self.assertEqual(estimate["saved"], "45.00")
+        feedback = service.tool_feedback(trial, service.LEDGER_LABELS)
+        self.assertIn("外卖假设", feedback["独立试算4"])
+        self.assertIn("减少120.00", feedback["独立试算1"]["各类支出变化（元）"][0])
+        self.assertIn("增加60.00", feedback["独立试算1"]["各类支出变化（元）"][1])
+        phone = self.spending([dict(swap, replace=15), dict(category="tea", remove=2)], goal=300)
+        self.assertEqual((phone["saved"], phone["gap"]), ("210.00", "90.00"))
+
+    def test_flat_alternatives_do_not_corrupt_main_trial(self):
+        swap = dict(category="delivery", replace=5, with_category="canteen")
+        trial = self.spending([swap], goal=100, alternatives=[swap, dict(category="living", budget=260)])
+        main, *invalid = trial["scenarios"]
+        self.assertEqual(main["gap"], "40.00")
+        self.assertEqual(len(invalid), 2)
+        for item in invalid:
+            self.assertIn("按方案分组", item["error"])
+            self.assertNotIn("saved", item)
+
+    def test_ledger_hierarchy_and_unlisted_food(self):
+        data = self.dialogue(context=[])
+        data["metrics"].pop()
+        prompt = service.dialogue_prompt(data, None)
+        self.assertIn("占餐饮金额66.67%，占餐饮笔数57.14%", prompt)
+        self.assertIn("其余餐饮：合计60.00元，1笔", prompt)
+        self.assertIn("合计 1440.00 元，共 37 笔", prompt)
+        self.assertIn("食堂的2.00倍", prompt)
 
     def test_fragmented_tool_and_private_reasoning(self):
         deltas = [{"reasoning_content": "private"},
@@ -698,7 +818,7 @@ class AnalysisTests(unittest.TestCase):
                 "_append_action_log", "_live_log_append", "_llm_chat", "call_plugin",
             )]
             stack.enter_context(patch.object(serve, "_llm_config", return_value=CONFIG))
-            for tls, status in [(False, 403), (True, 200)]:
+            for tls, status in [(False, 403), (True, 403)]:
                 h = self.handler(tls)
                 serve.Handler.do_POST(h)
                 h.send_response_only.assert_called_once_with(status)
@@ -719,6 +839,6 @@ class AnalysisTests(unittest.TestCase):
                 denied._check_access.return_value = False
                 method(denied)
                 self.assertEqual(denied._send.call_args.args[0], 401)
-            provider.assert_called_once()
+            provider.assert_not_called()
             for hook in hooks:
                 hook.assert_not_called()

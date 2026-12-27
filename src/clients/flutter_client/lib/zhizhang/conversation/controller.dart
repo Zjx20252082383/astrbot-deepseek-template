@@ -12,6 +12,7 @@ import 'client.dart';
 
 part 'meal_estimate.dart';
 part 'savings.dart';
+part 'formal_plans.dart';
 part 'consultation.dart';
 part 'dialogue_state.dart';
 
@@ -61,6 +62,8 @@ class Conversation {
   bool _owns(Analysis a) =>
       identical(_owners[a], book.archive) && book.archive.open;
   final AnalysisClient? client;
+  String get name =>
+      client is ProtectedClient ? (client as ProtectedClient).name : '小满';
   final bool syntheticDemo;
   Consent consent;
   int _epoch = 0;
@@ -98,16 +101,18 @@ class Conversation {
     _lastIntent = null;
   }
 
-  String get _permissionScope => jsonEncode([
-    'consult/dialogue/v4',
+  String _permissionScope(Analysis a) => jsonEncode([
+    'consult/dialogue/v5',
+    a.scope,
+    a.now.version,
     syntheticDemo ? 'demo' : 'personal',
     consent.recipient,
   ]);
-  bool get dialogueAuthorized =>
-      allowed && book.archive.permits(_permissionScope);
-
   bool remembered(Analysis a) =>
-      _owns(a) && book.version == a.now.version && dialogueAuthorized;
+      _owns(a) &&
+      book.version == a.now.version &&
+      allowed &&
+      book.archive.permits(_permissionScope(a));
 
   Future<void> configure(
     Consent next, {
@@ -132,19 +137,6 @@ class Conversation {
       preferences: true,
     );
     if (epoch == _epoch) consent = next;
-    if (remember == true &&
-        (scope == null || _owns(scope)) &&
-        allowed &&
-        epoch == _epoch) {
-      await book.archive.authorize(
-        _permissionScope,
-        book.version,
-        () =>
-            epoch == _epoch &&
-            allowed &&
-            (scope == null || book.version == scope.now.version),
-      );
-    }
   }
 
   Future<void> clear() async {
@@ -915,7 +907,6 @@ class Conversation {
         final request = _request(a, answer, type, details, voice);
         final body = jsonEncode(request);
         final approved =
-            type == PurposeOfRequest.brief && !details ||
             preview != null && await preview(consent.recipient, body);
         if (!current()) return;
         if (approved && allowed) {
@@ -923,7 +914,7 @@ class Conversation {
             final result = await _send(body, current);
             if (!current() || !allowed) return;
             message = _render(a, answer, request, result);
-            source = '大肥鱼 · AI 辅助';
+            source = '$name · AI 辅助';
           } catch (_) {
             source = '本地分析 · 服务不可用或回复未通过校验';
           }

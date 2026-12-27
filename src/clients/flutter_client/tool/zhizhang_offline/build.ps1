@@ -12,6 +12,9 @@ if ($LiveCertificate) {
     }
     $encoded = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($cert))
     $defines = @('-Pdart-defines=' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("ZHIZHANG_CERT=$encoded")))
+    if ($Phone) {
+        $defines[0] += ',' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('ZHIZHANG_SAMPLE_ONLY=true'))
+    }
 }
 $client = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 # AOT builds can fail under non-ASCII paths. Never edit the original Android project.
@@ -31,8 +34,7 @@ try {
     if ($Phone) {
         Get-ChildItem -LiteralPath $kotlin -File -Filter '*.kt' |
             Copy-Item -Destination "$stage/$kotlin/" -Force
-        (Get-Content -Raw -LiteralPath 'android/app/src/main/AndroidManifest.xml').Replace('android:label="识海"', 'android:label="识海 · 知帐"') |
-            Set-Content -LiteralPath "$stage/android/app/src/main/AndroidManifest.xml" -Encoding utf8NoBOM
+        Copy-Item -LiteralPath 'android/app/src/main/AndroidManifest.xml' -Destination "$stage/android/app/src/main/"
     } else {
         Copy-Item -LiteralPath "$PSScriptRoot/MainActivity.kt" -Destination "$stage/$kotlin/"
         Copy-Item -LiteralPath "$PSScriptRoot/AndroidManifest.xml" -Destination "$stage/android/app/src/main/"

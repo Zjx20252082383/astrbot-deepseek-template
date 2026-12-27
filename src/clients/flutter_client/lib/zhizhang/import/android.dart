@@ -5,13 +5,15 @@ import 'package:sqflite/sqflite.dart';
 
 import 'bill.dart';
 import 'repository.dart';
+import 'storage.dart';
 
 const _channel = MethodChannel('shihai/zhizhang');
 
 Future<BillRepository> openLocalBills() => _open('');
+Future<BillRepository> openSampleFiles() => _open('.sample-files');
 Future<BillRepository> openDemoBills() => _open('.synthetic');
 
-Future<BillRepository> _open(String suffix) async {
+Future<(String, SecretKey)> _localKey() async {
   final config = (await _channel.invokeMapMethod<String, dynamic>('storage'))!;
   final bytes = config['key'] as Uint8List;
   final key = SecretKey(Uint8List.fromList(bytes));
@@ -20,8 +22,18 @@ Future<BillRepository> _open(String suffix) async {
   } on UnsupportedError {
     // Android 引擎可能返回只读视图，仅可写的通道缓冲区能就地清零。
   }
+  return (config['path'] as String, key);
+}
+
+Future<EncryptedStore> openDeviceStore() async {
+  final (path, key) = await _localKey();
+  return EncryptedStore.open(databaseFactory, '$path.device', key);
+}
+
+Future<BillRepository> _open(String suffix) async {
+  final (path, key) = await _localKey();
   return BillRepository.open(
-    path: (config['path'] as String) + suffix,
+    path: path + suffix,
     key: key,
     factory: databaseFactory,
   );

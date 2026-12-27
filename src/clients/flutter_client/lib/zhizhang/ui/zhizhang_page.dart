@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 
 import '../import/android.dart';
 import '../import/bill.dart';
+import '../import/november.dart';
 import '../import/repository.dart';
 import '../ledger.dart';
 
@@ -41,7 +42,17 @@ class ZhizhangPage extends StatefulWidget {
     this.demo = false,
     this.analysisClient,
     this.pick = selectBill,
-  });
+  }) : sampleFiles = false;
+
+  const ZhizhangPage.sampleFiles({
+    super.key,
+    this.open = openSampleFiles,
+    this.pick = selectBill,
+    this.analysisClient,
+  }) : demo = true,
+       sampleFiles = true;
+
+  final bool sampleFiles;
   final Future<BillRepository> Function() open;
   final BillPicker pick;
   final bool demo;
@@ -134,6 +145,7 @@ class _PageState extends State<ZhizhangPage> {
   int visibleTurns = 12;
   final input = TextEditingController();
   static const privacy = MethodChannel('shihai/zhizhang');
+  bool get sampleFiles => widget.sampleFiles;
   bool get android =>
       !kIsWeb &&
       defaultTargetPlatform == TargetPlatform.android &&
@@ -178,7 +190,10 @@ class _PageState extends State<ZhizhangPage> {
         widget.analysisClient,
         syntheticDemo: widget.demo,
       );
-      if (widget.demo) analyzing = chat = daily = true;
+      if (widget.demo) {
+        daily = true;
+        analyzing = chat = !sampleFiles;
+      }
       setState(_refresh);
     } catch (_) {
       if (mounted) setState(() => failed = true);
@@ -275,54 +290,49 @@ class _PageState extends State<ZhizhangPage> {
   Future<T?> _route<T>(Widget child) =>
       Navigator.push<T>(context, MaterialPageRoute(builder: (_) => child));
   Future<void> _import() async {
-    if (widget.demo) return;
-    bool newContent = false;
-    final name = await _route<String>(
-      _Account(account, batches.values.map((b) => b.account).toSet()),
-    );
+    if (widget.demo && !sampleFiles) return;
+    final name = sampleFiles
+        ? '合成演示'
+        : await _route<String>(
+            _Account(account, batches.values.map((b) => b.account).toSet()),
+          );
     if (name == null || !mounted) return;
     await _run(() async {
       final p = await widget.pick(book, accountScope: name);
       if (p == null) return;
       try {
         if (!mounted) return;
+        if (sampleFiles && !isNovemberSample(p.file.digest)) {
+          notice = '此处仅接受配套的两份 11 月合成 CSV，请选择原始样例文件。';
+          return;
+        }
         final resolve = await _route<Map<int, String?>>(
-          _Preview(p, rows, book),
+          _Preview(p, rows, book, sampleFiles: sampleFiles),
         );
         if (resolve == null || !mounted) return;
-        final version = book.version;
         await book.confirm(p, resolve: resolve);
-        final batch = book.batches['b$version'];
-        newContent = batch != null && (batch.added > 0 || batch.updated > 0);
         analyzing = false;
         chat = false;
-        daily = false;
+        daily = sampleFiles;
         input.clear();
         month = p.file.month;
         platform = null;
         filter = null;
         account = name;
-        notice = p.replayed ? '文件已导入，未重复记账' : '已合并到${_month(month!)}，已自动统计，可直接查看分析。';
+        notice = p.replayed
+            ? '文件已导入，未重复记账'
+            : '已合并到${_month(month!)}，已自动统计，可直接查看分析。';
       } finally {
         p.cancel();
       }
     });
-    if (mounted && newContent && month != null && dialog.allowed) {
-      if (analysis.now.ready) {
-        unawaited(_request(PurposeOfRequest.brief));
-      } else {
-        _update(() {
-          notice = '已更新本地摘要。请核对交易或切换到完整平台后生成短评。';
-        });
-      }
-    }
   }
 
   Future<void> _remove(RemovalPreview p, String title) async {
     if (!await _ask(
           context,
           title,
-          '${p.months.map(_month).join("、")} · 全部涉及的平台\n将删除 ${p.rowCount} 笔流水，解除 ${p.linkCount} 个关联，重新计算受影响月份。未分配的回款将待核对。\n${title == "清空本地账本" ? "同时删除分类、规则、分析记录和授权。" : "同时清理相关报告和对话，保留分类和规则。"}原始文件和独立备份不会删除，重新导入可能恢复交易。',
+          '${p.months.map(_month).join("、")} · 全部涉及的平台\n将删除 ${p.rowCount} 笔流水，解除 ${p.linkCount} 个关联，重新计算受影响月份。未分配的回款将待核对。\n${title.startsWith("清空") ? "同时删除分类、规则、分析记录、省钱方案和授权。" : "同时清理相关报告、对话和省钱方案，保留分类和规则。"}原始文件和独立备份不会删除，重新导入可能恢复交易。',
           action: '确认删除',
         ) ||
         !mounted) {
@@ -332,7 +342,7 @@ class _PageState extends State<ZhizhangPage> {
       dialog.invalidate();
       input.clear();
       await book.confirmRemoval(p);
-      if (title == '清空本地账本') {
+      if (title.startsWith('清空')) {
         dialog = Conversation(
           book,
           widget.analysisClient,
@@ -384,7 +394,7 @@ class _PageState extends State<ZhizhangPage> {
             filter != null
                 ? '账单明细'
                 : chat
-                ? '问大肥鱼'
+                ? '问${dialog.name}'
                 : analyzing
                 ? '智能分析'
                 : '识海·知帐',
@@ -417,7 +427,9 @@ class _PageState extends State<ZhizhangPage> {
                 onPressed: busy ? null : _preferences,
                 icon: const Icon(Icons.shield_outlined),
               ),
-            if (filter == null && !analyzing && !widget.demo) ...[
+            if (filter == null &&
+                !analyzing &&
+                (!widget.demo || sampleFiles)) ...[
               IconButton(
                 tooltip: '导入账单',
                 onPressed: busy ? null : _import,
@@ -432,6 +444,7 @@ class _PageState extends State<ZhizhangPage> {
                       if (mounted) setState(_refresh);
                     case '删除整月账单':
                       await _remove(book.previewDeleteMonth(month!), '删除整月账单');
+                    case '清空示例账本':
                     case '清空本地账本':
                       await _remove(book.previewClearLedger(), v);
                   }
@@ -440,7 +453,7 @@ class _PageState extends State<ZhizhangPage> {
                   for (final v in [
                     '分类与规则',
                     if (month != null) '删除整月账单',
-                    '清空本地账本',
+                    if (sampleFiles) '清空示例账本' else '清空本地账本',
                   ])
                     PopupMenuItem(value: v, child: Text(v)),
                 ],
@@ -455,13 +468,15 @@ class _PageState extends State<ZhizhangPage> {
               child: Column(
                 children: [
                   if (busy) const LinearProgressIndicator(),
-                  if (widget.demo)
+                  if (sampleFiles)
+                    const Text('示例账本 · 合成数据', style: TextStyle(color: _sea))
+                  else if (widget.demo)
                     Text(
                       widget.analysisClient == null
                           ? const bool.hasEnvironment('ZHIZHANG_CERT')
                                 ? '合成账本 · 当前离线'
                                 : '合成账本 · 离线演示'
-                          : '合成账本 · 大肥鱼专属对话',
+                          : '合成账本 · ${dialog.name}专属对话',
                       style: const TextStyle(color: _sea),
                     ),
                   if (notice != null)
@@ -501,12 +516,14 @@ class _PageState extends State<ZhizhangPage> {
                                         color: _ink,
                                       ),
                                     ),
-                                    const Padding(
-                                      padding: EdgeInsets.symmetric(
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
                                         vertical: 16,
                                       ),
                                       child: Text(
-                                        '选择微信或支付宝的单月账单。\n先在本机预览，确认后才会保存。',
+                                        sampleFiles
+                                            ? '请选择配套的微信和支付宝合成 CSV，分两次导入。'
+                                            : '选择微信或支付宝的单月账单。\n先在本机预览，确认后才会保存。',
                                         textAlign: TextAlign.center,
                                       ),
                                     ),

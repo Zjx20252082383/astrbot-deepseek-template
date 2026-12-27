@@ -195,12 +195,6 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         icon: const Icon(Icons.open_in_new),
                         label: Text(_busy ? '准备中…' : '进入识海'),
                       ),
-                      if (_androidTools)
-                        TextButton.icon(
-                          icon: const Icon(Icons.account_balance_wallet_outlined),
-                          label: const Text('打开知帐'),
-                          onPressed: () => openZhizhang(context, _address.text),
-                        ),
                       if (_notice != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
@@ -308,7 +302,7 @@ class _ConsolePageState extends State<ConsolePage> {
           builder: (ctx) => AlertDialog(
             title: const Text('开启悬浮球'),
             content: const Text(
-              '需要「显示在其他应用上层」权限，大肥鱼才能常驻在桌面和别的应用上。\n\n'
+              '需要「显示在其他应用上层」权限，小满才能常驻在桌面和别的应用上。\n\n'
               '系统设置里找到「识海」，打开这个开关再返回即可。\n\n'
               '第一次点它截屏时，系统还会弹一次「开始录制或投放」的授权——'
               '这是安卓的限制，重启手机后需要重新确认，不是应用在偷偷录屏。',
@@ -341,7 +335,7 @@ class _ConsolePageState extends State<ConsolePage> {
       if (!mounted) return;
       setState(() => _floatingOn = ok);
       _snack(ok
-          ? '悬浮球已开启：回桌面就能看到，点一下大肥鱼截屏问 AI'
+          ? '悬浮球已开启：回桌面就能看到，点一下小满截屏问 AI'
           : '悬浮球没能启动，请稍后再试');
     } finally {
       if (mounted) setState(() => _floatingBusy = false);
@@ -645,7 +639,7 @@ class _ConsolePageState extends State<ConsolePage> {
                     child: ListTile(
                       leading: const Icon(Icons.account_balance_wallet_outlined),
                       title: const Text('知帐'),
-                      subtitle: const Text('分析账单，问大肥鱼怎么省钱'),
+                      subtitle: const Text('分析账单，问小满怎么省钱'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => openZhizhang(context, _base),
                     ),

@@ -1131,6 +1131,16 @@ def _llm_config() -> tuple[str, str, str]:
         break
     model = "deepseek-v4.1-flash-1017"
     pid = str((cfg.get("provider_settings") or {}).get("default_provider_id") or "")
+    if not pid and not base:
+        # A single enabled provider is unambiguous on the local installation.
+        enabled = [p for p in cfg.get("provider", []) if p.get("enable") is True]
+        if len(enabled) == 1:
+            current = enabled[0]
+            for source in cfg.get("provider_sources", []):
+                if source.get("id") == current.get("provider_source_id"):
+                    keys = source.get("key")
+                    key = keys[0] if isinstance(keys, list) and keys else keys
+                    return source["api_base"].rstrip("/"), key, current["model"]
     if "/" in pid:
         model = pid.split("/", 1)[1]
     return base, key, model
@@ -1499,7 +1509,8 @@ _LIVE_LAST_SPOKE = {"ts": 0.0}
 # 插话用的人设：只取「她是谁 + 说话方式」这一小段。
 # 以前这里塞的是整份 PERSONA_BASE（一千多字），光预填就要几十秒，
 # 等她一句等到画面都换了。短版本照样是她的口气。
-_LIVE_PERSONA = ("你是小满，鑫鑫身边那条鲸鱼娘，蓝白配色、穿女仆装。说话短、口语、"
+ROLE_NAME = str(_scfg.get("role_name", "小满")).strip() or "小满"
+_LIVE_PERSONA = (f"你是{ROLE_NAME}，鑫鑫身边那条鲸鱼娘，蓝白配色、穿女仆装。说话短、口语、"
                  "带点黏人和调皮的劲儿，偶尔自嘲。不说客套话，不提自己是模型。")
 
 
@@ -3423,9 +3434,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"status": "error", "message": "not found"})
 
     def do_POST(self):
-        if self.path.split("?")[0] == "/api/zhizhang/analysis":
-            from zhizhang_service import handle
-            handle(self, _llm_config)
+        if self.path.split("?")[0].startswith("/api/zhizhang/"):
+            from zhizhang_service import send_json
+            send_json(self, 403, {"error": "denied"})
             return
         if not self._check_access():
             self._send(401, {"status": "error", "message": "unauthorized"})
@@ -3618,15 +3629,50 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"status": "error", "message": str(e)})
 
 
+def _start_zhizhang():
+    settings = _scfg.get("zhizhang", {})
+    if os.environ.get("ZHIZHANG_VERIFIED") != "1" and not settings.get("enabled"):
+        return None
+    try:
+        import sys
+        directory = DATA_ROOT / "data" / "zhizhang"
+        if settings.get("enabled") is True:
+            os.environ["ZHIZHANG_VERIFIED"] = "1"
+            os.environ["ZHIZHANG_TLS_CERT"] = str(directory / "cert.pem")
+            os.environ["ZHIZHANG_TLS_KEY"] = str(directory / "key.pem")
+            os.environ["ZHIZHANG_HOST"] = settings.get("host", "127.0.0.1")
+            os.environ["ZHIZHANG_RETENTION"] = settings.get("retention", "服务商保留期未核实")
+        plugins = BASE.parent / "plugins"
+        if not plugins.is_dir():
+            plugins = DATA_ROOT / "data" / "plugins"
+        sys.path.insert(0, str(plugins))
+        from zhizhang_core import start_team
+
+        def state():
+            status, payload = call_plugin("GET", "state")
+            if status != 200 or payload.get("status") != "ok":
+                raise RuntimeError("心智状态暂不可用")
+            return payload["state"]
+
+        return start_team(_llm_config, state, directory, ROLE_NAME)
+    except Exception as exc:
+        print(f"[知帐] 安全通道未启动（{type(exc).__name__}）", flush=True)
+        return None
+
+
 def main():
     if not CONFIG_FILE.exists():
         raise SystemExit(f"找不到 AstrBot 配置：{CONFIG_FILE}")
     print(f"[识海控制台] 服务地址 http://{HOST}:{PORT}/")
     print(f"[识海控制台] 数据来源 {ASTRBOT}/api/plug/{PLUGIN}/state")
-    if os.environ.get("ZHIZHANG_VERIFIED") == "1":
-        from zhizhang_service import start_if_verified
-        start_if_verified(_llm_config)
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    with ThreadingHTTPServer((HOST, PORT), Handler) as server:
+        ledger = _start_zhizhang()
+        try:
+            server.serve_forever()
+        finally:
+            if ledger:
+                ledger.shutdown()
+                ledger.server_close()
 
 
 if __name__ == "__main__":

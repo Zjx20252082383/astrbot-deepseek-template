@@ -1,16 +1,17 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../main_zhizhang_demo.dart' show openDemo;
+import '../import/android.dart';
 import '../conversation/client.dart';
 import 'zhizhang_page.dart';
 
 const _certificate = String.fromEnvironment('ZHIZHANG_CERT');
-const _hostKey = 'zhizhang_lan_address';
+const _sampleOnly = bool.fromEnvironment('ZHIZHANG_SAMPLE_ONLY');
 
 void openZhizhang(BuildContext context, String base) {
   Navigator.push<void>(
@@ -46,70 +47,90 @@ class _PluginState extends State<_Plugin> {
   ProtectedClient? client;
   String? error;
   bool busy = false;
+  String? token;
+  List<int> get certificate => base64Decode(_certificate);
+
   @override
   void initState() {
     super.initState();
     host.text = ledgerHost(widget.base)?.address ?? '';
-    if (host.text.isEmpty) {
-      SharedPreferences.getInstance().then((prefs) {
-        if (mounted && host.text.isEmpty) {
-          host.text = prefs.getString(_hostKey) ?? '';
-        }
-      });
-    }
+    if (defaultTargetPlatform == TargetPlatform.android)
+      unawaited(_privacy.invokeMethod<void>("protect", true));
+    if (_certificate.isNotEmpty) _connect(restore: true);
   }
 
+  static const _privacy = MethodChannel('shihai/zhizhang');
   @override
   void dispose() {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_privacy.invokeMethod<void>('protect', false));
+    }
     host.dispose();
     pin.dispose();
     super.dispose();
   }
 
-  void _demo() {
-    Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) =>
-            ZhizhangPage(open: openDemo, demo: true, analysisClient: client),
-      ),
-    );
-  }
-
-  Future<void> _connect() async {
+  Future<void> _connect({bool restore = false, bool revoke = false}) async {
     final address = ledgerHost(host.text);
-    if (address == null || pin.text.length != 8) {
+    if (restore && address == null) return;
+    if (address == null ||
+        (!restore && token == null && pin.text.length != 8)) {
       setState(() => error = '请填写电脑局域网 IP 和 8 位配对码。');
       return;
     }
     setState(() {
       busy = true;
       error = null;
+      client = null;
     });
     try {
-      final cert = base64Decode(_certificate);
-      final token = await ProtectedClient.pair(address, 6192, pin.text, cert);
-      if (!mounted) return;
-      pin.clear();
-      client = ProtectedClient(
-        endpoint: Uri.https('127.0.0.1:6192', '/api/zhizhang/analysis'),
-        provider: Uri.https('api.deepseek.com'),
-        model: 'deepseek-v4-pro',
-        retention: '服务商保留期未核实',
-        trustedCertificate: cert,
-        phoneAddress: address,
-        credential: () async => token,
-      );
+      final store = await openDeviceStore();
       try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_hostKey, address.address);
-      } catch (_) {
-        /* Saving a shortcut is optional. */
+        token = store.records['token'];
+        if (token == null && restore) return;
+        if (!mounted) return;
+        if (token == null) {
+          token = await ProtectedClient.pair(
+            address,
+            6192,
+            pin.text,
+            certificate,
+          );
+          await store.write({'token': token!}, store.revision);
+          if (mounted) pin.clear();
+        }
+        final info = await ProtectedClient.device(
+          address,
+          certificate,
+          token!,
+          revoke: revoke,
+        );
+        if (revoke) {
+          if (info['revoked'] != true) throw StateError('撤销未确认');
+          await store.write({}, store.revision);
+          token = null;
+          return;
+        }
+        final credential = token!;
+        client = ProtectedClient(
+          endpoint: Uri.https('127.0.0.1:6192', '/api/zhizhang/analysis'),
+          provider: Uri.parse(info['provider']),
+          model: info['model'],
+          retention: info['retention'],
+          name: info['name'],
+          trustedCertificate: certificate,
+          phoneAddress: address,
+          credential: () async => credential,
+        );
+      } on FormatException {
+        if (token != null) await store.write({}, store.revision);
+        token = null;
+        error = '配对码无效或设备授权已失效，请核对电脑上的新配对码。';
+      } finally {
+        await store.close();
       }
-    } on FormatException {
-      if (mounted) setState(() => error = '请核对配对码。配对码用过或过期时，请重启电脑端知帐服务。');
     } catch (_) {
-      if (mounted) setState(() => error = '连接失败，请检查两端是否在同一 Wi-Fi、电脑服务和地址是否正确。');
+      error = '连接失败，请检查电脑地址、知帐服务和证书。';
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -122,10 +143,45 @@ class _PluginState extends State<_Plugin> {
       child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Text('我的账单', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          const Text('账单保存在手机。配对后，在账本的「分析与隐私」中开启 AI，即可向大肥鱼提问。'),
-          const SizedBox(height: 12),
+          if (_certificate.isNotEmpty) ...[
+            if (client == null) ...[
+              TextField(
+                controller: host,
+                enabled: !busy,
+                decoration: const InputDecoration(labelText: '电脑局域网 IP'),
+              ),
+              if (token == null)
+                TextField(
+                  controller: pin,
+                  enabled: !busy,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  keyboardType: TextInputType.number,
+                  maxLength: 8,
+                  decoration: const InputDecoration(labelText: '电脑端一次性配对码'),
+                ),
+              FilledButton(
+                onPressed: busy ? null : () => _connect(),
+                child: Text(
+                  busy
+                      ? '正在连接…'
+                      : token == null
+                      ? '授权这台手机'
+                      : '重新连接',
+                ),
+              ),
+            ] else ...[
+              Text('已连接 · ${client!.name}'),
+              Text(client!.recipient),
+            ],
+            if (error != null) Text(error!),
+            if (token != null)
+              TextButton(
+                onPressed: busy ? null : () => _connect(revoke: true),
+                child: const Text('撤销设备授权'),
+              ),
+            const Text('设备授权后可自动重连。发送账单须另行授权。'),
+            const Divider(height: 32),
+          ],
           FilledButton.icon(
             icon: const Icon(Icons.account_balance_wallet_outlined),
             onPressed: busy
@@ -133,64 +189,25 @@ class _PluginState extends State<_Plugin> {
                 : () => Navigator.push<void>(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => ZhizhangPage(analysisClient: client),
+                      builder: (_) => ZhizhangPage(
+                        analysisClient: _sampleOnly ? null : client,
+                      ),
                     ),
                   ),
             label: const Text('打开本地账本'),
           ),
-          const Divider(height: 42),
-          Text('和大肥鱼聊账单', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          const Text('配对后可打开上方的个人账本，也可以用下方的独立示例体验对话。'),
-          const SizedBox(height: 14),
-          if (_certificate.isNotEmpty && client == null) ...[
-            const Text('电脑运行「启动知帐手机端」，手机连同一 Wi-Fi，填入电脑显示的地址和配对码。'),
-            const SizedBox(height: 14),
-            TextField(
-              controller: host,
-              enabled: !busy,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: '电脑局域网 IP',
-                hintText: '192.168.1.10',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: pin,
-              enabled: !busy,
-              obscureText: true,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(8),
-              ],
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: '一次性配对码'),
-            ),
-            if (error != null)
-              Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: busy ? null : _connect,
-              child: Text(busy ? '正在连接…' : '连接知帐服务'),
-            ),
-          ],
-          OutlinedButton(
-            onPressed: busy ? null : _demo,
-            child: Text(client == null ? '离线体验示例' : '打开合成示例'),
+          TextButton(
+            onPressed: busy
+                ? null
+                : () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          ZhizhangPage.sampleFiles(analysisClient: client),
+                    ),
+                  ),
+            child: const Text('示例账本'),
           ),
-          if (client != null)
-            TextButton(
-              onPressed: () => setState(() => client = null),
-              child: const Text('断开并重新配对'),
-            ),
         ],
       ),
     ),

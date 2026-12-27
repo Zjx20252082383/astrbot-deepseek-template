@@ -159,7 +159,7 @@ void main() {
         }
         final answer = '第$turns轮。你可以从自己最看重的体验出发。';
         final result = await ask(question, {'reply': answer});
-        expect(result['source'], '大肥鱼 · AI 辅助');
+        expect(result['source'], '小满 · AI 辅助');
         expect(result['message'], answer);
         final data = api.sent.last;
         expect(data['context'], context);
@@ -495,7 +495,7 @@ void main() {
     expect(previews, 4);
     expect(api.sent.length, 4);
     expect(chat.records(a).last['sent']['body'], jsonEncode(api.sent.last));
-    expect(chat.remembered(chat.analyze(a.now.month, null, false)), true);
+    expect(chat.remembered(chat.analyze(a.now.month, null, false)), false);
     await request(SendChoice.remember, q: '水电、话费加起来是1340.00元吗？');
     await chat.run(
       a,
@@ -521,7 +521,7 @@ void main() {
       remember: true,
       scope: a,
     );
-    expect(chat.remembered(a), true);
+    expect(chat.remembered(a), false);
     api.recipient = '变更服务和保留政策';
     expect(chat.remembered(a), false);
     await request(SendChoice.remember);
@@ -558,6 +558,13 @@ void main() {
       remember: true,
       scope: a,
     );
+    await chat.run(
+      a,
+      question: first,
+      manual: true,
+      choose: (_, _) async => SendChoice.remember,
+    );
+    api.sent.clear();
     final old = a;
     await book.close();
     for (final suffix in ['', '.analysis']) {

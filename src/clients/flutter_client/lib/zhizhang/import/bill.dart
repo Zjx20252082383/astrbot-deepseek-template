@@ -42,6 +42,11 @@ class SourceRow {
   }
 }
 
+String accountId(String scope) {
+  final saved = RegExp(r'^saved:([a-f0-9]{64})$').firstMatch(scope);
+  return saved?.group(1) ?? sha256.convert(utf8.encode(scope)).toString();
+}
+
 class BillFile {
   BillFile._(
     this.platform,
@@ -219,7 +224,7 @@ class BillFile {
     }
     return BillFile._(
       platform,
-      sha256.convert(utf8.encode(scope)).toString(),
+      accountId(scope),
       sha256.convert(bytes).toString(),
       month,
       firstDay,

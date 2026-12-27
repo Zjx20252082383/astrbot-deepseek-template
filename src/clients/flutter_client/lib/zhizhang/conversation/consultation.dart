@@ -106,12 +106,12 @@ extension _Consultation on Conversation {
     data['context'] = _context(a, available);
     final body = jsonEncode(data);
     final who = consent.recipient;
-    final scope = _permissionScope;
+    final scope = _permissionScope(a);
     bool active() =>
         current() &&
         allowed &&
         who == consent.recipient &&
-        _permissionScope == scope;
+        _permissionScope(a) == scope;
     final approved = remembered(a)
         ? SendChoice.once
         : choose != null
@@ -155,7 +155,7 @@ extension _Consultation on Conversation {
     }
     return result(
       Answer(reply, [a.current.evidence(a.basis)], intent: 'reviewSpend'),
-      '大肥鱼 · AI 辅助',
+      '$name · AI 辅助',
       'dialogue',
       'ok',
     );

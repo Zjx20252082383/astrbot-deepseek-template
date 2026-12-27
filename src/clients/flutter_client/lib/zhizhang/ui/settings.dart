@@ -166,7 +166,7 @@ class _SettingsState extends State<_Settings> {
               ListTile(
                 title: Text('${item.key.merchant} · ${item.key.product}'),
                 subtitle: Text(
-                  '${_platform(item.key.platform)} · ${item.key.account} · ${_label(item.value)}',
+                  '${_platform(item.key.platform)} · 本地账号 · ${_label(item.value)}',
                 ),
                 onTap: () => edit(key: item.key),
                 trailing: IconButton(

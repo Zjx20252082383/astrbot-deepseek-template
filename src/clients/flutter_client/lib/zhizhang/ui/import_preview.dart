@@ -1,5 +1,11 @@
 part of 'zhizhang_page.dart';
 
+String _accountLabel(Iterable<String> known, String id) {
+  if (id == accountId('常用账号')) return '常用账号';
+  final index = known.toSet().toList().indexOf(id);
+  return index < 0 ? '本地账号' : '本地账号 ${index + 1}';
+}
+
 class _Account extends StatefulWidget {
   const _Account(this.current, this.known);
   final String current;
@@ -9,7 +15,12 @@ class _Account extends StatefulWidget {
 }
 
 class _AccountState extends State<_Account> {
-  late final name = TextEditingController(text: widget.current);
+  late final name = TextEditingController(
+    text: widget.current.startsWith('saved:') ? '' : widget.current,
+  );
+  late String? saved = widget.current.startsWith('saved:')
+      ? widget.current.substring(6)
+      : null;
   @override
   void dispose() {
     name.dispose();
@@ -29,23 +40,30 @@ class _AccountState extends State<_Account> {
           controller: name,
           maxLength: 32,
           decoration: const InputDecoration(labelText: '本地别名'),
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(() => saved = null),
         ),
         Wrap(
           spacing: 8,
           children: [
             for (final v in widget.known)
-              ActionChip(
-                label: Text(v),
-                onPressed: () => setState(() => name.text = v),
+              ChoiceChip(
+                label: Text(_accountLabel(widget.known, v)),
+                selected: saved == v,
+                onSelected: (active) => setState(() {
+                  name.clear();
+                  saved = active ? v : null;
+                }),
               ),
           ],
         ),
         const SizedBox(height: 18),
         FilledButton(
-          onPressed: name.text.trim().isEmpty
+          onPressed: saved == null && name.text.trim().isEmpty
               ? null
-              : () => Navigator.pop(context, name.text.trim()),
+              : () => Navigator.pop(
+                  context,
+                  saved == null ? name.text.trim() : 'saved:$saved',
+                ),
           child: const Text('选择单月文件'),
         ),
         const Text(
@@ -60,7 +78,8 @@ class _AccountState extends State<_Account> {
 String _kind(ChangeKind k) => ['新增', '重复', '状态或描述变化', '待匹配', '冲突'][k.index];
 
 class _Preview extends StatefulWidget {
-  const _Preview(this.p, this.rows, this.book);
+  const _Preview(this.p, this.rows, this.book, {required this.sampleFiles});
+  final bool sampleFiles;
   final ImportPreview p;
   final Map<String, SavedRow> rows;
   final BillRepository book;
@@ -126,7 +145,7 @@ class _PreviewState extends State<_Preview> {
                   '${_platform(f.platform)} · ${f.month == null ? "月份未知" : _month(f.month!)}',
                 ),
                 Text(
-                  '${f.account} · ${f.firstDay == null ? "覆盖未知" : "覆盖 ${f.firstDay}–${f.lastDay} 日"} · 有效 ${f.rows.length} 笔',
+                  '${widget.sampleFiles ? '示例账本' : _accountLabel(widget.book.batches.values.map((b) => b.account), f.account)} · ${f.firstDay == null ? "覆盖未知" : "覆盖 ${f.firstDay}–${f.lastDay} 日"} · 有效 ${f.rows.length} 笔',
                 ),
                 for (final d in Direction.values)
                   Text(

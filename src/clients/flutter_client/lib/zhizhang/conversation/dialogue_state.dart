@@ -235,7 +235,14 @@ extension _TurnConditions on Conversation {
   }
 
   Map<String, dynamic> _turnState(Analysis a, String text) {
-    final state = _state(a);
+    return _applyConditions(a, text, _state(a));
+  }
+
+  Map<String, dynamic> _applyConditions(
+    Analysis a,
+    String text,
+    Map<String, dynamic> state,
+  ) {
     final q = _normalize(text);
     if (RegExp('上月|上个月|去年|环比|比上').hasMatch(q)) return state;
     final keep = _list(state, 'keep');

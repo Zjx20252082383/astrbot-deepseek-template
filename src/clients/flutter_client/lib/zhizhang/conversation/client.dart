@@ -35,6 +35,7 @@ class ProtectedClient implements StreamingAnalysisClient {
     required this._credential,
     List<int>? trustedCertificate,
     this.phoneAddress,
+    this.name = "小满",
   }) {
     if (phoneAddress != null &&
         (trustedCertificate == null || endpoint.host != '127.0.0.1')) {
@@ -119,9 +120,45 @@ class ProtectedClient implements StreamingAnalysisClient {
     }
   }
 
+  static Future<Map<String, dynamic>> device(
+    InternetAddress address,
+    List<int> certificate,
+    String token, {
+    bool revoke = false,
+  }) async {
+    final trust = SecurityContext(withTrustedRoots: false)
+      ..setTrustedCertificatesBytes(certificate);
+    final client = _transport(trust, address);
+    try {
+      final action = revoke ? 'revoke' : 'status';
+      final req = await client.postUrl(
+        Uri.https('127.0.0.1:6192', '/api/zhizhang/$action'),
+      );
+      req
+        ..followRedirects = false
+        ..contentLength = 0;
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      final response = await req.close().timeout(const Duration(seconds: 8));
+      if (response.statusCode == 403) throw const FormatException('设备授权已失效');
+      if (response.statusCode != 200 ||
+          response.headers.value(HttpHeaders.cacheControlHeader) !=
+              'no-store') {
+        throw StateError('知帐服务暂不可用');
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 5))) {
+        if (bytes.length + chunk.length > 4096) throw StateError('设备信息异常');
+        bytes.addAll(chunk);
+      }
+      return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   final Uri endpoint, provider;
   SecurityContext? _trust;
-  final String model, retention;
+  final String model, retention, name;
   @override
   String get recipient =>
       '${endpoint.replace(host: phoneAddress?.address).origin}\n模型服务 · $provider\n模型 · $model\n数据保留 · $retention';

@@ -76,17 +76,21 @@ class AnalysisArchive {
 
   Map<String, dynamic> settings = {};
   List<Map<String, dynamic>> history = [];
+  // Plans survive clearing chat history, but share the ledger deletion watermark.
+  List<Map<String, dynamic>> plans = [];
   static String id() =>
       base64Url.encode(List.generate(16, (_) => Random.secure().nextInt(256)));
   void _load(Map<String, String> data) {
     final grant = jsonDecode(data['consult_permission'] ?? '{}');
     _permission = grant['book'] == _path ? grant['scope'] : null;
     settings = jsonDecode(data['settings'] ?? '{}');
-    history = [
+    final records = [
       for (final entry in data.entries)
         if (entry.key != 'settings' && entry.key != 'consult_permission')
           jsonDecode(entry.value) as Map<String, dynamic>,
     ]..sort((a, b) => (a['time'] as int).compareTo(b['time']));
+    plans = records.where((r) => r['type'] == 'saving_plan').toList();
+    history = records.where((r) => r['type'] != 'saving_plan').toList();
   }
 
   Future<void> sync(Map<String, int> removed) => _serial((db) async {
@@ -127,6 +131,8 @@ class AnalysisArchive {
   });
   Future<void> clear() => _serial((db) async {
     final data = {
+      for (final e in db.records.entries)
+        if (jsonDecode(e.value)['type'] == 'saving_plan') e.key: e.value,
       if (db.records.containsKey('consult_permission'))
         'consult_permission': db.records['consult_permission']!,
       if (db.records.containsKey('settings'))
@@ -143,6 +149,7 @@ class AnalysisArchive {
     if (_tail != null) await _tail;
     await _db?.close();
     history.clear();
+    plans.clear();
     settings.clear();
   }
 }

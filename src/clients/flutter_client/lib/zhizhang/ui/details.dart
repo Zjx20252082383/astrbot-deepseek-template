@@ -186,7 +186,7 @@ class _DetailsState extends State<_Details> {
                     expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        '${batch.account} · 来源第 ${s.line} 行 · ${s.rawStatus}\n${s.description}',
+                        '本地账号 · 来源第 ${s.line} 行 · ${s.rawStatus}\n${s.description}',
                       ),
                       if (s.reference != null) Text('交易号 ${s.reference}'),
                       if (row.note.isNotEmpty) Text('备注 · ${row.note}'),

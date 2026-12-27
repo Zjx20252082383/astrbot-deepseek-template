@@ -210,7 +210,7 @@ extension _Overview on _PageState {
               ],
             ),
           ),
-          if (!widget.demo && r.entries.any(automatic))
+          if ((!widget.demo || sampleFiles) && r.entries.any(automatic))
             Wrap(
               spacing: 8,
               children: [
