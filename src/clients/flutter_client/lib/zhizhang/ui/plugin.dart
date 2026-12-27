@@ -54,8 +54,9 @@ class _PluginState extends State<_Plugin> {
   void initState() {
     super.initState();
     host.text = ledgerHost(widget.base)?.address ?? '';
-    if (defaultTargetPlatform == TargetPlatform.android)
+    if (defaultTargetPlatform == TargetPlatform.android) {
       unawaited(_privacy.invokeMethod<void>("protect", true));
+    }
     if (_certificate.isNotEmpty) _connect(restore: true);
   }
 
@@ -138,7 +139,9 @@ class _PluginState extends State<_Plugin> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('识海 · 知帐')),
+    appBar: AppBar(
+      title: const Text(_sampleOnly ? '识海 · 知帐 V0.1.1' : '识海 · 知帐'),
+    ),
     body: SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(20),

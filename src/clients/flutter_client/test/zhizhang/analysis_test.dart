@@ -363,6 +363,31 @@ void main() {
     const skipDelivery = '外卖这方面我暂时不想调整了，你看看我其他方面的消费，有没有什么可以节省的地方？';
     const followUp = '那你觉得我还有哪些开支可以调整？';
 
+    test('旧版异常回复仅隐藏内部标记，保留原记录和有效对话', () async {
+      await demo();
+      chat = Conversation(book, service, syntheticDemo: true);
+      await enable();
+      const marker =
+          '<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="simulate_spending">内部参数</｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>';
+      const prose = '我想知道 DSML、tool_calls 和 2 < 3 是什么意思？';
+      await chat.run(a, question: prose, manual: true, preview: approve);
+      final saved = chat.records(a).last;
+      saved['message'] = '前文$marker后文';
+      expect(visibleReply(saved['message']), '前文后文');
+      expect(visibleReply(marker), isEmpty);
+      expect(visibleReply(prose), prose);
+      expect(visibleReply('看一下<||DSML||invoke name="x">参数'), '看一下');
+      await chat.run(a, question: '可以继续吗？', manual: true, preview: approve);
+      final pair = service.sent.last['context'].single;
+      expect(pair['question'], prose);
+      expect(pair['reply'], '前文后文');
+      expect(saved['message'], contains('内部参数'));
+      service.replacement = {'reply': marker};
+      await chat.run(a, question: '再看看', manual: true, preview: approve);
+      expect(chat.records(a).last['message'], isNot(contains('DSML')));
+      expect(chat.records(a).last['diagnostic']['stage'], 'error');
+    });
+
     test('拒绝购物后可以继续咨询，简短回应交给模型结合前文理解，不自动确认报价', () async {
       await demo();
       chat = Conversation(book, service, syntheticDemo: true);
@@ -665,12 +690,14 @@ void main() {
       await tap(find.text('确认发送'));
       expect(service.sent, hasLength(1));
       expect(chat.remembered(a), true);
-      service.replacement = {'reply': '## 建议\n\n- 我不劝你戒奶茶，总支出约**1340.00元**。'};
+      service.replacement = {
+        'reply': '## 建议\n---\n- 我不劝你戒奶茶，总支出约**1340.00元**。\n> `仅供参考`',
+      };
       await t.enterText(find.byType(TextField), '那还有别的办法吗？');
       await tap(find.byTooltip('发送问题'));
       expect(service.sent, hasLength(2));
       expect(service.sent.last['context'].single['question'], followUp);
-      expect(find.text('建议\n• 我不劝你戒奶茶，总支出约1340.00元。'), findsOneWidget);
+      expect(find.text('建议\n• 我不劝你戒奶茶，总支出约1340.00元。\n│ 仅供参考'), findsOneWidget);
       expect(chat.records(a).last['message'], service.replacement!['reply']);
       service.replacement = null;
       expect(find.text('确认本次问题与汇总'), findsNothing);
@@ -679,6 +706,8 @@ void main() {
       expect(find.text('默认允许，不再询问'), findsOneWidget);
       await tap(find.text('AI 对话授权方式'));
       expect(find.text('每次发送前询问'), findsOneWidget);
+      expect(find.textContaining('在提问时的确认窗口'), findsOneWidget);
+      expect(find.widgetWithText(SwitchListTile, 'AI 对话授权方式'), findsNothing);
       await t.scrollUntilVisible(
         find.text('保存设置'),
         300,
@@ -735,6 +764,185 @@ void main() {
       expect(chat.records(full).last['message'], contains('108.00元'));
       await chat.run(full, question: '食堂每餐14元，最多换5次');
       expect(chat.records(full).last['message'], contains('还差 50.00元'));
+    });
+
+    test('预测基准与主动节省分开，复合追问不改变原问和原账', () async {
+      await demo();
+      await enable();
+      for (final q in [
+        '那笔420元购物是给妈妈的生日礼物，下月不会再买。其他照旧，我还想真正省100元。',
+        '奶茶减半，外卖最多换6顿食堂，其他不动。这样够吗？',
+      ]) {
+        await chat.run(a, question: q, manual: true, preview: approve);
+        expect(service.sent.last['question'], q);
+      }
+      final plans = chat.formalPlans(a);
+      final caps = {
+        for (final o in plans.data.options.where(plans.selectedByDefault))
+          o: o.swap ? o.maxMeals : o.available,
+      };
+      expect(plans.data.goal, 10000);
+      expect(plans.data.limit, 6);
+      expect(caps.keys.map((o) => o.label).join(), contains('奶茶'));
+      final draft = await plans.generate(10000, caps);
+      expect(draft.baseline, 102000);
+      expect(draft.saved, 10200);
+      expect(draft.summary, contains('918.00元'));
+      expect(a.current.amount, 144000);
+      expect(plans.adopted, isNull);
+      expect(service.sent, hasLength(2));
+    });
+
+    test('讨论购物能否调整不能视为授权', () async {
+      await demo();
+      await enable();
+      await chat.run(a, question: '购物可以调整吗？', manual: true, preview: approve);
+      expect(chat.formalPlans(a).shoppingApproved, isFalse);
+    });
+
+    test('多轮改口、歧义、固定减半与金额上限互不覆盖，载入不替换旧方案', () async {
+      await demo();
+      await enable();
+      final original = chat.formalPlans(a);
+      final swap = original.data.options.firstWhere((o) => o.swap);
+      final old = await original.generate(10000, {swap: 10});
+      await original.adopt(old);
+      Future<void> say(String text) =>
+          chat.run(a, question: text, manual: true, preview: approve);
+      await say('目标省300元，奶茶不动，购物可以调整。');
+      await say('那笔420元购物是给妈妈的生日礼物。');
+      await say('她会怎么想呢？');
+      await say('那你先把这笔生日礼物排除掉，假设其他消费习惯不变，我还想在这个基础上每个月真正省100元，该怎么办？');
+      expect(chat.formalPlans(a).excluded, hasLength(1));
+      expect(chat.formalPlans(a).protected, isNot(contains('购物消费')));
+      await say('4杯减到1杯也叫减半吗？');
+      await say('这次讲详细一点，最少换几顿？');
+      await say('好，那就按这个来，生日礼物排除在外，奶茶减半，外卖最多换6次。');
+      final p = chat.formalPlans(a);
+      expect(p.data.goal, 10000);
+      expect(p.protected, isNot(contains('奶茶')));
+      final caps = {
+        for (final o in p.data.options.where(p.selectedByDefault))
+          o: p.defaultCap(o),
+      };
+      expect(caps, hasLength(2));
+      expect(caps.values, unorderedEquals([6, 3000]));
+      final fixed = await p.generate(10000, caps);
+      expect(fixed.saved, 10200);
+      expect(
+        fixed.projected.values,
+        unorderedEquals([33600, 19200, 3000, 6000, 30000]),
+      );
+      expect(
+        fixed.projected.entries
+            .singleWhere((e) => e.key.contains('日常生活'))
+            .value,
+        30000,
+      );
+      expect(fixed.baseline, 102000);
+      expect(fixed.lines.join(), contains('4 笔减至 2 笔'));
+      expect((await p.generate(10000, caps)).id, fixed.id);
+      final capped = await p.generate(10000, caps, halve: {});
+      expect(capped.saved, 10000);
+      expect(capped.id, isNot(fixed.id));
+      final normal = await p.generate(10000, caps, halve: {}, omit: {});
+      expect(normal.summary, contains('1340.00元'));
+      expect(
+        (await p.generate(10200, caps, halve: {}, omit: {})).summary,
+        contains('1338.00元'),
+      );
+      final short = await p.generate(15000, caps);
+      expect(short.summary, contains('48.00元'));
+      await expectLater(p.adopt(short), throwsStateError);
+      await expectLater(
+        p.generate(10000, caps, alternative: true),
+        throwsStateError,
+      );
+      expect(p.adopted?.id, old.id);
+      await say('奶茶不减半了，奶茶最多省20元，购物还是算回来。');
+      final changed = chat.formalPlans(a);
+      expect(changed.halves, isEmpty);
+      expect(changed.excluded, isEmpty);
+      expect(changed.data.goal, 10000);
+      expect(
+        changed.defaultCap(
+          changed.data.options.firstWhere((o) => o.label.contains('奶茶')),
+        ),
+        2000,
+      );
+      await chat.startNew(a);
+      final fresh = chat.formalPlans(a);
+      expect(fresh.excluded, isEmpty);
+      expect(fresh.halves, isEmpty);
+      expect(fresh.restore(fixed), isNotNull);
+      expect(fresh.adopted?.id, old.id);
+      await say('我想省100元，奶茶最多省20元，外卖最多换5次。');
+      expect(chat.formalPlans(a).data.goal, 10000);
+      expect(chat.formalPlans(a).data.limit, 5);
+      await say('先排除那笔60元，再看能省多少');
+      expect(chat.formalPlans(a).excluded, isEmpty);
+      expect(chat.formalPlans(a).uncertain, isTrue);
+      await say('那笔300元日常生活费用下月不会再发生，食堂减半。');
+      expect(chat.formalPlans(a).excluded.single, contains('日常生活'));
+      expect(chat.formalPlans(a).halves.single, contains('食堂'));
+    });
+
+    test('明细、普通咨询取消及撤销后本地核算不产生请求', () async {
+      await demo();
+      await enable();
+      var previews = 0;
+      await chat.run(
+        a,
+        question: '奶茶多少',
+        details: true,
+        preview: (_, body) async {
+          previews++;
+          final data = jsonDecode(body);
+          expect(data['rows'], hasLength(4));
+          expect(data['metrics'].first['amount'], 6000);
+          expect(
+            data['rows'].first.keys,
+            unorderedEquals(['category', 'period', 'band']),
+          );
+          return false;
+        },
+      );
+      await chat.run(
+        a,
+        question: '帮我看看开支',
+        manual: true,
+        preview: (_, body) async {
+          previews++;
+          expect(jsonDecode(body)['context'], isEmpty);
+          return false;
+        },
+      );
+      expect(previews, 2);
+      await chat.configure(Consent());
+      await chat.run(a, question: '外卖多少');
+      expect(
+        chat.records(a).last['message'],
+        allOf(contains('20 笔'), contains('480.00元')),
+      );
+      expect(service.sent, isEmpty);
+    });
+
+    test('实际总消费并列大类按笔数解释，深报保留维度', () async {
+      await demo();
+      await enable();
+      final full = chat.analyze(nov, null, false);
+      expect(full.summary, contains('并列最高'));
+      await chat.run(full, type: PurposeOfRequest.brief, preview: approve);
+      expect(
+        chat.records(full).last['message'],
+        allOf(contains('35 笔'), contains('2 笔'), contains('720.00元')),
+      );
+      await chat.run(a, type: PurposeOfRequest.deep, preview: approve);
+      final message = chat.records(a).last['message'] as String;
+      expect('消费结构'.allMatches(message), hasLength(1));
+      for (final d in Dimension.values) {
+        expect(message, contains(d.label));
+      }
     });
 
     test('正式方案跟随改口后的目标，不把餐价或购物预算当作新目标', () async {
@@ -943,11 +1151,78 @@ void main() {
       await t.pumpAndSettle();
       await tap('确认合并');
       expect(book.rows.length, 42);
+      for (final bytes in files) {
+        selected = bytes;
+        await t.tap(find.byTooltip('导入账单'));
+        await t.pumpAndSettle();
+        await tap('确认合并');
+        expect(book.rows, hasLength(42));
+        expect(find.textContaining('未重复记账'), findsOneWidget);
+      }
       expect(find.text('按示例核对分类与 AA'), findsNothing);
       expect(book.links, isEmpty);
       expect(book.report(nov).ready, isFalse);
       expect(find.text('示例账本 · 合成数据'), findsOneWidget);
       expect(service.sent, isEmpty);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpAndSettle();
+    });
+
+    testWidgets('小屏两句对话进入方案，核对基准、次数与试算结果并载入', (t) async {
+      await t.runAsync(() async {
+        await demo();
+        await enable();
+        for (final q in [
+          '那笔 420 元购物是给妈妈的生日礼物，下月不会再买。其他照旧，我还想真正省 100 元。',
+          '奶茶减半，外卖最多换 6 顿食堂，其他不动。这样够吗？',
+        ]) {
+          await chat.run(a, question: q, manual: true, preview: approve);
+        }
+      });
+      const channel = MethodChannel('shihai/zhizhang');
+      final messenger = t.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await t.binding.setSurfaceSize(const Size(360, 740));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(
+        MaterialApp(
+          home: ZhizhangPage(
+            open: () async => book,
+            demo: true,
+            analysisClient: service,
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      Future<void> tap(String label) async {
+        final f = find.text(label).last;
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      await tap('生成省钱方案');
+      expect(find.text('100.00'), findsOneWidget);
+      expect(find.text('6'), findsOneWidget);
+      expect(find.text('其他支出保持不变。'), findsOneWidget);
+      expect(find.text('已保留 其他'), findsNothing);
+      expect(find.text('预测基准 1020.00元'), findsOneWidget);
+      expect(find.text('目标支出 920.00元'), findsOneWidget);
+      expect(find.textContaining('420.00元 · 不计入节省'), findsOneWidget);
+      expect(find.textContaining('固定减半 · 4 → 2 笔'), findsNWidgets(2));
+      await tap('按下面的选择试算');
+      expect(find.textContaining('下月日常消费约 918.00元'), findsOneWidget);
+      await tap('核对下月预计支出');
+      expect(find.text('300.00元'), findsOneWidget);
+      expect(find.text('918.00元'), findsOneWidget);
+      await tap('历史方案');
+      await tap('目标 100.00元 · 第 1 套');
+      await tap('载入这套方案');
+      expect(find.textContaining('下月日常消费约 918.00元'), findsOneWidget);
+      expect(chat.formalPlans(a).adopted, isNull);
+      expect(service.sent, hasLength(2));
       await t.pumpWidget(const SizedBox());
       await t.pumpAndSettle();
     });
@@ -1479,6 +1754,8 @@ void main() {
       await tap(find.byTooltip('分析与隐私'));
       await tap(find.text('AI 汇总分析'));
       expect(find.text('每次发送前询问'), findsOneWidget);
+      expect(find.textContaining('在提问时的确认窗口'), findsOneWidget);
+      expect(find.widgetWithText(SwitchListTile, 'AI 对话授权方式'), findsNothing);
       await t.scrollUntilVisible(
         find.text('保存设置'),
         300,
@@ -1508,6 +1785,47 @@ void main() {
       await t.enterText(find.byType(TextField), '外卖多少？');
       await tap(find.byTooltip('发送问题'));
       expect(service.sent, hasLength(2));
+    });
+
+    testWidgets('同版本短评失败后仅手动重试，取消预览不重发', (t) async {
+      await enable();
+      service.timeout = true;
+      await chat.run(a, type: PurposeOfRequest.brief, preview: approve);
+      service.timeout = false;
+      expect(service.sent, hasLength(1));
+      await t.binding.setSurfaceSize(const Size(390, 880));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(
+        MaterialApp(
+          home: ZhizhangPage(open: () async => book, analysisClient: service),
+        ),
+      );
+      await t.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f.first);
+        await t.pumpAndSettle();
+        await t.tap(f.first);
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('智能分析'));
+      await tap(find.text('合并'));
+      await tap(find.text('微信').last);
+      final retry = find.text('重新生成短评');
+      await t.scrollUntilVisible(
+        retry,
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tap(retry);
+      expect(find.text('用于生成本月消费短评。'), findsOneWidget);
+      await tap(find.text('取消'));
+      expect(service.sent, hasLength(1));
+      await tap(retry);
+      await tap(find.text('确认发送'));
+      expect(service.sent, hasLength(2));
+      expect(retry, findsNothing);
+      expect(chat.records(a).last['source'], contains('AI 辅助'));
     });
 
     testWidgets('T09/T18 单次预览真实字段与拒绝、撤权', (t) async {

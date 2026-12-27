@@ -35,6 +35,20 @@ class Replay implements AnalysisClient {
   }
 }
 
+class FragmentReplay extends Replay implements StreamingAnalysisClient {
+  @override
+  Future<Map<String, dynamic>> sendWhileCurrent(
+    String body,
+    bool Function() active, {
+    void Function(String)? onDelta,
+  }) async {
+    for (final ch in (reply as String).split('')) {
+      if (active()) onDelta?.call(ch);
+    }
+    return send(body);
+  }
+}
+
 class InterruptedReplay extends Replay implements StreamingAnalysisClient {
   @override
   Future<Map<String, dynamic>> sendWhileCurrent(
@@ -114,6 +128,26 @@ void main() {
     expect(record['question'], q);
     return record;
   }
+
+  test('旧服务的分片工具标记不闪现、不入回复，普通比较符和前后文保留', () async {
+    api = FragmentReplay();
+    chat = Conversation(book, api, syntheticDemo: true);
+    a = chat.analyze(DateTime.utc(2026, 11), null, true);
+    api.reply = '3 < 5。<｜｜DSML｜｜tool_calls>参数</｜｜DSML｜｜tool_calls>继续。';
+    final shown = <String>[];
+    await chat.run(
+      a,
+      manual: true,
+      question: first,
+      preview: (_, _) async => true,
+      onProgress: () => shown.add(chat.partialReply),
+    );
+    expect(shown.last, '3 < 5。');
+    expect(shown.every((s) => '3 < 5。'.startsWith(s)), isTrue);
+    expect(chat.records(a).last['message'], '3 < 5。继续。');
+    await ask(second, '当然。');
+    expect(api.sent.last['context'].single['reply'], '3 < 5。继续。');
+  });
 
   test('流式回答中断或撤销后丢弃半句，重试不带残缺历史', () async {
     api = InterruptedReplay();

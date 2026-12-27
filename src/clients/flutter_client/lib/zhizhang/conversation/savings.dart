@@ -17,6 +17,13 @@ class SavingOption {
   final int available, perMeal, maxMeals, canteenPrice;
   final bool quoted;
   bool get swap => perMeal > 0;
+  bool get canHalve =>
+      !swap &&
+      group.count > 0 &&
+      group.count.isEven &&
+      available == group.amount &&
+      available > 1;
+  int get halfAmount => ratio(group.amount, 2);
   bool get suggested =>
       swap ||
       group.rows.first.decision.category == Category.entertainment ||
@@ -59,7 +66,8 @@ class SavingOption {
 }
 
 class SavingPlan {
-  SavingPlan(this.baseline, this.goal, this.lines, this.saved);
+  SavingPlan(this.baseline, this.goal, this.lines, this.saved, this.projected);
+  final Map<String, int> projected;
   final int baseline, goal, saved;
   final List<({SavingOption option, String text})> lines;
   String get summary {
@@ -76,13 +84,48 @@ class Savings {
   final Set<String> keep;
   final int? limit, goal;
 
-  SavingPlan generate(int target, Map<SavingOption, int> limits) {
+  SavingPlan generate(
+    int target,
+    Map<SavingOption, int> limits, {
+    Set<String> halves = const {},
+    Set<String> excluded = const {},
+  }) {
     if (target <= 0) throw ArgumentError('请输入大于零的目标');
     final lines = <({SavingOption option, String text})>[];
     var saved = 0;
+    final projected = daily.items.map(
+      (label, group) => MapEntry(label, group.amount),
+    );
+    var baseline = daily.current.amount;
+    for (final label in excluded) {
+      final group = daily.items[label];
+      if (group == null ||
+          limits.keys.any((o) => o.group.rows.any((e) => itemOf(e) == label))) {
+        throw ArgumentError('排除项不能重复参与节省');
+      }
+      baseline -= group.amount;
+      projected.remove(label);
+    }
+    // A fixed frequency is a commitment, not a monetary ceiling.
+    for (final label in halves) {
+      final o = limits.keys.singleWhere((o) => o.label == label);
+      if (!o.canHalve || limits[o]! < o.halfAmount) {
+        throw ArgumentError('请核对减半条件');
+      }
+      saved += o.halfAmount;
+      projected[label] = projected[label]! - o.halfAmount;
+      lines.add((
+        option: o,
+        text:
+            '${o.label}按原均价估算，${o.group.count} 笔减至 ${o.group.count ~/ 2} 笔，'
+            '预计少花 ${yuan(o.halfAmount)}，还需 ${yuan(o.group.amount - o.halfAmount)}。',
+      ));
+    }
     // The meal replacement has a measured unit price. Allocate any remaining
     // gap proportionally across the user's selected spending caps.
-    final selected = options.where((o) => (limits[o] ?? 0) > 0).toList();
+    final selected = options
+        .where((o) => !halves.contains(o.label) && (limits[o] ?? 0) > 0)
+        .toList();
     var pool = selected
         .where((o) => !o.swap)
         .fold<int>(0, (n, o) => n + limits[o]!.clamp(0, o.available));
@@ -90,11 +133,22 @@ class Savings {
       final gap = target - saved;
       if (gap <= 0) break;
       if (o.swap) {
-        final count = ((gap + o.perMeal - 1) ~/ o.perMeal).clamp(
-          0,
-          limits[o]!.clamp(0, o.maxMeals),
-        );
-        final amount = count * o.perMeal;
+        final n = BigInt.from(o.group.count);
+        final spread =
+            BigInt.from(o.group.amount) - BigInt.from(o.canteenPrice) * n;
+        final needed = (BigInt.from(gap) * n + spread - BigInt.one) ~/ spread;
+        final count = needed.toInt().clamp(0, limits[o]!.clamp(0, o.maxMeals));
+        // Round the total once to avoid a negative balance when replacing
+        // all meals whose exact mean contains a fraction of a cent.
+        final from = itemOf(o.group.rows.first);
+        final to = '${Category.food.label} · 食堂';
+        final cost = count * o.canteenPrice;
+        final removed =
+            ((BigInt.from(o.group.amount) * BigInt.from(count) + (n >> 1)) ~/ n)
+                .toInt();
+        final amount = removed - cost;
+        projected[from] = projected[from]! - removed;
+        projected[to] = (projected[to] ?? 0) + cost;
         saved += amount;
         lines.add((
           option: o,
@@ -112,6 +166,7 @@ class Savings {
         pool -= cap;
         if (amount == 0) continue;
         final total = o.group.amount;
+        projected[o.label] = projected[o.label]! - amount;
         saved += amount;
         lines.add((
           option: o,
@@ -121,7 +176,11 @@ class Savings {
         ));
       }
     }
-    return SavingPlan(daily.current.amount, target, lines, saved);
+    if (projected.values.any((v) => v < 0) ||
+        projected.values.fold<int>(0, (n, v) => n + v) != baseline - saved) {
+      throw StateError('支出分项与预计总额不符，请重新核对');
+    }
+    return SavingPlan(baseline, target, lines, saved, projected);
   }
 }
 

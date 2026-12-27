@@ -7,6 +7,56 @@ typedef ConsultPreview = Future<SendChoice> Function(
   String body,
 );
 
+// Older services could put internal tool envelopes in the reply. Keep the
+// encrypted record intact. Only show and resend the surrounding prose.
+final _toolStart = RegExp(
+  r'<\s*/?\s*(?:[|｜∣︱]\s*){1,2}DSML',
+  caseSensitive: false,
+);
+final _toolEnd = RegExp(
+  r'</\s*(?:[|｜∣︱]\s*){1,2}DSML(?:\s*[|｜∣︱]){1,2}\s*tool_calls\s*>',
+  caseSensitive: false,
+);
+
+final _possibleToolStart = RegExp(
+  r'<\s*/?\s*(?:[|｜∣︱]\s*){0,2}(?:D|DS|DSM)?$',
+  caseSensitive: false,
+);
+
+// An older server may split a marker over multiple deltas. Stop the live
+// preview at the marker and render all valid prose from the final frame.
+void Function(String) _previewProse(void Function(String) emit) {
+  var tail = '';
+  var paused = false;
+  return (part) {
+    if (paused) return;
+    final text = tail + part;
+    final marker = text.indexOf(_toolStart);
+    paused = marker >= 0;
+    final end = paused
+        ? marker
+        : _possibleToolStart.firstMatch(text)?.start ?? text.length;
+    tail = paused ? '' : text.substring(end);
+    if (end > 0) emit(text.substring(0, end));
+  };
+}
+
+String visibleReply(String raw) {
+  var start = raw.indexOf(_toolStart);
+  if (start < 0) return raw;
+  final text = StringBuffer();
+  var offset = 0;
+  while (start >= 0) {
+    text.write(raw.substring(offset, start));
+    final end = _toolEnd.allMatches(raw, start).firstOrNull;
+    if (end == null) return text.toString();
+    offset = end.end;
+    start = raw.indexOf(_toolStart, offset);
+  }
+  text.write(raw.substring(offset));
+  return text.toString();
+}
+
 extension _Consultation on Conversation {
   // Only previously approved exchanges from this chat and recipient.
   List<Map<String, String>> _context(Analysis a, int availableBytes) {
@@ -28,7 +78,8 @@ extension _Consultation on Conversation {
         continue;
       }
       final question = (record['question'] as String).trim();
-      final reply = record['message'] as String;
+      final reply = visibleReply(record['message'] as String);
+      if (reply.trim().isEmpty) continue;
       final pair = {'question': question, 'reply': reply};
       availableBytes -= utf8.encode(jsonEncode(pair)).length + 1;
       if (availableBytes < 0) break;
@@ -136,7 +187,7 @@ extension _Consultation on Conversation {
     final Map<String, dynamic> response;
     try {
       sent = body;
-      response = await _send(body, active, onDelta: onDelta);
+      response = await _send(body, active, onDelta: _previewProse(onDelta));
     } on AnalysisFailure catch (error) {
       return failure(error.name, error.label);
     } on TimeoutException {
@@ -149,8 +200,9 @@ extension _Consultation on Conversation {
         response['request_id'] != id) {
       return failure('protocol', '服务返回的回答与本次提问不匹配。');
     }
-    final reply = response['reply'];
-    if (reply is! String || reply.trim().isEmpty) {
+    final raw = response['reply'];
+    final reply = raw is String ? visibleReply(raw) : '';
+    if (reply.trim().isEmpty) {
       return failure('structure', '服务没有返回回答，请重试。');
     }
     return result(

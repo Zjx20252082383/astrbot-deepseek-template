@@ -11,6 +11,8 @@ class _SavingsPageState extends State<_SavingsPage> {
   FormalPlans get plans => widget.plans;
   Savings get data => plans.data;
   final caps = <SavingOption, int>{};
+  late final omitted = Set.of(plans.excluded);
+  late final fixed = Set.of(plans.halves);
   final invalid = <SavingOption>{};
   final scroll = ScrollController();
   late int goal;
@@ -24,7 +26,7 @@ class _SavingsPageState extends State<_SavingsPage> {
     super.initState();
     goal = data.goal ?? 0;
     for (final o in data.options.where(plans.selectedByDefault)) {
-      caps[o] = o.swap ? o.maxMeals : o.available;
+      caps[o] = plans.defaultCap(o);
     }
   }
 
@@ -76,6 +78,8 @@ class _SavingsPageState extends State<_SavingsPage> {
       context,
       '确认采纳这套方案？',
       '${_month(plans.targetMonth)} · ${_platform(data.daily.platform)}\n'
+          '预测基准 ${yuan(draft.baseline)}。'
+          '${draft.excluded.isEmpty ? "" : "仅本次排除 ${draft.excluded.join("、")}。"}'
           '目标少花 ${yuan(draft.goal)}。\n${draft.summary}\n'
           '${draft.lines.join("\n")}\n'
           '${plans.adopted == null ? "" : "将替换同月同范围的已采纳方案，旧方案仍可回看。"}仅在本机保存。',
@@ -109,13 +113,24 @@ class _SavingsPageState extends State<_SavingsPage> {
               title: Text(
                 '${d.id == adopted?.id ? "已采纳 · " : ""}目标 ${yuan(d.goal)} · 第 ${d.number} 套',
               ),
-              subtitle: Text(d.summary),
+              subtitle: Text(
+                [
+                  d.summary,
+                  if (d.excluded.isNotEmpty) '排除 ${d.excluded.join("、")}',
+                  for (final e in d.caps.entries)
+                    d.halves.contains(e.key)
+                        ? '${e.key}减半'
+                        : '${e.key}最多 ${e.key == "外卖换食堂" ? "${e.value} 次" : yuan(e.value)}',
+                ].join(' · '),
+              ),
               expandedCrossAxisAlignment: CrossAxisAlignment.start,
               childrenPadding: const EdgeInsets.all(12),
               children: [
-                Text('原日常消费 ${yuan(d.baseline)}'),
+                Text('预测基准 ${yuan(d.baseline)}'),
                 if (d.keep.isNotEmpty) Text('保留 ${d.keep.join("、")}'),
-                for (final entry in d.caps.entries)
+                for (final entry in d.caps.entries.where(
+                  (e) => !d.halves.contains(e.key),
+                ))
                   Text(
                     '${entry.key}上限 ${entry.key == "外卖换食堂" ? "${entry.value} 次" : yuan(entry.value)}',
                   ),
@@ -143,6 +158,12 @@ class _SavingsPageState extends State<_SavingsPage> {
         ..clear()
         ..addAll(limits);
       invalid.clear();
+      omitted
+        ..clear()
+        ..addAll(draft.excluded);
+      fixed
+        ..clear()
+        ..addAll(draft.halves);
       goal = draft.goal;
       plan = draft;
       notice = null;
@@ -189,6 +210,31 @@ class _SavingsPageState extends State<_SavingsPage> {
                     child: Text('查看${ref.label} · ${ref.ids.length} 笔'),
                   ),
             ],
+            if (draft.projected.isNotEmpty)
+              ExpansionTile(
+                key: ValueKey(draft.id),
+                tilePadding: EdgeInsets.zero,
+                title: const Text('核对下月预计支出'),
+                children: [
+                  for (final entry in draft.projected.entries)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(entry.key)),
+                          Text(yuan(entry.value)),
+                        ],
+                      ),
+                    ),
+                  const Divider(),
+                  Row(
+                    children: [
+                      const Expanded(child: Text('合计')),
+                      Text(yuan(draft.baseline - draft.saved)),
+                    ],
+                  ),
+                ],
+              ),
             const Text('按本月同等消费规模估算，未计入一次性支出。'),
             if (!data.daily.now.ready)
               const Text('账单尚未核对完整，暂算结果不能采纳。')
@@ -214,12 +260,80 @@ class _SavingsPageState extends State<_SavingsPage> {
                 if (!short)
                   OutlinedButton(
                     onPressed: () => _save(
-                      () => plans.generate(goal, caps, alternative: true),
+                      () => plans.generate(
+                        goal,
+                        caps,
+                        alternative: true,
+                        omit: omitted,
+                        halve: fixed,
+                      ),
                     ),
                     child: const Text('换一套'),
                   ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _basis() {
+    final baseline = plans.baseline(omitted);
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 10),
+      color: const Color(0xffedf6f5),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '预测基准 ${yuan(baseline)}',
+              style: const TextStyle(
+                fontSize: 17,
+                color: _ink,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            for (final k in omitted)
+              Text('排除 $k ${yuan(data.daily.items[k]!.amount)} · 不计入节省'),
+            if (goal > 0 && baseline >= goal)
+              Text('目标支出 ${yuan(baseline - goal)}'),
+            for (final k in fixed)
+              Text(
+                '$k固定减半 · ${data.daily.items[k]!.count} → ${data.daily.items[k]!.count ~/ 2} 笔',
+              ),
+            if (plans.uncertain)
+              const Text(
+                '部分条件无法唯一对应，请核对排除项和调整方式。',
+                style: TextStyle(color: Color(0xff95481b)),
+              ),
+            if (plans.excludable.isNotEmpty)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('调整下月不再发生的支出'),
+                subtitle: const Text('按整项排除，仅用于预测，不改账本。'),
+                children: [
+                  for (final k in plans.excludable)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('$k · ${yuan(data.daily.items[k]!.amount)}'),
+                      value: omitted.contains(k),
+                      onChanged: (v) => setState(() {
+                        _edited();
+                        if (v == true) {
+                          omitted.add(k);
+                          fixed.remove(k);
+                          caps.removeWhere((o, _) => o.label == k);
+                          invalid.removeWhere((o) => o.label == k);
+                        } else {
+                          omitted.remove(k);
+                        }
+                      }),
+                    ),
+                ],
+              ),
           ],
         ),
       ),
@@ -247,10 +361,28 @@ class _SavingsPageState extends State<_SavingsPage> {
               caps[o] = maximum;
             } else {
               caps.remove(o);
+              fixed.remove(o.label);
             }
           }),
         ),
-        if (selected)
+        if (selected && o.canHalve)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('固定减半 · ${o.group.count} → ${o.group.count ~/ 2} 笔'),
+            subtitle: Text('按原均价预计省 ${yuan(o.halfAmount)}'),
+            value: fixed.contains(o.label),
+            onChanged: (value) => setState(() {
+              _edited();
+              invalid.remove(o);
+              if (value) {
+                fixed.add(o.label);
+                caps[o] = o.halfAmount;
+              } else {
+                fixed.remove(o.label);
+              }
+            }),
+          ),
+        if (selected && !fixed.contains(o.label))
           TextFormField(
             key: ValueKey((revision, o)),
             initialValue: o.swap ? '${caps[o]}' : _decimal(caps[o]!),
@@ -332,8 +464,8 @@ class _SavingsPageState extends State<_SavingsPage> {
                       '已参考本次对话，请核对目标和下方勾选项。',
                       style: TextStyle(color: _sea),
                     ),
-                  if (plans.protected.isNotEmpty)
-                    Text('已保留 ${plans.protected.join("、")}'),
+                  if (plans.protectedNote.isNotEmpty) Text(plans.protectedNote),
+                  _basis(),
                   if (data.limit != null) Text('对话中的换餐上限：${data.limit} 次'),
                   const SizedBox(height: 16),
                   TextFormField(
@@ -364,7 +496,14 @@ class _SavingsPageState extends State<_SavingsPage> {
                             invalid.isEmpty &&
                             !busy &&
                             plans.current
-                        ? () => _save(() => plans.generate(goal, caps))
+                        ? () => _save(
+                            () => plans.generate(
+                              goal,
+                              caps,
+                              omit: omitted,
+                              halve: fixed,
+                            ),
+                          )
                         : null,
                     child: Text(
                       busy
@@ -388,7 +527,10 @@ class _SavingsPageState extends State<_SavingsPage> {
                     const Text('目前没有可调整的明细。可以补充分类，或在对话里更新保留条件。')
                   else if (caps.isEmpty)
                     const Text('请选一项愿意调整的支出。', style: TextStyle(color: _sea)),
-                  for (final o in data.options) _option(o),
+                  for (final o in data.options.where(
+                    (o) => !omitted.contains(o.label),
+                  ))
+                    _option(o),
                 ],
               ),
             ),

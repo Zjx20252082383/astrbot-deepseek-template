@@ -12,6 +12,7 @@ extension _Insights on _PageState {
     final consulting = data['type'] == 'consult';
     final topic = data['topic'] == 'all' ? a.basis : data['topic'];
     final purpose = switch (data['type']) {
+      'brief' => '生成本月消费短评',
       'deep' => '生成深度报告',
       'consult' => '分析所选账单，回答这次提问',
       'query_intent' => '理解你的问题',
@@ -288,15 +289,26 @@ extension _Insights on _PageState {
               ),
               const Divider(height: 32),
               if (c.enabled) ...[
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('AI 对话授权方式'),
-                  subtitle: Text(remember ? '默认允许，不再询问' : '每次发送前询问'),
-                  value: remember,
-                  onChanged: remember
-                      ? (v) => change(() => remember = v)
-                      : null,
-                ),
+                if (remember)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('AI 对话授权方式'),
+                    subtitle: const Text('默认允许，不再询问'),
+                    value: true,
+                    onChanged: (v) => change(() => remember = v),
+                  )
+                else
+                  const ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('AI 对话授权方式'),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('每次发送前询问'),
+                        Text('在提问时的确认窗口勾选「允许后续同范围咨询自动发送」，确认发送后即可开启。'),
+                      ],
+                    ),
+                  ),
                 const Divider(height: 32),
               ],
               Text('${dialog.name}的默认表达方式'),
@@ -458,7 +470,10 @@ extension _Insights on _PageState {
 
   Widget _turn(Analysis a, Map<String, dynamic> record) {
     final stale = record['version'] != book.version;
-    final message = record['message'] as String;
+    final raw = record['message'] as String;
+    final message = record['diagnostic']?['stage'] == 'dialogue'
+        ? visibleReply(raw)
+        : raw;
     // Older brief reports included the entire summary already visible above.
     final brief =
         !stale &&
@@ -508,7 +523,10 @@ extension _Insights on _PageState {
               ),
             ),
             if (record['diagnostic']?['stage'] == 'dialogue')
-              _replyText(message, stale ? Colors.grey : _ink)
+              _replyText(
+                message.trim().isEmpty ? '这条回复格式异常，未收到有效回答。' : message,
+                stale ? Colors.grey : _ink,
+              )
             else
               Text(
                 brief ? message.substring(a.summary.length + 1) : message,
@@ -569,6 +587,10 @@ extension _Insights on _PageState {
         .skip(active.length)
         .where((r) => r['type'] == 'follow_up');
     final brief = history.where((r) => r['type'] == 'brief').firstOrNull;
+    final retryBrief =
+        brief != null &&
+        brief['version'] == book.version &&
+        brief['source']?.toString().startsWith('本地分析') == true;
     final deep = history.where((r) => r['type'] == 'deep').firstOrNull;
     return Column(
       children: [
@@ -688,12 +710,14 @@ extension _Insights on _PageState {
                 if (brief != null) _turn(a, brief),
                 if (dialog.allowed &&
                     a.now.ready &&
-                    (brief == null || brief['version'] != book.version))
+                    (brief == null ||
+                        brief['version'] != book.version ||
+                        retryBrief))
                   OutlinedButton(
                     onPressed: dialog.waiting
                         ? null
                         : () => _request(PurposeOfRequest.brief),
-                    child: const Text('生成短评'),
+                    child: Text(retryBrief ? '重新生成短评' : '生成短评'),
                   ),
                 if (a.highlights.isNotEmpty) ...[
                   const Text(
@@ -845,10 +869,11 @@ extension _Insights on _PageState {
 // Display only. The archive and the next model turn keep the original text.
 Widget _replyText(String raw, Color color) {
   final spans = <TextSpan>[];
-  final bold = RegExp(r'\*\*([^\n]+?)\*\*|__([^\n]+?)__');
+  final emphasis = RegExp(r'\*\*([^\n]+?)\*\*|__([^\n]+?)__|`([^`\n]+)`');
   final lines = raw.trim().split(RegExp(r'\r?\n'));
   for (final line in lines) {
-    final text = line.trimRight();
+    final text = line.trimRight().replaceFirst(RegExp(r'^\s*>\s+'), '│ ');
+    if (RegExp(r'^\s*(?:-{3,}|\*{3,}|_{3,})\s*$').hasMatch(text)) continue;
     if (text.isEmpty) continue;
     if (spans.isNotEmpty) spans.add(const TextSpan(text: '\n'));
     final heading = RegExp(r'^#{1,6}\s+').firstMatch(text);
@@ -859,14 +884,16 @@ Widget _replyText(String raw, Color color) {
         ? null
         : const TextStyle(fontWeight: FontWeight.bold, fontSize: 17);
     var start = 0;
-    for (final match in bold.allMatches(body)) {
+    for (final match in emphasis.allMatches(body)) {
       spans.add(
         TextSpan(text: body.substring(start, match.start), style: style),
       );
       spans.add(
         TextSpan(
-          text: match[1] ?? match[2],
-          style: const TextStyle(fontWeight: FontWeight.bold),
+          text: match[1] ?? match[2] ?? match[3],
+          style: match[3] != null
+              ? const TextStyle(fontFamily: 'monospace')
+              : const TextStyle(fontWeight: FontWeight.bold),
         ),
       );
       start = match.end;

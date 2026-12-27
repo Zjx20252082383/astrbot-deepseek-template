@@ -94,6 +94,7 @@ class AnalysisTests(unittest.TestCase):
                 self.assertIn("720", calls[1]["messages"][-1]["content"])
                 self.assertNotIn("error", calls[2]["messages"][-1]["content"])
                 self.assertIn("60", calls[2]["messages"][-1]["content"])
+                self.assertIn("日常生活", calls[2]["messages"][-1]["content"])
                 self.assertNotIn("tools", calls[2])
                 if base.endswith("/v1"):
                     self.assertNotIn("thinking", calls[0])
@@ -203,6 +204,31 @@ class AnalysisTests(unittest.TestCase):
         call = {"name": "simulate_spending", "arguments": json.dumps(dict(changes=changes, **options))}
         return service.execute(call, values, service.calculate, service.decimal_amount)
 
+    def test_nonrecurring_is_not_saving_and_unchanged_items_count(self):
+        swap = dict(category="delivery", replace=6, with_category="canteen")
+        half = dict(category="tea", halve=True)
+        excluded = dict(category="shopping", exclude=420)
+        trial = self.spending([swap, half, excluded], goal=100, max_replace=6)
+        self.assertEqual(trial.get("baseline"), "1020.00", trial)
+        self.assertEqual((trial["saved"], trial["target_budget"], trial["new_total"]), ("102.00", "920.00", "918.00"))
+        self.assertEqual(trial["counts_after"]["tea"]["after"], 2)
+        self.assertEqual(trial["projected"], dict(living="300.00", delivery="336.00", canteen="192.00",
+                                                 tea="30.00", dinner="60.00", shopping="0.00"))
+        self.assertIn("300.00", str(service.tool_feedback(trial, service.LEDGER_LABELS)))
+        five = self.spending([dict(swap, replace=5), half, excluded], goal=100)
+        self.assertEqual((five["saved"], five["gap"]), ("90.00", "10.00"))
+        self.assertEqual(five["combined_minimum"], {"replace": 6, "saved": "102.00"})
+        self.assertNotIn("combined_minimum", self.spending([swap, half, excluded], goal=150, max_replace=6))
+        feedback = service.tool_feedback(trial, service.LEDGER_LABELS)
+        self.assertIn("50.00%", feedback["奶茶取消笔数"])
+        self.assertNotIn("420", str(feedback["各类支出变化（元）"]))
+        self.assertEqual(self.spending([dict(category="tea", remove=3)])["saved"], "45.00")
+        for invalid in (dict(half, remove=3), dict(category="living", exclude=301),
+                        dict(category="dinner", halve=True), dict(excluded, budget=0)):
+            self.assertIn("error", self.spending([invalid]))
+        other = self.spending([dict(category="living", exclude=120), dict(category="delivery", halve=True)])
+        self.assertEqual((other["baseline"], other["saved"], other["new_total"]), ("1320.00", "240.00", "1080.00"))
+
     def test_final_budget_includes_transfers_in_either_order(self):
         swap = dict(category="delivery", replace=5, with_category="canteen")
         budget = dict(category="canteen", budget=180, source="user")
@@ -254,6 +280,116 @@ class AnalysisTests(unittest.TestCase):
         self.assertIn("其余餐饮：合计60.00元，1笔", prompt)
         self.assertIn("合计 1440.00 元，共 37 笔", prompt)
         self.assertIn("食堂的2.00倍", prompt)
+
+    def test_phone_tool_inputs_and_source_metadata(self):
+        exclude = dict(category="shopping", exclude=420, source="user")
+        swap = dict(category="delivery", replace=6, with_category="canteen")
+        half = dict(category="tea", halve=True, source="user")
+        first = self.spending([exclude], goal=100, max_replace=20,
+                              alternatives=[[dict(swap, replace=9)]])
+        self.assertEqual(first["scenarios"][0]["baseline"], "1020.00")
+        self.assertEqual(first["scenarios"][0]["saved"], "0.00")
+        trial = self.spending([exclude, half, swap], goal=100, max_replace=6, alternatives=[])
+        self.assertEqual((trial["new_total"], trial["saved"]), ("918.00", "102.00"))
+        for item in (dict(exclude, source="unknown"), dict(exclude, remove=1),
+                     dict(exclude, budget=0), dict(half, remove=2)):
+            self.assertIn("error", self.spending([item]))
+
+    def _stream(self, parts, finish="stop"):
+        rows = [{"choices": [{"delta": part if isinstance(part, dict) else {"content": part}}]}
+                for part in parts]
+        rows.append({"choices": [{"delta": {}, "finish_reason": finish}]})
+        rows.append({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 42}})
+        response = io.BytesIO(b"".join(b"data: " + json.dumps(row).encode() + b"\n" for row in rows)
+                              + b"data: [DONE]\n")
+        response.status = 200
+        return response
+
+    def test_protocol_markers_split_in_content_and_ordinary_prose(self):
+        prose = "可按 A < B 算。**DSML** 和 tool_calls 是什么？<b>不改</b> 🙂"
+        for bars in ("｜｜", "||", "∣∣", "｜", "| | "):
+            markup = (f"<{bars}DSML{bars}tool_calls><{bars}DSML{bars}invoke name=\"calculate\">"
+                      f"private</{bars}DSML{bars}invoke></{bars}DSML{bars}tool_calls>")
+            for chunks in ([prose + markup + "接着说"], list(prose + markup + "接着说")):
+                parts = []
+                msg, _, _ = service.read_stream(self._stream(chunks), parts.append, float("inf"))
+                self.assertEqual("".join(parts), prose + "接着说")
+                self.assertEqual(msg["content"], "".join(parts))
+        parts = []
+        msg, _, _ = service.read_stream(self._stream(["第一句", "<｜｜D", "SML｜｜invoke", "private"]),
+                                        parts.append, float("inf"))
+        self.assertEqual(parts, ["第一句"])
+        self.assertEqual(msg["content"], "第一句")
+
+    def test_invalid_markup_recovery_never_executes_prose(self):
+        data = self.dialogue(context=[{"question": "前一问", "reply": "<｜｜DSML｜｜tool_calls>private"}],
+                             constraints={}, question="要换几次？")
+        fake = '<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="simulate_spending">private'
+        native = {"tool_calls": [{"index": 0, "id": "ok", "function": {
+            "name": "simulate_spending", "arguments": json.dumps({"changes": [
+                {"category": "shopping", "exclude": 420, "source": "user"},
+                {"category": "tea", "halve": True},
+                {"category": "delivery", "replace": 6, "with_category": "canteen"}], "goal": 100})}}]}
+        budget = Mock(team=True)
+        messages = service.dialogue_messages(data, "系统")
+        with patch.object(service, "build_opener") as opener, patch.object(
+                service, "execute", wraps=service.execute) as run:
+            send = opener.return_value.open
+            send.side_effect = [self._stream(list(fake)), self._stream([native], "tool_calls"),
+                                self._stream(["换六次，", "共省 102 元。"])]
+            parts = []
+            result = service.provider((*CONFIG, "test"), messages, budget=budget, dialogue=True,
+                                      values=service.dialogue_values(data), emit=parts.append)
+            self.assertEqual(result, "换六次，共省 102 元。")
+            self.assertEqual(parts, ["换六次，", "共省 102 元。"])
+            run.assert_called_once()
+            self.assertEqual(budget.settle.call_count, 3)
+            calls = [json.loads(c.args[0].data) for c in send.call_args_list]
+            for req in calls:
+                self.assertNotIn("private", str(req))
+                self.assertIn("前一问", str(req))
+                self.assertIn(data["question"], str(req))
+            self.assertIn("918.00", calls[-1]["messages"][-1]["content"])
+            self.assertNotIn("tools", calls[-1])
+
+    def test_corrupt_tool_prose_has_bounded_failure_and_no_tool_execution(self):
+        with patch.object(service, "build_opener") as opener, patch.object(service, "execute") as run:
+            send = opener.return_value.open
+            send.side_effect = lambda *a, **kw: self._stream(["<||DSML||tool_calls>private"])
+            parts = []
+            budget = Mock(team=True)
+            with self.assertRaises(ValueError):
+                service.provider((*CONFIG, "test"), [{"role": "system", "content": "系统"}],
+                                 budget=budget, dialogue=True, values={}, emit=parts.append)
+            self.assertLessEqual(send.call_count, 3)
+            self.assertEqual(send.call_count, budget.settle.call_count)
+            run.assert_not_called()
+            self.assertFalse(parts)
+
+    def test_bad_argument_then_valid_native_call_and_final_text(self):
+        data = self.dialogue(context=[], constraints={})
+        def call(n):
+            change = dict(category="delivery", replace=n, with_category="canteen")
+            body = json.dumps(dict(changes=[change], max_replace=6))
+            return {"tool_calls": [{"index": 0, "id": str(n), "function": {
+                "name": "simulate_spending", "arguments": body}}]}
+
+        with patch.object(service, "build_opener") as opener:
+            send = opener.return_value.open
+            send.side_effect = [self._stream([call(7)], "tool_calls"),
+                                self._stream(["<｜｜DSML｜｜tool_calls>private", call(6)], "tool_calls"),
+                                self._stream(["换六次，净省 72 元。"])]
+            parts = []
+            result = service.provider((*CONFIG, "test"), service.dialogue_messages(data, "系统"),
+                                      budget=Mock(team=True), dialogue=True,
+                                      values=service.dialogue_values(data), emit=parts.append)
+            self.assertEqual(parts, [result])
+            self.assertEqual(result, "换六次，净省 72 元。")
+            calls = [json.loads(c.args[0].data) for c in send.call_args_list]
+            self.assertIn("error", calls[1]["messages"][-1]["content"])
+            self.assertIn("72.00", calls[2]["messages"][-1]["content"])
+            self.assertNotIn("private", str(calls[2]))
+            self.assertNotIn("tools", calls[2])
 
     def test_fragmented_tool_and_private_reasoning(self):
         deltas = [{"reasoning_content": "private"},

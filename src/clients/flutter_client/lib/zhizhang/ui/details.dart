@@ -28,7 +28,19 @@ class _DetailsState extends State<_Details> {
         notes: result.notes,
         remember: result.remember,
       );
-      page.notice = '核对已保存，受影响月份已重算。可在右上角撤销。';
+      final report = page.book.report(
+        widget.report.month,
+        platform: page.platform,
+      );
+      final remaining = report.entries
+          .where(
+            (e) =>
+                e.decision.purpose.isCredit && report.pending.containsKey(e.id),
+          )
+          .length;
+      page.notice = remaining > 0
+          ? '用途已保存。本月还有 $remaining 笔回款或退款待关联。展开对应明细，点「关联 AA 或退款」选择原单。'
+          : '核对已保存，受影响月份已重算。可在右上角撤销。';
     });
   }
 
@@ -142,7 +154,6 @@ class _DetailsState extends State<_Details> {
                     row = page.rows[id]!,
                     s = row.source,
                     d = e.decision;
-                final batch = page.batches[row.batch]!;
                 final active = e.status == Status.settled;
                 return Card(
                   color: Colors.white,
@@ -188,6 +199,8 @@ class _DetailsState extends State<_Details> {
                       Text(
                         '本地账号 · 来源第 ${s.line} 行 · ${s.rawStatus}\n${s.description}',
                       ),
+                      if (active && d.purpose == Purpose.expense && !d.oneOff)
+                        const Text('偶尔才买？点「核对与编辑」开启「本笔为一次性消费」，从日常消费中扣除。'),
                       if (s.reference != null) Text('交易号 ${s.reference}'),
                       if (row.note.isNotEmpty) Text('备注 · ${row.note}'),
                       if (row.manual)

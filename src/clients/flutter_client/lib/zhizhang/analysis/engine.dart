@@ -185,7 +185,11 @@ class Analysis {
     final top = categories.entries.reduce(
       (a, b) => a.value.amount >= b.value.amount ? a : b,
     );
-    return '$basis ${yuan(current.amount)}，共 ${current.count} 笔。${top.key}占比最高，为 ${share(top.value.amount, current.amount)}。';
+    final tied = categories.keys
+        .where((k) => categories[k]!.amount == top.value.amount)
+        .toList();
+    final suffix = tied.length > 1 ? '并列最高，各占' : '占比最高，为';
+    return '$basis ${yuan(current.amount)}，共 ${current.count} 笔。${tied.join("、")}$suffix ${share(top.value.amount, current.amount)}。';
   }
 
   String gap(Dimension d) => switch (d) {

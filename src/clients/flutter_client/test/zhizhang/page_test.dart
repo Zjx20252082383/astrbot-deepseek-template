@@ -236,6 +236,54 @@ void main() {
     expect(book.report(nov).totalCents, 174000);
     expect(book.report(dec).pending.values.single, 10000);
   });
+  testWidgets('重开后选择已有别名重导同一账单，只保留一份', (t) async {
+    await add(file(paid, scope: '测试别名'));
+    await t.runAsync(() async {
+      await book.close();
+      book = await open();
+    });
+    String? received;
+    await t.pumpWidget(
+      MaterialApp(
+        home: ZhizhangPage(
+          open: () async => book,
+          pick: (b, {required accountScope}) async {
+            received = accountScope;
+            return b.preview(file(paid, scope: accountScope));
+          },
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('导入账单'));
+    await t.pumpAndSettle();
+    await tap(t, '本地账号 1');
+    await tap(t, '选择单月文件');
+    expect(received, 'saved:${accountId("测试别名")}');
+    await tap(t, '确认合并');
+    expect(find.textContaining('未重复记账'), findsOneWidget);
+    expect(book.rows, hasLength(1));
+  });
+  testWidgets('批量标为 AA 回款后显示仍需关联的笔数及入口', (t) async {
+    final credit = aliPaid.replaceFirst('支出', '收入');
+    await add(
+      file(
+        [for (int i = 1; i <= 3; i++) credit.replaceFirst('00001', '0000$i')]
+            .join('\n'),
+        header: ali,
+      ),
+    );
+    await mount(t, height: 1100);
+    await tap(t, '全部明细 · 3');
+    await tap(t, '全选已结算');
+    await tap(t, '批量核对 3 笔');
+    await tap(t, 'AA 回款');
+    await tap(t, '保存 3 笔');
+    expect(find.textContaining('3 笔回款或退款待关联'), findsOneWidget);
+    expect(find.textContaining('点「关联 AA 或退款」'), findsOneWidget);
+    expect(book.links, isEmpty);
+    expect(book.report(nov).pending, hasLength(3));
+  });
   testWidgets('T06 跨平台 AA 选择原单并拆分，解绑恢复待分配', (t) async {
     await add(file(paid));
     await add(file(aliPaid.replaceFirst('支出', '收入'), header: ali));

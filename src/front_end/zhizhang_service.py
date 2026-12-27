@@ -389,7 +389,7 @@ def dialogue_prompt(data, expression):
     elif data["voice"] == "calm":
         lines.append("用户希望不要调侃。")
     elif data["voice"] == "numbers":
-        lines.append("用户之前偏好只看数字，当前要求优先。")
+        lines.append("用户之前偏好只看数字，尽量简短，不必追加追问。当前要求优先，想看解释时可展开。")
     if "context" in data:
         if "delivery_mean" in values and "canteen_mean" in values:
             difference = values["delivery_mean"] - values["canteen_mean"]
@@ -397,10 +397,12 @@ def dialogue_prompt(data, expression):
             lines.append(f"本期换餐试算：换 n 次后外卖 {orders}−n 笔，食堂 {values['canteen_count']}+n 笔，"
                          f"总笔数不变。净省 n×{decimal_amount(difference)} 元，"
                          f"全部 {orders} 笔替换时净省 {decimal_amount(orders * difference)} 元。")
-        lines.append("用日常中文接着聊，简单追问直接回应。需要试算时，先用 simulate_spending 核算整套调整再自然说结论，"
+        lines.append("用日常中文接着聊，简单追问直接回应。工具可用且需要试算时，用 simulate_spending 核算整套调整再自然说结论，"
                      "目标和次数上限按用户原意填，多个设想可一起比较。未知价格可以问，也可以说明假设后估算。"
+                     "下期不再发生的金额用 exclude，笔数减半用 halve。转述时核对原笔数、剩余笔数及未变项，区分目标支出和预计支出。"
+                     "聊感受时顺着当下话题，不替人断定动机。"
                      "其他计算可用 calculate，变量有 total、count、类别代码（金额）、代码_count、代码_mean。"
-                     "代码仅供工具使用。选择有歧义时简短问清。")
+                     "工具调用只通过结构化接口提交，正文不要写调用标记或参数。选择有歧义时简短问清。")
     else:
         # Installed clients expect a JSON envelope with optional evidence tokens.
         lines.append('兼容旧端，返回 JSON {"comment":"回答"}。可以用 parts 中的 {"stat":"remaining"} '
@@ -412,7 +414,13 @@ def dialogue_messages(data, prompt):
     messages = [{"role": "system", "content": prompt}]
     for turn in data["context"]:
         messages.append({"role": "user", "content": turn["question"]})
-        messages.append({"role": "assistant", "content": turn["reply"]})
+        # Older phones may replay a malformed tool envelope as an answer.
+        # Preserve the authorized question, never use the envelope as history.
+        previous = _VisibleText(lambda _: None)
+        previous.feed(turn["reply"])
+        reply = previous.finish()
+        if reply.strip():
+            messages.append({"role": "assistant", "content": reply})
     messages.append({"role": "user", "content": data["question"]})
     return messages
 
@@ -932,10 +940,61 @@ def approved_config(config, *, team=False):
     return base, key, model, retention
 
 
+# Only structured delta.tool_calls may execute. Some providers also emit
+# their private serialization in content, even with finish_reason=stop.
+_DSML = re.compile(r"<\s*/?\s*(?:[|｜∣︱]\s*){1,2}DSML", re.I)
+_DSML_END = re.compile(r"</\s*(?:[|｜∣︱]\s*){1,2}DSML(?:\s*[|｜∣︱]){1,2}\s*tool_calls\s*>", re.I)
+_PREFIX = re.compile(r"<\s*/?\s*(?:[|｜∣︱]\s*){0,2}(?:D|DS|DSM)?", re.I)
+
+
+class _VisibleText:
+    """Stream prose, retaining only a possible delimiter split across chunks."""
+    def __init__(self, emit):
+        self.emit = emit
+        self.parts = []
+        self.tail = ""
+        self.hidden = False
+        self.needs_answer = False
+
+    def _write(self, text):
+        if text:
+            self.parts.append(text)
+            self.emit(text)
+            if text.strip():
+                self.needs_answer = False
+
+    def feed(self, part):
+        data = self.tail + part
+        self.tail = ""
+        pos = 0
+        while pos < len(data):
+            token = (_DSML_END if self.hidden else _DSML).search(data, pos)
+            if token is None:
+                split = data.rfind("<", pos)
+                if split < 0 or (not self.hidden and not _PREFIX.fullmatch(data, split)):
+                    split = len(data)
+                if not self.hidden:
+                    self._write(data[pos:split])
+                # While hidden only a closing tag matters, never buffer its payload.
+                self.tail = data[split:split + 96] if self.hidden else data[split:]
+                return
+            if not self.hidden:
+                self._write(data[pos:token.start()])
+                self.needs_answer = True
+            self.hidden = not self.hidden
+            pos = token.end()
+
+    def finish(self):
+        if not self.hidden:
+            self._write(self.tail)
+        return "".join(self.parts)
+
+
 def read_stream(response, emit, deadline):
     """Collect fragmented tool calls. Reasoning stays inside this tool exchange."""
     calls = {}
-    text, reasoning = [], []
+    text = _VisibleText(emit)
+    reasoning = []
     usage = {}
     finish = None
     remaining = 4 * 1024 * 1024
@@ -957,8 +1016,7 @@ def read_stream(response, emit, deadline):
             if delta.get("reasoning_content"):
                 reasoning.append(delta["reasoning_content"])
             if delta.get("content"):
-                text.append(delta["content"])
-                emit(delta["content"])
+                text.feed(delta["content"])
             for fragment in delta.get("tool_calls") or []:
                 index = fragment["index"]
                 check(0 <= index < 16)
@@ -967,7 +1025,9 @@ def read_stream(response, emit, deadline):
                 call["id"] += fragment.get("id") or ""
                 for field in ("name", "arguments"):
                     call["function"][field] += fragment.get("function", {}).get(field) or ""
-    message = {"role": "assistant", "content": "".join(text)}
+    message = {"role": "assistant", "content": text.finish()}
+    if text.needs_answer and not calls and finish == "stop":
+        finish = "invalid_tool_text"
     if calls:
         message["tool_calls"] = list(calls.values())
         if reasoning:
@@ -986,9 +1046,20 @@ def deepseek_dialogue(approved, messages, budget, network_scope, values, emit):
     deadline = time.monotonic() + 110
     history = list(messages)
     answer = []
+    correcting = False
     # Allow a follow-up calculation, then ask for prose with the available results.
     for step in range(3):
-        payload = dict(model=model, messages=history, stream=True, stream_options={"include_usage": True})
+        request_messages = history
+        if step == 2 or correcting:
+            instruction = ("本轮工具调用已结束。请直接用自然语言回答，只依据已知信息和有效结果。"
+                           "没有核算成功就说明局限，不要再写调用指令。"
+                           if step == 2 else
+                           "上次回复没有形成有效调用。若仍需计算，请使用接口的结构化工具调用。"
+                           "正文只写给用户的自然语言，不要输出工具标记。")
+            system = history[0]
+            check(system["role"] == "system")
+            request_messages = [dict(system, content=system["content"] + "\n" + instruction), *history[1:]]
+        payload = dict(model=model, messages=request_messages, stream=True, stream_options={"include_usage": True})
         if team:
             payload["max_tokens"] = 8192
         if team and urlsplit(base).hostname != "api.deepseek.com":
@@ -1011,8 +1082,17 @@ def deepseek_dialogue(approved, messages, budget, network_scope, values, emit):
             message, finish, usage = read_stream(response, emit, deadline)
         budget.settle(row, usage)
         answer.append(message["content"])
+        if finish == "invalid_tool_text":
+            # At most one format correction, within the existing three calls.
+            # Never replay or parse a textual invocation as a real tool call.
+            check(step < 2 and not correcting)
+            correcting = True
+            if message["content"].strip():
+                answer.append("\n")
+                emit("\n")
+            continue
         if finish == "stop":
-            check("tool_calls" not in message)
+            check("tool_calls" not in message and message["content"].strip())
             return "".join(answer)
         check(finish == "tool_calls" and message.get("tool_calls") and step < 2)
         history.append(message)

@@ -654,9 +654,38 @@ class Conversation {
     final insightText = '$lead${lines.join("\n")}';
     // Report cards already sit underneath the summary. Keep the complete
     // local answer for chat, which can be read independently of that card.
-    if (request['type'] == 'brief') return insightText;
+    if (request['type'] == 'brief') {
+      final tied = metrics
+          .skip(1)
+          .where((m) => m['amount'] == metrics[1]['amount'])
+          .toList();
+      if (tied.length > 1) {
+        final frequencies = [
+          for (final m in tied)
+            '${Category.values.byName(m["code"]).label} ${m["count"]} 笔',
+        ];
+        return '$lead${frequencies.join("、")}，各花了 ${yuan(tied.first["amount"])}。';
+      }
+      if (insight == 'share' && refs.last == 'M1') {
+        final m = metrics[1];
+        final k = Category.values.byName(m['code']).label;
+        return '$lead$k ${m["count"]} 笔，平均每笔 ${yuan(a.categories[k]!.mean)}。';
+      }
+      return insightText;
+    }
     if (request['type'] == 'deep') {
-      return [insightText, ...answer.text.split('\n').skip(1)].join('\n');
+      final dimensions = answer.text.split('\n').skip(1).toList();
+      if (insight == 'share' && refs.length == 2 && refs.last == 'M1') {
+        final index = dimensions.indexWhere(
+          (s) => s.startsWith(Dimension.structure.label),
+        );
+        if (index >= 0) dimensions.removeAt(index);
+        return [
+          '${Dimension.structure.label} · $insightText',
+          ...dimensions,
+        ].join('\n');
+      }
+      return [insightText, ...dimensions].join('\n');
     }
     return [answer.text, insightText].join('\n');
   }

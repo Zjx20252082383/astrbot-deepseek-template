@@ -20,11 +20,13 @@ CHANGES = {"type": "array", "minItems": 1, "items": {
         "replace": {"type": "integer", "description": "换掉的笔数，非保留笔数"},
         "with_category": {"type": "string", "description": "替代类别代码，默认按账单均价"},
         "replacement_price": {**MONEY, "description": "替代单价，覆盖替代类别均价"},
+        "exclude": {**MONEY, "description": "用户说明下期不再发生的本类金额，从预测基准剔除，不算主动节省，单独使用"},
+        "halve": {"type": "boolean", "description": "原笔数减半，按原均价计算，单独使用。奇数需另选明确笔数"},
         "remove": {"type": "integer", "description": "额外取消且完全无替代开销的笔数"},
         "unit_price": {**MONEY, "description": "本类原有笔数中保留部分的新均价"},
         "budget": {**MONEY, "description": "该类最终总额，含从别类换入的费用，与逐笔调整互斥"},
         "source": {"type": "string", "enum": ["user", "assumption"],
-                   "description": "自填价格或预算来自用户明确提供或情景假设，默认假设"},
+                   "description": "价格、预算或调整依据来自用户或假设，仅标注来源，不改变算式"},
     },
 }}
 TOOLS = [
@@ -62,11 +64,13 @@ def simulate(args, values, render):
     if "max_replace" in args and (type(limit) is not int or limit < 0):
         raise ValueError("替换上限需为非负整数")
     replacements = 0
+    flexible_swap = None
     used = set()
     destinations = set()
     incoming = {}
     balances = {}
     extra_cost = 0
+    excluded = {}
     breakdown = []
     new_count = int(values["count"])
     counts = {}
@@ -86,6 +90,18 @@ def simulate(args, values, render):
             line["source"] = item.get("source", "assumption")
             line["inputs"] = {key: render(money(item[key])) for key in ("budget", "unit_price", "replacement_price")
                               if key in item}
+        if "halve" in item:
+            if item["halve"] is not True or set(item) - {"category", "halve", "source"} or count % 2:
+                raise ValueError("减半需为偶数笔且单独使用，否则请明确减少几笔")
+            item = {"category": code, "remove": count // 2}
+        if "exclude" in item:
+            amount = money(item["exclude"])
+            if set(item) - {"category", "exclude", "source"} or not 0 < amount <= values[code]:
+                raise ValueError("仅剔除本类不再发生的金额，不能重复调整或超过原额")
+            excluded[code] = amount
+            balances[code] = values[code] - amount
+            changed_budgets.add(code)
+            continue
         if "budget" in item:
             if set(item) - {"category", "budget", "source"}:
                 raise ValueError("类别总预算与逐笔调整不能重复")
@@ -137,6 +153,8 @@ def simulate(args, values, render):
                     "to_price": render(price),
                     "net": equation,
                 }
+                if difference > 0 and "goal" in args and not remove and "unit_price" not in item:
+                    flexible_swap = (replace, difference, count, destination)
                 if difference > 0 and "goal" in args and len(changes) == 1 and not remove and "unit_price" not in item:
                     minimum = math.ceil(money(args["goal"]) / difference)
                     available = min(count, limit) if limit is not None else count
@@ -161,6 +179,8 @@ def simulate(args, values, render):
     # A final category budget already includes purchases transferred into it.
     # Apply transfers after all changes so the order of changes doesn't matter.
     for code, cost in incoming.items():
+        if code in excluded:
+            raise ValueError("剔除项不能同时作为换入类别")
         if code in changed_budgets:
             if balances[code] < cost:
                 raise ValueError("最终预算不足以支付换入费用")
@@ -169,7 +189,25 @@ def simulate(args, values, render):
         else:
             balances[code] = balances.get(code, values[code]) + cost
     saved = sum(values[code] - amount for code, amount in balances.items()) - extra_cost
-    result = {"items": breakdown, "saved": render(saved), "new_total": render(values["total"] - saved),
+    baseline = values["total"] - sum(excluded.values())
+    saved -= sum(excluded.values())
+    # Expand food into disjoint components, including untouched categories.
+    projected = {key[:-5]: values[key[:-5]] for key in values if key.endswith("_mean")}
+    projected.update(balances)
+    if "food" in touched:
+        for code in FOOD_ITEMS:
+            projected.pop(code, None)
+    elif "food" in projected:
+        rest = projected.pop("food") - sum(values.get(k, 0) for k in FOOD_ITEMS)
+        if rest:
+            projected["other_food"] = rest
+    if extra_cost:
+        projected["replacement"] = extra_cost
+    if sum(projected.values()) != baseline - saved or any(v < 0 for v in projected.values()):
+        raise ValueError("请核对分类与合计，避免重复计入")
+    result = {"baseline": render(baseline), "projected": {k: render(v) for k, v in projected.items()},
+              "excluded": {k: render(v) for k, v in excluded.items()},
+              "items": breakdown, "saved": render(saved), "new_total": render(baseline - saved),
               "balances": {code: {"before": render(values[code]), "after": render(amount),
                                   "change": render(amount - values[code])}
                            for code, amount in balances.items()}}
@@ -181,7 +219,15 @@ def simulate(args, values, render):
         result["new_total_count"] = new_count
     if "goal" in args:
         goal = money(args["goal"])
-        result.update(goal=render(goal), gap=render(max(0, goal - saved)), target_budget=render(values["total"] - goal),
+        if flexible_swap and len(changes) > 1:
+            replace, difference, count, destination = flexible_swap
+            if replacements == replace and destination not in changed_budgets:
+                other = saved - replace * difference
+                minimum = max(0, math.ceil((goal - other) / difference))
+                available = min(count, limit) if limit is not None else count
+                if minimum <= available:
+                    result["combined_minimum"] = {"replace": minimum, "saved": render(other + minimum * difference)}
+        result.update(goal=render(goal), gap=render(max(0, goal - saved)), target_budget=render(baseline - goal),
                       reached=saved >= goal, surplus=render(max(0, saved - goal)))
     return result
 
@@ -192,6 +238,8 @@ def describe_trial(trial, labels):
         return trial
     rows = []
     for code, amounts in trial["balances"].items():
+        if code in trial["excluded"]:
+            continue
         counts = trial["counts_after"].get(code)
         count = f"{counts['before']}→{counts['after']}笔，" if counts else ""
         change = amounts["change"]
@@ -199,12 +247,27 @@ def describe_trial(trial, labels):
         delta = "金额不变" if change == "0.00" else direction + change.lstrip("-")
         rows.append(f"{labels[code]}：{count}{amounts['before']}→{amounts['after']}元，{delta}")
     summary = {"各类支出变化（元）": rows, "合计净省": trial["saved"], "预计新总额": trial["new_total"]}
+    names = {**labels, "other_food": "其他餐饮", "replacement": "其他替代费用"}
+    summary["预测基准"] = trial["baseline"]
+    summary["预计各项（含未调整项，按未舍入金额合计）"] = {
+        names[k]: v for k, v in trial["projected"].items()}
+    if trial["excluded"]:
+        summary["下期不再发生（不算节省）"] = {names[k]: v for k, v in trial["excluded"].items()}
+    if "combined_minimum" in trial:
+        minimum = trial["combined_minimum"]
+        summary["其他调整不变时最少替换"] = f"{minimum['replace']}次，共省{minimum['saved']}"
+    if "target_budget" in trial:
+        summary["目标支出"] = trial["target_budget"]
     if "new_total_count" in trial:
         summary["预计总笔数"] = trial["new_total_count"]
     if "gap" in trial:
         summary.update(目标=trial["goal"], 达标=trial["reached"], 还差=trial["gap"], 超出目标的节省=trial["surplus"])
     for item in trial["items"]:
         label = labels[item["category"]]
+        if item.get("removed"):
+            before = trial["counts_after"][item["category"]]["before"]
+            summary[label + "取消笔数"] = (f"{item['count_check']}，取消占原笔数"
+                                      f"{100 * item['removed'] / before:.2f}%")
         if "source" in item:
             source = "用户提供" if item["source"] == "user" else "假设"
             names = {"budget": "最终预算", "unit_price": "保留部分均价", "replacement_price": "替代单价"}
