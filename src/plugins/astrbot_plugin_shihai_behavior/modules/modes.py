@@ -1,19 +1,7 @@
-"""1. 身份是可核验的离散事实（sender_id == OWNER_QID 要么成立要么不成立），
-    给它套 σ / EMA 是造轮子，还会引入三个待调参数和"0.79 是不是鑫鑫"这种
-    没有意义的中间态；
-2. 用"话题"决定"姿态"，会让人格随话题漂移——同一句话她一会儿客服一会儿
-    撒娇，这才是精神分裂。
+"""模式只切权限，不切人格。
 
-所以这里只做一件事：
-    mode = if sender_id == OWNER_QID → companion
-    elif sender_id 在熟人名单 → assistant
-    else → restricted
-
-σ 只留给 R_o（关系强度），因为"有多熟"确实是连续量；"是谁"不是。
-
-模式切换的是**权限**（能看到多少记忆、能做哪些操作、涉及别人私事时含糊
-到什么程度），**不是人格**。小满跟谁都还是小满：她跟朋友也会撒娇，只是
-被问到鑫鑫的私事时"她自己决定不细说"，而不是切成客服腔。
+owner 身份是离散事实，直接判定，不做平滑或 EMA；连续的熟悉度归关系强度管。
+小满对谁都是小满，差别只在记忆、工具和隐私口径，不切成客服腔。
 """
 from __future__ import annotations
 
@@ -23,14 +11,14 @@ MODE_COMPANION = "companion"
 MODE_ASSISTANT = "assistant"
 MODE_RESTRICTED = "restricted"
 
-# 三档权限表（代码是唯一真相，文档只是它的影子）
+# 三档权限表
 POLICY = {
     MODE_COMPANION: {"memory": "all", "tools": "all", "discretion": "none"},
     MODE_ASSISTANT: {"memory": "shared", "tools": "limited", "discretion": "half"},
     MODE_RESTRICTED: {"memory": "public", "tools": "query", "discretion": "full"},
 }
 
-# 给模型的**权限**提示：只讲"能看到/能做/要不要含糊"，一句人格风格的话都没有。
+# 权限提示：只写能看什么、能做什么、隐私口径，不写人格风格。
 _HINT = {
     MODE_COMPANION: (
         "【这一轮的对象是鑫鑫本人】记忆、工具、私事都不必设防，说话方式还是你平时那样。"
@@ -55,8 +43,6 @@ _HINT = {
 
 def mode_for(sender_id: object, owner_qid: object,
              known: Optional[Iterable[object]] = None) -> str:
-    """三层 if-else：零参数、零调参、可回滚。
-"""
     sid = str(sender_id or "").strip()
     if sid and sid == str(owner_qid or "").strip():
         return MODE_COMPANION
@@ -76,8 +62,7 @@ def policy(mode: str) -> dict:
 
 
 def memory_tag(sender_id: object, owner_qid: object, origin: str = "") -> str:
-    """归属 tag：owner 层=""、私聊=qq:<号>、群=group:<群号>。与 memory_v2 口径一致。
-"""
+    """归属 tag：owner / qq:<号> / group:<群号>，与 memory_v2 口径一致。"""
     sid = str(sender_id or "").strip()
     if sid and sid == str(owner_qid or "").strip():
         return "owner"

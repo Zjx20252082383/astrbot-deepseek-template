@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""仓库根的唯一定义处。
+"""仓库路径唯一定义处。
 
-不能按 __file__ 的层数硬推：data/plugins/<pkg>/ 与 src/plugins/<pkg>/ 层数不同，
-同一条 parents[N] 对根目录文件成立，对 modules/、tools/ 里的文件就指偏一层。
-所以向上找带 config/、data/、.gitignore 的那一级，其余模块只 import 这里的常量。
+data/plugins 是指向 src/plugins 的 junction，两边 __file__ 层数不同，
+不能按 parents[N] 硬推；向上找同时有 config/、data/、.gitignore 的目录。
 """
 from pathlib import Path
 

@@ -41,6 +41,8 @@ _RX_REL = re.compile(
     r"(今天|明天|后天|昨天|前天|今晚|明晚|昨晚|下周|上周|本周|这周|周末|礼拜"
     r"|周[一二三四五六日天]|上午|下午|晚上|早上|中午|凌晨|傍晚|\d{1,2}\s*点)")
 _RX_ABS_DATE = re.compile(r"\d{1,2}-\d{1,2}")
+# 中文或数字的具体月日：重复账文案若带它，说明存的是某一次的实例日期而非周期规则。
+_RX_PINNED_DATE = re.compile(r"\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{1,2}-\d{1,2}")
 
 _KNOWN_FIXES = {
 
@@ -282,6 +284,28 @@ def render_due_text(start: float, end: float = 0.0, precision: str = "") -> str:
     return head + " %02d:%02d" % (lt.tm_hour, lt.tm_min)
 
 
+def repeat_rule_text(repeat: str, start: float, end: float = 0.0,
+                     old_text: str = "") -> str:
+    """重复账的时间文案：周期规则加当次钟点，不钉死某个具体日期。
+
+    重复账滚动时只平移时间戳；若文案保留首次记账时的“11月24日”，就会出现
+    “11月24日（还有 32 小时）”这种自相矛盾的注入。这里统一渲染成规则说法。
+    """
+    if not start or repeat not in ("weekly", "daily"):
+        return ""
+    lt = time.localtime(start)
+    span = "%02d:%02d" % (lt.tm_hour, lt.tm_min)
+    is_span = bool(end and end > start + 1)
+    if is_span:
+        le = time.localtime(end)
+        if (le.tm_year, le.tm_yday) == (lt.tm_year, lt.tm_yday):
+            span += "-%02d:%02d" % (le.tm_hour, le.tm_min)
+    head = ("每周" + "一二三四五六日"[lt.tm_wday]) if repeat == "weekly" else "每天"
+    # 点事件且原文是截止语气（“五点半前”）时保留“前”；整段区间不加。
+    tail = "前" if (not is_span and "前" in str(old_text or "")) else ""
+    return (head + " " + span + tail)[:40]
+
+
 def is_absolute(text: str) -> bool:
     """白名单判定：命中任一绝对时间模式才算"有明确时间点"。
 """
@@ -392,6 +416,18 @@ class CommitmentLedger:
             if not it.due_ts:
                 continue
             txt = (it.due_text or "").strip()
+            # 重复账里若钉着首次记账的具体日期（“周二（11月24日）…”），时间戳
+            # 每周滚动后文案会和倒计时打架；启动时改回“每周二 HH:MM”规则说法。
+            # 已经是周期模板（不含具体月日）的重复账仍走下面的跳过逻辑，原样保留。
+            if (it.repeat in ("weekly", "daily")
+                    and it.status == STATUS_OPEN
+                    and _RX_PINNED_DATE.search(txt)):
+                rule = repeat_rule_text(it.repeat, it.due_ts, it.end_ts, txt)
+                if rule and rule != txt:
+                    it.fix_note = ("repeat-text:%s→%s" % (txt[:12], rule))[:80]
+                    it.due_text = rule
+                    changed = True
+                continue
             if (not txt or _RX_ABS_DATE.search(txt) or not _RX_REL.search(txt)
                     or it.repeat or it.status != STATUS_OPEN):
                 # 已经是绝对说法（带 MM-DD）就不碰；「每周二晚17:30」这类
@@ -797,6 +833,10 @@ class CommitmentLedger:
             if it.end_ts and it.due_ts:
                 it.end_ts = it.end_ts + (nxt - it.due_ts)   # 区间跟着整体平移
             it.due_ts = nxt
+            # 文案跟着新时间戳走：规则账重算结果不变，钉过具体日期的旧账借此脱钩。
+            rule = repeat_rule_text(it.repeat, it.due_ts, it.end_ts, it.due_text)
+            if rule:
+                it.due_text = rule
             it.reminded_ts = 0.0         # 下一轮还要能再提醒
         else:
             it.reminded_ts = now

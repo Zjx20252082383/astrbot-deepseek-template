@@ -724,8 +724,8 @@ class CoverMixin:
         """调整AI翻唱插件的参数（调参接口，改完立即生效并保存到配置）。可调参数：default_model(默认翻唱音色模型名)、index_rate(RVC特征索引占比,0~1)、vocal_gain(人声音量倍率,0~2)、instrumental_gain(伴奏音量倍率,0~2)、send_as_record(true=发语音/false=发MP3文件)、output_retention_hours(结果保留小时数,1~168)。鑫鑫说"唱歌声音大一点""换个默认音色""下次发文件别发语音"这类要求时用。
 
     Args:
-    key (str): 参数名
-    value (str): 目标值（数字或 true/false）
+        key (str): 参数名
+        value (str): 目标值（数字或 true/false）
 
 """
         key = str(key or "").strip()
@@ -1007,11 +1007,11 @@ class CoverMixin:
     随口清唱几句请用 dafeiyu_sing；用户已经发来了音频文件时不要用本工具，改用 cover_audio。
     重要：song_name 必须带上你知道的原唱歌手名；如果第一首因版权下载失败，换其他歌手的版本重试后，回复里必须明确告诉用户"原唱版曲库没版权，这次用的是XX版伴奏"。
     Args:
-    song_name(string): 歌曲名，尽量写成"歌名 原唱歌手"，如"晴天 周杰伦"。带原唱歌手名能避免搜到翻唱/山寨版；不带时可能搜到别人的版本。
-    model(string): 音色模型名，如 大肥鱼（你自己的声音）、芙宁娜；留空使用默认音色（大肥鱼）。
-    vocal_transpose(string): 人声变调半音数（-24~24 的整数），不写为 0。
-    instrumental_transpose(string): 背景音乐变调半音数（-24~24 的整数），一般与人声相同。
-    speed(string): 变速倍率 0.5~2.0 的数字，1 为原速。
+        song_name(string): 歌曲名，尽量写成"歌名 原唱歌手"，如"晴天 周杰伦"。带原唱歌手名能避免搜到翻唱/山寨版；不带时可能搜到别人的版本。
+        model(string): 音色模型名，如 大肥鱼（你自己的声音）、芙宁娜；留空使用默认音色（大肥鱼）。
+        vocal_transpose(string): 人声变调半音数（-24~24 的整数），不写为 0。
+        instrumental_transpose(string): 背景音乐变调半音数（-24~24 的整数），一般与人声相同。
+        speed(string): 变速倍率 0.5~2.0 的数字，1 为原速。
 
 """
         try:
@@ -1065,11 +1065,11 @@ class CoverMixin:
     不带任何参数 = 只查看当前参数值；带参数 = 修改对应项（只改传入的项，其他项不动）。
 
     Args:
-    vocal_gain(string): 人声音量 0~2（当前1.0），嫌人声小调大、嫌刺耳调小。不调整就留空。
-    instrumental_gain(string): 伴奏音量 0~2（当前1.0），嫌伴奏吵就调小。不调整就留空。
-    index_rate(string): 音色检索强度 0~1（当前0.75），毛刺/电流感多就调低（如0.6），不够像自己就调高。不调整就留空。
-    rms_mix_rate(string): 响度融合 0~1（当前0.25），值越大气口越平稳但声音越平。不调整就留空。
-    protect(string): 清辅音保护 0~0.5（当前0.25），齿音嘶哑就调大（如0.45），咬字含糊就调小。不调整就留空。
+        vocal_gain(string): 人声音量 0~2（当前1.0），嫌人声小调大、嫌刺耳调小。不调整就留空。
+        instrumental_gain(string): 伴奏音量 0~2（当前1.0），嫌伴奏吵就调小。不调整就留空。
+        index_rate(string): 音色检索强度 0~1（当前0.75），毛刺/电流感多就调低（如0.6），不够像自己就调高。不调整就留空。
+        rms_mix_rate(string): 响度融合 0~1（当前0.25），值越大气口越平稳但声音越平。不调整就留空。
+        protect(string): 清辅音保护 0~0.5（当前0.25），齿音嘶哑就调大（如0.45），咬字含糊就调小。不调整就留空。
 
 """
         ranges = {
@@ -1149,10 +1149,10 @@ class CoverMixin:
     鑫鑫还没发音频时不要调用本工具，先提醒鑫鑫把歌曲（MP3/语音）发过来。
 
     Args:
-    model(string): 翻唱音色模型名，如 大肥鱼（你自己的声音）、芙宁娜；留空使用默认音色（大肥鱼）。
-    vocal_transpose(string): 人声变调半音数（-24~24 的整数），女转男建议 -12，男转女建议 +12，不写为 0。
-    instrumental_transpose(string): 背景音乐变调半音数（-24~24 的整数），一般与人声相同。
-    speed(string): 变速倍率 0.5~2.0 的数字，1 为原速。
+        model(string): 翻唱音色模型名，如 大肥鱼（你自己的声音）、芙宁娜；留空使用默认音色（大肥鱼）。
+        vocal_transpose(string): 人声变调半音数（-24~24 的整数），女转男建议 -12，男转女建议 +12，不写为 0。
+        instrumental_transpose(string): 背景音乐变调半音数（-24~24 的整数），一般与人声相同。
+        speed(string): 变速倍率 0.5~2.0 的数字，1 为原速。
 
 """
         try:

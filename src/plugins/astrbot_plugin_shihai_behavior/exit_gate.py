@@ -1,16 +1,7 @@
-"""统一出口闸——全插件唯一收口点。
+"""所有对外文本和工具结果的统一出口闸。
 
-（dafeiyu_core.py:194 与 sanitize.py:67），规则各写一半，改一处漏一处。
-现在所有出口都调这里：
-
-    1) 模型回复 / 语音 TTS / 主动消息 → gate_text
-    2) 写回上下文与落库的历史行 → gate_text / gate_block
-    3) 工具返回值（进上下文前） → gate_tool_result
-
-纪律：
-    · 只剥「像独白的括号」，正文里成对、短、含中文的补充说明也会被剥 —— 与
-    sanitize.py 的判定一致，不另立标准。
-    · 工具返回的 JSON / 代码块不动（避免把结构化数据改坏）。
+模型回复、语音、主动消息和落库历史走 gate_text/gate_block；工具返回进上下文前
+走 gate_tool_result。括号剥离与 sanitize.py 同一套规则；JSON 和代码块不处理。
 """
 
 from __future__ import annotations
@@ -18,9 +9,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-try:                                     # 插件内（相对导入）
+try:                                     # 插件内相对导入
     from .sanitize import sanitize_meta_lines
-except ImportError:                      # 离线脚本直连（同目录）
+except ImportError:                      # 离线脚本直连同目录
     from sanitize import sanitize_meta_lines
 
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
@@ -37,15 +28,14 @@ _JSONISH = re.compile(r"^\s*[\{\[]")
 
 
 def gate_text(text: Any) -> str:
-    """出口闸主函数：时间锚 + think 块 + 元指令回声行 + 括号独白。
-"""
+    """出口闸主函数：去 think 块、时间锚、元指令回声行和括号独白。"""
     if not text:
         return ""
     t = str(text)
     t = _THINK.sub("", t)
     t = _THINK_LINE.sub("", t)
     t = t.replace("[Conversa主动发起对话]", "")
-    t = sanitize_meta_lines(t)          # 单一时限源：sanitize.py
+    t = sanitize_meta_lines(t)
     kept = []
     for line in t.splitlines():
         s = line.strip()
@@ -56,8 +46,7 @@ def gate_text(text: Any) -> str:
 
 
 def gate_block(block: Any) -> Any:
-    """上下文里的消息块（dict / str）就地净化，返回同一形状。
-"""
+    """就地净化 str 或 dict 消息块，返回原对象。"""
     if isinstance(block, str):
         return gate_text(block)
     if isinstance(block, dict):
@@ -68,13 +57,7 @@ def gate_block(block: Any) -> Any:
 
 
 def gate_tool_result(tool_result: Any) -> int:
-    """工具返回值进上下文前净化；返回被改动的片段数。
-
-    CallToolResult.content 是一串 TextContent / ImageContent：
-    · 有 .text 的才处理；
-    · 看起来像 JSON / 数组的整段跳过（结构化结果不能剥括号）。
-
-"""
+    """净化工具返回里的文本片段，返回改动数；JSON/数组等结构化结果整段跳过。"""
     if tool_result is None:
         return 0
     items = getattr(tool_result, "content", None)

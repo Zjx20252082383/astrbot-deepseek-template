@@ -489,10 +489,12 @@ def ensure_token(force: bool = False) -> str:
         return _token["value"]
 
 
-def call_plugin(method: str, tail: str, body=None, plugin: str | None = None):
+def call_plugin(method: str, tail: str, body=None, plugin: str | None = None,
+                timeout: float = 0):
     """tail = 'state' | 'action' | ...；plugin 默认走老前缀，新能力传 PLUGIN_WEB。
 
-    401 时刷新 token 重试一次。
+    401 时刷新 token 重试一次。timeout 传 0 用默认 8 秒；往 QQ 注话这类
+    要等 AstrBot 事件循环喘口气的调用，得自己把超时放宽。
 
 """
     plug = plugin or PLUGIN
@@ -500,7 +502,8 @@ def call_plugin(method: str, tail: str, body=None, plugin: str | None = None):
     for attempt in (0, 1):
         token = ensure_token(force=attempt == 1)
         try:
-            return _http_json(method, url, body, token)
+            return _http_json(method, url, body, token,
+                              timeout=timeout or 8)
         except urllib.error.HTTPError as e:
             if e.code == 401 and attempt == 0:
                 continue
@@ -915,7 +918,13 @@ def _bridge_inject(text: str, image_path: str = "") -> str:
     }
     if image_path:
         payload["image_path"] = image_path
-    call_plugin("POST", "chat", payload, plugin=DESK_PLUGIN)
+    try:
+        call_plugin("POST", "chat", payload, plugin=DESK_PLUGIN, timeout=20)
+    except (urllib.error.URLError, TimeoutError, OSError) as slow:
+        # AstrBot 那边正忙（在跑模型/事件循环被占）：这条多半已经进了队列，
+        # 只是没在 20 秒内应声。别让手机因此显示「桥接失败」——她的回复照样
+        # 会经 /api/desk_reply 落进聊天记录，手机轮询到就是。
+        print(f"[chat] 注入没及时应声，先当已投递：{slow}", flush=True)
     return rid
 
 
@@ -1347,6 +1356,16 @@ def _llm_config() -> tuple[str, str, str]:
         break
     model = "deepseek-v4.1-flash-1017"
     pid = str((cfg.get("provider_settings") or {}).get("default_provider_id") or "")
+    if not pid and not base:
+        # A single enabled provider is unambiguous on the local installation.
+        enabled = [p for p in cfg.get("provider", []) if p.get("enable") is True]
+        if len(enabled) == 1:
+            current = enabled[0]
+            for source in cfg.get("provider_sources", []):
+                if source.get("id") == current.get("provider_source_id"):
+                    keys = source.get("key")
+                    key = keys[0] if isinstance(keys, list) and keys else keys
+                    return source["api_base"].rstrip("/"), key, current["model"]
     if "/" in pid:
         model = pid.split("/", 1)[1]
     return base, key, model
@@ -1750,11 +1769,13 @@ def _venue_note(venue: str = "phone") -> str:
 # 这里换成她的判断：每段最多试一次，她自己决定这句要不要说。
 # 说就冒她的正常气泡；不说就保持安静——陪看本来大部分时间是安静的。
 _LIVE_SPOKE_GAP = 12          # 新画面之间至少隔 12 秒再换一句，免得两帧连着抢话
+_LIVE_SILENT_FORCE = 60       # 画面一直没大变也不能一直哑着：隔一分钟给一次开口机会
 _LIVE_LAST_SPOKE = {"ts": 0.0}
 
 # 插话用的人设：只取「她是谁 + 说话方式」这一小段。
 # 等她一句等到画面都换了。短版本照样是她的口气。
-_LIVE_PERSONA = ("你是小满，鑫鑫身边那条鲸鱼娘，蓝白配色、穿女仆装。说话短、口语、"
+ROLE_NAME = str(_scfg.get("role_name", "小满")).strip() or "小满"
+_LIVE_PERSONA = (f"你是{ROLE_NAME}，鑫鑫身边那条鲸鱼娘，蓝白配色、穿女仆装。说话短、口语、"
                  "带点黏人和调皮的劲儿，偶尔自嘲。不说客套话，不提自己是模型。")
 
 
@@ -2090,6 +2111,17 @@ def _vision_api(self):
                 her_model = "她"
             elif her is None:
                 # 她这条没生成出来（模型没通）：退回机器旁白，至少让人看见"她在看"
+                say, who, line = True, "live", text
+        elif (time.time() - float(_LIVE_LAST_SPOKE["ts"])) >= _LIVE_SILENT_FORCE:
+            # 一直在同一个视频/同一页里，画面没跨过 0.86 的「换画面」线，按段算她永远
+            # 不开口——他看到的就成了「一起看这个功能她不说话」。隔一分钟还是给她
+            # 一次说话的机会：看的还是这段，但已经能说一句了。
+            her = _live_her_line(text)
+            _LIVE_LAST_SPOKE["ts"] = time.time()
+            if isinstance(her, str) and her.strip():
+                say, who, line = True, "her", her.strip()
+                her_model = "她"
+            elif her is None:
                 say, who, line = True, "live", text
         self._send(200, {"status": "ok", "reply": line, "live": True,
                          "say": say, "who": who,
@@ -3756,6 +3788,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"status": "error", "message": "not found"})
 
     def do_POST(self):
+        if self.path.split("?")[0].startswith("/api/zhizhang/"):
+            from zhizhang_service import send_json
+            send_json(self, 403, {"error": "denied"})
+            return
         if not self._check_access():
             self._send(401, {"status": "error", "message": "unauthorized"})
             return
@@ -3972,13 +4008,51 @@ def _prewarm_chess() -> None:
         print(f"[识海控制台] 棋盘预热失败：{exc}", flush=True)
 
 
+def _start_zhizhang():
+    settings = _scfg.get("zhizhang", {})
+    if os.environ.get("ZHIZHANG_VERIFIED") != "1" and not settings.get("enabled"):
+        return None
+    try:
+        import sys
+        directory = DATA_ROOT / "data" / "zhizhang"
+        if settings.get("enabled") is True:
+            os.environ["ZHIZHANG_VERIFIED"] = "1"
+            os.environ["ZHIZHANG_TLS_CERT"] = str(directory / "cert.pem")
+            os.environ["ZHIZHANG_TLS_KEY"] = str(directory / "key.pem")
+            os.environ["ZHIZHANG_HOST"] = settings.get("host", "127.0.0.1")
+            os.environ["ZHIZHANG_RETENTION"] = settings.get("retention", "服务商保留期未核实")
+        plugins = BASE.parent / "plugins"
+        if not plugins.is_dir():
+            plugins = DATA_ROOT / "data" / "plugins"
+        sys.path.insert(0, str(plugins))
+        from zhizhang_core import start_team
+
+        def state():
+            status, payload = call_plugin("GET", "state")
+            if status != 200 or payload.get("status") != "ok":
+                raise RuntimeError("心智状态暂不可用")
+            return payload["state"]
+
+        return start_team(_llm_config, state, directory, ROLE_NAME)
+    except Exception as exc:
+        print(f"[知帐] 安全通道未启动（{type(exc).__name__}）", flush=True)
+        return None
+
+
 def main():
     if not CONFIG_FILE.exists():
         raise SystemExit(f"找不到 AstrBot 配置：{CONFIG_FILE}")
     print(f"[识海控制台] 服务地址 http://{HOST}:{PORT}/")
     print(f"[识海控制台] 数据来源 {ASTRBOT}/api/plug/{PLUGIN}/state")
     threading.Thread(target=_prewarm_chess, name="chess-prewarm", daemon=True).start()
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    with ThreadingHTTPServer((HOST, PORT), Handler) as server:
+        ledger = _start_zhizhang()
+        try:
+            server.serve_forever()
+        finally:
+            if ledger:
+                ledger.shutdown()
+                ledger.server_close()
 
 
 if __name__ == "__main__":

@@ -170,3 +170,6 @@ dev/tools/_plan_src.*
 # 外部工具包与运行日志
 /ops/douyin_post/*.apk
 /ops/douyin_post/*.log
+
+# 根目录误生成的插件运行态（真实数据在 data/plugin_data，已随 /data/ 忽略）
+/plugin_data/

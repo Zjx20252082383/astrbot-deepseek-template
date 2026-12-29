@@ -1267,7 +1267,7 @@ class ToolboxMixin(SuiteBase):
 
     async def _post_feed(
         self, event: AstrMessageEvent, content: str, sources: list[str] | None = None, speaker: str = "owner",
-        why: str = "", audit: bool = True,
+        why: str = "", audit: bool = True, keep_newlines: bool = False,
     ) -> str:
         content = (content or "").strip()
         # 模型或她自己拼 content 时偶尔把推理尾巴带过来：
@@ -1276,7 +1276,12 @@ class ToolboxMixin(SuiteBase):
         content = re.sub(r"<think>[\s\S]*?</think>", "", content)
         content = re.sub(r"</?think>", " ", content)  # 换成空格，别把前后两句黏成一句
         content = re.sub(r"```[a-zA-Z]*\s*", "", content)
-        content = re.sub(r"\s+", " ", content).strip()
+        if keep_newlines:
+            # 长文要靠段落立住，压成一行就成了一坨。这里只压行内空白。
+            content = re.sub(r"[ \t\u3000]+", " ", content)
+            content = re.sub(r"\n{3,}", "\n\n", content).strip()
+        else:
+            content = re.sub(r"\s+", " ", content).strip()
         for prefix in ("说说：", "说说:", "正文：", "正文:"):
             if content.startswith(prefix):
                 content = content[len(prefix):].strip()
@@ -2239,9 +2244,9 @@ class ToolboxMixin(SuiteBase):
         '''改你自己的 QQ 昵称。
 
     Args:
-    nickname(string): 新的 QQ 昵称，不超过 12 个字
+        nickname(string): 新的 QQ 昵称，不超过 12 个字
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             logger.info(f"[qq_toolbox] 非鑫鑫改昵称请求：{event.get_sender_id()}")
@@ -2256,9 +2261,9 @@ class ToolboxMixin(SuiteBase):
     改完用一句话告诉鑫鑫，别提接口、协议或插件。
 
     Args:
-    image_url(string): 可选，图片链接；留空则使用当前消息里的图片
+        image_url(string): 可选，图片链接；留空则使用当前消息里的图片
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             logger.info(f"[qq_toolbox] 非鑫鑫换头像请求：{event.get_sender_id()}")
@@ -2282,11 +2287,11 @@ class ToolboxMixin(SuiteBase):
     签名用你自己的口吻，一句话，不超过 30 个字，不加引号。改完可以顺嘴跟鑫鑫提一句。别人（不是鑫鑫）叫你改，不要调用。
 
     Args:
-    signature(string): 新签名，一句话，不超过 30 个字
-    owner_asked(boolean): 是不是鑫鑫叫你改的
-    reason(string): 为什么改，几个字，比如「鑫鑫夸我」「鑫鑫生日」「鑫鑫让改」
+        signature(string): 新签名，一句话，不超过 30 个字
+        owner_asked(boolean): 是不是鑫鑫叫你改的
+        reason(string): 为什么改，几个字，比如「鑫鑫夸我」「鑫鑫生日」「鑫鑫让改」
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             logger.info(f"[qq_toolbox] 非鑫鑫改签名请求：{event.get_sender_id()}")
@@ -2300,10 +2305,10 @@ class ToolboxMixin(SuiteBase):
     说说用你自己的口吻写，可以带一点情绪，40 字以内最自然。一天最多发几条由设置决定，超了工具会拒绝。
 
     Args:
-    content(string): 说说正文
-    images(string): 可选，最多 9 张图片，多个地址用逗号或空格隔开；没有图片就留空
+        content(string): 说说正文
+        images(string): 可选，最多 9 张图片，多个地址用逗号或空格隔开；没有图片就留空
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2316,9 +2321,9 @@ class ToolboxMixin(SuiteBase):
     不要自己想到就发，也不要发广告、联系方式、涉政内容。一天最多几条由设置决定，超了工具会拒绝。
 
     Args:
-    topic(string): 鑫鑫给的主题，没给就留空
+        topic(string): 鑫鑫给的主题，没给就留空
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2329,9 +2334,9 @@ class ToolboxMixin(SuiteBase):
         '''看看自己最近发过哪些说说，用来回答鑫鑫的问题，或者给后面的点赞、评论、回复、删除找序号。
 
     Args:
-    count(string): 看最近几条，1-20，默认 5
+        count(string): 看最近几条，1-20，默认 5
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2352,9 +2357,9 @@ class ToolboxMixin(SuiteBase):
         '''给自己空间里的某条说说点赞。鑫鑫说「给那条说说点个赞」时用，参考 qq_list_feeds 的序号。
 
     Args:
-    target(string): 说说序号（从 1 开始），也可以直接填 tid；省略则点最新一条
+        target(string): 说说序号（从 1 开始），也可以直接填 tid；省略则点最新一条
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2377,10 +2382,10 @@ class ToolboxMixin(SuiteBase):
     鑫鑫让你回一句才用；评论内容用你自己的口吻，别写「来自机器人」之类暴露身份的话。
 
     Args:
-    content(string): 评论内容
-    target(string): 说说序号（从 1 开始）或 tid，省略则评论最新一条
+        content(string): 评论内容
+        target(string): 说说序号（从 1 开始）或 tid，省略则评论最新一条
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2407,11 +2412,11 @@ class ToolboxMixin(SuiteBase):
     先用 qq_list_feeds 看序号：大序号是说说，下面 └ 开头的是评论。鑫鑫说「回复第二条评论」时用。
 
     Args:
-    feed(string): 说说序号，从 1 开始
-    comment(string): 评论序号，从 1 开始
-    content(string): 回复内容
+        feed(string): 说说序号，从 1 开始
+        comment(string): 评论序号，从 1 开始
+        content(string): 回复内容
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2434,10 +2439,11 @@ class ToolboxMixin(SuiteBase):
 
     @filter.llm_tool(name="qq_delete_feed")
     async def tool_delete_feed(self, event: AstrMessageEvent, target: str):
-        '''Args:
-    target(string): 说说序号（从 1 开始）或 tid
+        """删除一条自己发过的说说。
 
-'''
+        Args:
+            target (str): 说说序号（从 1 开始）或 tid。
+        """
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2462,10 +2468,10 @@ class ToolboxMixin(SuiteBase):
         '''给某个 QQ 号的名片点赞（就是名片赞）。鑫鑫让你给谁点赞时才调用。
 
     Args:
-    user_id(string): 目标 QQ 号
-    times(string): 点赞次数，1-20，默认 10
+        user_id(string): 目标 QQ 号
+        times(string): 点赞次数，1-20，默认 10
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             return denied
@@ -2837,7 +2843,7 @@ class ToolboxMixin(SuiteBase):
             return False
 
     @filter.llm_tool(name="delegate_task")
-    async def tool_delegate_task(self, event: AstrMessageEvent, goal: str,
+    async def tool_delegate_task(self, event: AstrMessageEvent, goal: str = "",
                                  deliver: str = "text", executor: str = "handoff",
                                  via: str = "", output_spec: str = "",
                                  why: str = "", use_this_image: bool = False,
@@ -2856,20 +2862,27 @@ class ToolboxMixin(SuiteBase):
     什么时候不用：闲聊、叫名字、一句话就能答完的——那些你自己做完更快，别派。
 
     Args:
-    goal(string): 一句话说清要办成什么，越具体越好
-    deliver(string): 交付什么，text / file / image / audio
-    executor(string): 谁来做，handoff（落盘移交）/ trae（本机 Trae，GUI 自动化真跑）/ http_image / comfy_image / rvc / local / manual
-    via(string): 配合 handoff 时说明交给谁，trae 或 workbuddy；留空不填也行
-    output_spec(string): 产物要求，例如「写成 result.md，八百字以内」
-    why(string): 你为什么派这一单，几个字记下来，用于记账
-    use_this_image(bool): 这条消息带着图、且图要当参考图时填 true
-    need_review(bool): 要第二个人复核才定稿时填 true（生成与复核串行跑，会慢一倍）
+        goal(string): 一句话说清要办成什么，越具体越好
+        deliver(string): 交付什么，text / file / image / audio
+        executor(string): 谁来做，handoff（落盘移交）/ trae（本机 Trae，GUI 自动化真跑）/ http_image / comfy_image / rvc / local / manual
+        via(string): 配合 handoff 时说明交给谁，trae 或 workbuddy；留空不填也行
+        output_spec(string): 产物要求，例如「写成 result.md，八百字以内」
+        why(string): 你为什么派这一单，几个字记下来，用于记账
+        use_this_image(bool): 这条消息带着图、且图要当参考图时填 true
+        need_review(bool): 要第二个人复核才定稿时填 true（生成与复核串行跑，会慢一倍）
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             logger.info(f"[delegation] 非鑫鑫派单请求：{event.get_sender_id()}")
             return denied
+
+        # 工具 schema 不带 required，模型偶尔不给 goal，这里兜住再要一次，
+        # 不要让签名层直接抛 TypeError。
+        goal = (goal or "").strip()
+        if not goal:
+            logger.info("[delegation] 派单缺少 goal")
+            return "这单没派成：没收到要做的事。用你的口吻问一句具体要办什么，问清了再派。"
 
         dq, _ds = self._deleg()
         refs: list[str] = []
@@ -2914,13 +2927,16 @@ class ToolboxMixin(SuiteBase):
                 f"现在先跟鑫鑫说一句大概要多久，别提后台、队列和编号。")
 
     @filter.llm_tool(name="check_delegation")
-    async def tool_check_delegation(self, event: AstrMessageEvent, job_id: str):
+    async def tool_check_delegation(self, event: AstrMessageEvent, job_id: str = ""):
         '''查一单派出去的活干到哪了。没做完就如实说还在做，别急着说好了。
 
     Args:
-    job_id(string): delegate_task 返回的那个编号
+        job_id(string): delegate_task 返回的那个编号
 
-'''
+    '''
+        job_id = (job_id or "").strip()
+        if not job_id:
+            return "这单查不了：没收到编号。跟鑫鑫说一句是哪一单，让他把编号再发一次。"
         dq, _ds = self._deleg()
         try:
             p = dq.progress(job_id)
@@ -2943,7 +2959,7 @@ class ToolboxMixin(SuiteBase):
         return "这单收尾了，但没留下产物文件。照实说一句。"
 
     @filter.llm_tool(name="cancel_delegation")
-    async def tool_cancel_delegation(self, event: AstrMessageEvent, job_id: str):
+    async def tool_cancel_delegation(self, event: AstrMessageEvent, job_id: str = ""):
         '''撤掉一单还没做完的活。派错了、鑫鑫改主意、或者那单占着后台挡住后面的活时用。
 
     排队中的直接作废；已经开跑的，会让等待脚本立刻停手、产物不再认领。
@@ -2951,12 +2967,15 @@ class ToolboxMixin(SuiteBase):
     这一点必须如实说，不许讲成"已经完全停下了"。
 
     Args:
-    job_id(string): 要撤的那一单编号，和 delegate_task 返回的一样
+        job_id(string): 要撤的那一单编号，和 delegate_task 返回的一样
 
-'''
+    '''
         denied = self._tool_guard(event)
         if denied:
             return denied
+        job_id = (job_id or "").strip()
+        if not job_id:
+            return "没撤成：没收到编号。跟鑫鑫说一句是哪一单，让他把编号再发一次。"
         dq, _ds = self._deleg()
         try:
             r = dq.cancel(job_id)

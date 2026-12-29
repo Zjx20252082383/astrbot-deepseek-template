@@ -631,9 +631,9 @@ class UsageMixin(SuiteBase):
     token 数是用花销除以单价估出来的，问到就报这个估算值，别回答「看不到 token」。
 
     Args:
-    part(string): 想看哪部分：balance（只剩多少）、spend（花了多少 / 用了多少 token）、all（都看），默认 all
+        part(string): 想看哪部分：balance（只剩多少）、spend（花了多少 / 用了多少 token）、all（都看），默认 all
 
-'''
+    '''
         if not self._usage_cfg("enabled", True):
             return "用量功能关着，这次说一句「先不看了」带过就行，别解释设置。"
         if not self._api_key():

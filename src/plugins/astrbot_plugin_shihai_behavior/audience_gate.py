@@ -1,11 +1,7 @@
-"""SBP-1 受话人闸门纯函数。
+"""群消息受话人闸门。
 
-判定三类：
-1. act=meta 的多人群发 → 拦
-2. E1 指示词（硬证据）指向单数受话人 → 拦
-3. E2 语用 + E3 上下文 同时成立（软证据）→ 拦
-
-设计纪律：宁可漏放，不可误杀。E2/E3 必须同时成立才拦。
+meta 自述、E1 单数指称直接拦；E2 私聊语境必须和 E3 回应语气同时成立才拦。
+宁可漏放，不可误杀。E1/E2/E3 对应下面三组正则。
 """
 
 import re
@@ -59,8 +55,7 @@ def hit_e3(text):
 
 
 def addressee_guess(text, from_owner=True):
-    """粗判受话人：owner / group-all / unknown。
-"""
+    """粗判受话人：命中 meta/E1，或 owner 发来的 E2，都算 owner，否则 group-all。"""
     t = text or ""
     if is_meta(t) or hit_e1(t):
         return "owner"
@@ -70,11 +65,7 @@ def addressee_guess(text, from_owner=True):
 
 
 def gate(text, target_kind="group", target_size=4, act=None):
-    """发送前闸门。
-
-    返回 {"ok": True} 或 {"ok": False, "code", "hint"}。
-
-"""
+    """发送前闸门，返回 {"ok": True} 或带 code/hint 的拦截结果。"""
     t = text or ""
     multi_group = (target_kind == "group" and int(target_size or 0) > 1)
 
@@ -103,11 +94,7 @@ def gate(text, target_kind="group", target_size=4, act=None):
 
 
 def strip_second_person(text):
-    """把私语改写成公开话（保守改写，不做语义重写）。
-
-    只处理最明显的三处：我这边→我 / 跟你→（删除）/ 你让我→让我
-
-"""
+    """保守替换第二人称措辞，不做语义重写。"""
     t = text or ""
     t = re.sub(r"我这边", "我", t)
     t = re.sub(r"跟你", "跟你们", t)

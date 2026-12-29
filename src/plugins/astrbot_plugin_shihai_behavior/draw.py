@@ -496,7 +496,7 @@ class DrawMixin:
     prompt 写具体的画面描述（主体 + 场景 + 风格），越具体画得越好，不要写真实人名。
 
     Args:
-    prompt(string): 画面描述，如"一只蓝色小锦鲤在月光下的海面游泳，卡通风格"。
+        prompt(string): 画面描述，如"一只蓝色小锦鲤在月光下的海面游泳，卡通风格"。
 
 """
         prompt = (prompt or "").strip()
@@ -643,15 +643,15 @@ class DrawMixin:
     跟鑫鑫说好"想发什么"、他说了可以发之后再调这个：caption 必须照着刚才
 
     Args:
-    title(string): 视频下方短标题，20 字内，不写句号、不写话题
-    caption(string): 描述正文，一两句、100 字内，不与 title 重复；留空则重发上次草稿
-    draw_prompt(string): 画面的动作/表情/场景/光线；长相已由参考图锁定，别重复描写
-    media_path(string): 已有图片绝对路径（可选）
-    mode(string): "video" 竖屏视频（推荐）/"image" 图文
-    voice_tone(string): 配音语气，写具体，如"困得说话很慢"（可选）
-    sing_path(string): 要唱的音频，填 "latest"（可选）
-    lead_text(string): 唱歌开场念的那句（可选，不填就念 caption）
-    anchor(string): 是什么让你此刻想发这条——哪条视频、哪句话、刚发生的哪件事。必须写具体；caption 的第一句要落在它上面，不许换题
+        title(string): 视频下方短标题，20 字内，不写句号、不写话题
+        caption(string): 描述正文，一两句、100 字内，不与 title 重复；留空则重发上次草稿
+        draw_prompt(string): 画面的动作/表情/场景/光线；长相已由参考图锁定，别重复描写
+        media_path(string): 已有图片绝对路径（可选）
+        mode(string): "video" 竖屏视频（推荐）/"image" 图文
+        voice_tone(string): 配音语气，写具体，如"困得说话很慢"（可选）
+        sing_path(string): 要唱的音频，填 "latest"（可选）
+        lead_text(string): 唱歌开场念的那句（可选，不填就念 caption）
+        anchor(string): 是什么让你此刻想发这条——哪条视频、哪句话、刚发生的哪件事。必须写具体；caption 的第一句要落在它上面，不许换题
 """
         import subprocess
         from datetime import datetime
@@ -716,6 +716,24 @@ class DrawMixin:
         if not caption:
             return "文案去掉语气标注之后是空的，正文没写。"
 
+        # 已确认的抖音长文草稿优先级最高：这一轮模型传了什么都以草稿原文为准；
+        # lead_text 留空让视频链只念首句背景，mode 固定走已接通的视频发布。
+        _lf_locked = False
+        try:
+            from .modules import douyin_longform as _lf_mod
+            _lf = _lf_mod.load_draft()
+        except Exception:  # noqa: BLE001 - 草稿读不到就按普通发布走
+            _lf = {}
+        if _lf and _lf.get("status") == "approved":
+            caption = str(_lf.get("caption") or caption)
+            title = str(_lf.get("title") or "")
+            anchor = str(_lf.get("anchor") or anchor)
+            if not media_path and str(_lf.get("image") or "").strip():
+                media_path = str(_lf["image"]).strip()
+            lead_text = ""
+            mode = "video"
+            _lf_locked = True
+            logger.info("[post_douyin] 锁定已确认长文草稿 %s", _lf.get("id"))
 
         # 待批念头还在，就把这次要发的一堆字段一起拿去比对——
         # 只比对 caption 会误伤（她常把画面写进 draw_prompt、把话写进 lead_text）。
@@ -724,7 +742,7 @@ class DrawMixin:
             _idea = idea_mod.load_idea()
         except Exception:  # noqa: BLE001 - 台账读不到就当没有，不拦发布
             _idea = {}
-        if _idea:
+        if _idea and not _lf_locked:
             _sim = idea_mod.best_overlap(
                 _idea["text"], (caption, anchor, lead_text, draw_prompt, title))
             if _sim < idea_mod.MIN_OVERLAP:
@@ -903,6 +921,12 @@ class DrawMixin:
             idea_mod.clear_idea()
         except Exception:  # noqa: BLE001
             pass
+        # 长文草稿只在本次发布正文与草稿一致时清，普通短视频成功不影响它。
+        try:
+            from .modules import douyin_longform as longform_mod
+            longform_mod.mark_published(caption)
+        except Exception:  # noqa: BLE001
+            pass
 
     async def _publish_pending(self, pending_file: Path, state_file: Path,
                                     proj: Path) -> str:
@@ -1029,7 +1053,7 @@ class DrawMixin:
     没有别的内容时，那基本就是验证码。
 
     Args:
-    code(string): 手机上收到的 6 位数字验证码
+        code(string): 手机上收到的 6 位数字验证码
 """
         from datetime import datetime
 
@@ -1086,7 +1110,7 @@ class DrawMixin:
     鑫鑫问起"有人赞你吗"、或者你自己想知道有没有人喜欢你写的东西时用。
 
     Args:
-    where(string): "qzone" 只看 QQ 空间，"douyin" 只看抖音，"all" 两边都看
+        where(string): "qzone" 只看 QQ 空间，"douyin" 只看抖音，"all" 两边都看
 
 """
         where = str(where or "").strip().lower()
@@ -1161,13 +1185,12 @@ class DrawMixin:
                                     match: str = "", reply_text: str = ""):
         """回抖音某一条评论。找到那条、把话填好、直接发出去。
 
-    一次到底：找到那条、填好、直接发出去。
+        一次到底：找到那条、填好、直接发出去。
 
-    Args:
-    match(string): 用对方昵称或评论里的一句话定位要回哪条，
-    例如"无一"或"没关系的，慢慢来"。不确定就先看看评论区。
-    reply_text(string): 要回的话，你自己写，一两句，自然一点
-"""
+        Args:
+            match (str): 用对方昵称或评论里的一句话定位要回的那条，例如“无一”或“没关系的，慢慢来”；不确定就先看评论区。
+            reply_text (str): 要回的话，用你自己的语气写，一两句，自然一点。
+        """
         import subprocess
         import re as _re
 
@@ -1265,7 +1288,7 @@ class DrawMixin:
     返回的是画面描述，你照自己的口气转述，别提工具、接口这些词。
 
     Args:
-    prompt(string): 想问画面里的什么，比如"他在用什么软件"，可不填
+        prompt(string): 想问画面里的什么，比如"他在用什么软件"，可不填
 """
         import requests as _rq
 
@@ -1341,7 +1364,7 @@ class DrawMixin:
     同一套脸，换完两边一起变。
 
     Args:
-    mood(string): 表情 id，只能填：calm/happy/love/sulk/sleepy/confused/stare/surprised/proud/excited/sad/drool
+        mood(string): 表情 id，只能填：calm/happy/love/sulk/sleepy/confused/stare/surprised/proud/excited/sad/drool
 """
         import requests as _rq
 
@@ -1688,7 +1711,7 @@ class DrawMixin:
     别凭印象说。返回带时间和来源的清单。
 
     Args:
-    count(int): 看最近几条，1-20，默认 5
+        count(int): 看最近几条，1-20，默认 5
 
 """
         n = max(1, min(20, int(count or 5)))
@@ -1727,8 +1750,8 @@ class DrawMixin:
     刷完想追某一条，直接用那条的 id 去看或评论。
 
     Args:
-    rounds(int): 刷几屏，1-5，默认 2
-    look(bool): 要不要叠一层本地识图，默认要；只想要标题时传 false
+        rounds(int): 刷几屏，1-5，默认 2
+        look(bool): 要不要叠一层本地识图，默认要；只想要标题时传 false
 
 """
         rounds = max(1, min(5, int(rounds or 2)))
@@ -1785,10 +1808,10 @@ class DrawMixin:
     搜完会自己打开前几条真看一眼文案，不只给标题。
 
     Args:
-    keyword(string): 想搜什么，例如"猫咪""三角洲行动"
-    rounds(int): 翻几屏，1-4，默认 2
-    look(bool): 要不要本地识别画面内容，默认要
-    peek(int): 搜完顺手打开前几条看文案，0-3，默认 2
+        keyword(string): 想搜什么，例如"猫咪""三角洲行动"
+        rounds(int): 翻几屏，1-4，默认 2
+        look(bool): 要不要本地识别画面内容，默认要
+        peek(int): 搜完顺手打开前几条看文案，0-3，默认 2
 
 """
         keyword = (keyword or "").strip()
@@ -1893,9 +1916,9 @@ class DrawMixin:
     验完对照材料说清：支持、推翻、仍不确定；不确定的留着，下次换说法再验。
 
     Args:
-    hypothesis(string): 待验证的说法，一句完整的话，不是关键词
-    query(string): 从假设里抠出的搜索词，2-4 字；不传则用假设开头，效果差些
-    rounds(int): 翻几屏，1-4，默认 2
+        hypothesis(string): 待验证的说法，一句完整的话，不是关键词
+        query(string): 从假设里抠出的搜索词，2-4 字；不传则用假设开头，效果差些
+        rounds(int): 翻几屏，1-4，默认 2
 
 """
         hypothesis = (hypothesis or "").strip()
@@ -1975,9 +1998,9 @@ class DrawMixin:
     只想吐槽或"有点意思"，用 douyin_comment，不要占这个配额。
 
     Args:
-    video_id(string): 视频 id，douyin_feed / douyin_gap 返回的那串数字
-    target(string): doubao 或 qiuqiu
-    question(string): 要说的话，一两句，60 字内
+        video_id(string): 视频 id，douyin_feed / douyin_gap 返回的那串数字
+        target(string): doubao 或 qiuqiu
+        question(string): 要说的话，一两句，60 字内
 
 """
         video_id = (video_id or "").strip()
@@ -2068,8 +2091,8 @@ class DrawMixin:
     video_id 从 douyin_feed 或 douyin_search 的结果里挑一个（19 位数字）。
 
     Args:
-    video_id(string): 要评哪条视频，19 位数字 id
-    text(string): 要留的话，你自己写，一两句，像你看完真的想说的
+        video_id(string): 要评哪条视频，19 位数字 id
+        text(string): 要留的话，你自己写，一两句，像你看完真的想说的
 
 """
         proj = REPO

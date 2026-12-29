@@ -927,7 +927,7 @@ class DafeiyuCoreMixin:
         """戳一戳某人。任何人都可以让我戳人玩。
 
     Args:
-    user_id (str): 要戳的QQ号
+        user_id (str): 要戳的QQ号
 
 """
         try:
@@ -1286,7 +1286,7 @@ class DafeiyuCoreMixin:
         """主动用语音说话：把想说的话变成QQ语音发出去。文本开头先写【语气：……】标注情绪和节奏（如【语气：开心带笑，语速快】【语气：委屈，带叹息和哭腔】），再写要说的话。想用声音表达情绪、念点东西给鑫鑫听、活跃气氛时主动用，但别每句话都用。
 
     Args:
-    text (str): 以【语气】标注开头 + 要说的话，建议50字以内
+        text (str): 以【语气】标注开头 + 要说的话，建议50字以内
 
 """
         try:
@@ -1332,7 +1332,7 @@ class DafeiyuCoreMixin:
         """查询一个QQ号的基本资料（昵称、等级等）。查QQ资料【必须且只能】用这个工具，不要扫端口、不要调HTTP接口、不要执行代码。
 
     Args:
-    user_id (str): 要查询的QQ号
+        user_id (str): 要查询的QQ号
 
 """
         try:
@@ -1448,8 +1448,8 @@ class DafeiyuCoreMixin:
         """把一个网页截图发给鑫鑫并附上自己的看法。当看到有趣的东西、查到有用的资料时用这个分享给鑫鑫。
 
     Args:
-    url (str): 网页地址（https:// 开头）
-    comment (str): 大肥鱼自己的一句话点评
+        url (str): 网页地址（https:// 开头）
+        comment (str): 大肥鱼自己的一句话点评
 
 """
         screenshot = f"https://image.thum.io/get/width/800/{url}"
@@ -1473,7 +1473,7 @@ class DafeiyuCoreMixin:
         """查询某个城市今天的天气（简单版）。
 
     Args:
-    city (str): 城市名，如 北京
+        city (str): 城市名，如 北京
 
 """
         try:
@@ -1531,7 +1531,7 @@ class DafeiyuCoreMixin:
     同一轮对话里不要就同一件事重复写；如果本次已经写过，就不要再调本工具。
 
     Args:
-    content (str): 日记正文（一段完整的话，可以用自己的语气写得活泼一点）
+        content (str): 日记正文（一段完整的话，可以用自己的语气写得活泼一点）
 
 """
         try:
@@ -1569,10 +1569,11 @@ class DafeiyuCoreMixin:
 
     @filter.llm_tool("read_diary")
     async def read_diary(self, event: AstrMessageEvent, count: int):
-        """Args:
-    count (int): 想看最近几条日记，比如 3
+        """读取最近写的日记。
 
-"""
+        Args:
+            count (int): 想看最近几篇，比如 3；最多返回 30 篇。
+        """
         try:
             return await self._read_diary_impl(count)
         except Exception as e:
@@ -1860,7 +1861,7 @@ class DafeiyuCoreMixin:
         """发一张表情包活跃气氛。keyword 必须是图库里有的主题词（如 开心、生气、卖萌、委屈、摸鱼），从自己的表情包图库里挑最匹配的发送；不确定有哪些词时先调 sticker_tags 看清单。
 
     Args:
-    keyword (str): 表情包主题关键词，如 开心
+        keyword (str): 表情包主题关键词，如 开心
 
 """
         try:
@@ -2157,7 +2158,7 @@ class DafeiyuCoreMixin:
         """把当前这条消息里的表情收进自己的图库。支持普通图片、QQ黄脸、超级表情。tag 为情绪词标签。必须在表情同一条消息（或引用该表情）时调用。
 
     Args:
-    tag (str): 给这张表情打的标签（情绪词，如 狗头、开心、无语）
+        tag (str): 给这张表情打的标签（情绪词，如 狗头、开心、无语）
 
 """
         try:
@@ -2405,7 +2406,7 @@ class DafeiyuCoreMixin:
         """搜索AstrBot官方插件市场，看看有什么现成插件可以装。返回插件ID、功能简介和版本。
 
     Args:
-    keyword (str): 搜索关键词，比如 表情包、签到、点歌
+        keyword (str): 搜索关键词，比如 表情包、签到、点歌
 
 """
         try:

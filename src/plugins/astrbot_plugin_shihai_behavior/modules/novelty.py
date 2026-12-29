@@ -194,6 +194,10 @@ class Novelty:
             st = str(t.get("status") or "")
             if st in ("done", "ignored", "expired", "cancelled"):
                 continue
+            # 快递单独由 express_lines 给（会说成"几件、哪家"），
+            # 这里再报一遍"取快递：菜鸟"就是同一件事说两遍。
+            if str(t.get("kind") or "") == "express_pickup":
+                continue
             title = str(t.get("title") or "").strip()
             if title:
                 out.append(title)
@@ -212,11 +216,53 @@ class Novelty:
             pass
         return out
 
+    def express_lines(self, limit: int = 2) -> List[str]:
+        """今天真发生过的取件事实（读 tasks.json，不是聊天记录）。
+
+        为什么要单独给这两句：她刷到"取完三个快递"这种事后只能凭感觉接一句
+        "有点想家"——因为手里没有"取了几件、哪家、取完还是没取"这一层。
+        给她真事实，情绪才有落点。
+
+        已取的那条按 completed_at 判断是不是今天；还没取的给件数和快递公司。
+        """
+        try:
+            raw = json.loads((self.data_dir / "tasks.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        rows = raw.get("tasks") or []
+        today = time.strftime("%Y-%m-%d")
+        picked: List[str] = []
+        waiting: List[str] = []
+        for t in rows:
+            try:
+                if str(t.get("kind") or "") != "express_pickup":
+                    continue
+                st = str(t.get("status") or "")
+                name = str(t.get("title") or "").replace("取快递：", "").strip() or "快递"
+                if st == "archived" or st == "done":
+                    at = float(t.get("completed_at") or t.get("updated_at") or 0)
+                    if not at:
+                        continue
+                    if time.strftime("%Y-%m-%d", time.localtime(at)) == today:
+                        picked.append(name)
+                elif st in ("pending_confirm", "awaiting_confirm", "planned",
+                            "reminded", "deferred"):
+                    waiting.append(name)
+            except (TypeError, ValueError):
+                continue
+        out: List[str] = []
+        if picked:
+            out.append(f"今天已经取了 {len(picked)} 件快递（{'、'.join(picked[:4])}）")
+        if waiting:
+            out.append(f"还有 {len(waiting)} 件快递在驿站等着取（{'、'.join(waiting[:4])}）")
+        return out[:limit]
+
     def pool(self) -> List[str]:
-        """外部素材候选：课表 / 待办 / 账本统计。按可用性给，最多 6 条。
+        """外部素材候选：取件事实 / 课表 / 待办 / 账本统计。按可用性给，最多 6 条。
 """
         items: List[str] = []
         try:
+            items.extend(self.express_lines())
             items.extend(self.today_classes())
             items.extend(self.open_tasks())
             items.extend(self.ledger_stats())
@@ -234,9 +280,12 @@ class Novelty:
 
     # ---------------- 唱过的歌 ----------------
 
-    def songs(self, limit: int = 8, days: int = 7) -> List[str]:
-        """从来进不了她的候选清单——等于导入了也看不见。两处一起扫。
-"""
+    def _library_titles(self) -> List[str]:
+        """伴奏库里的歌名（剥掉下载尾巴和括注版本），去重保序。
+
+        两个目录要一起扫：下载来的和手工放进 cover_library 的，
+        少扫一处就有歌进不了她的候选清单——等于导入了也看不见。
+        """
         dirs = [self.data_dir.parent / "astrbot_plugin_ai_cover" / "downloads",
                 self.data_dir / "cover_library"]
         titles: List[str] = []
@@ -255,10 +304,26 @@ class Novelty:
                 name = re.sub(r"\s*[（(][^）)]*[）)]", "", name).strip()
                 if name and name not in titles:
                     titles.append(name)
+        return titles
+
+    def songs(self, limit: int = 8, days: int = 7) -> List[str]:
+        """这次可以真唱的候选：库里有伴奏、最近没唱过、没被鑫鑫否掉。
+"""
+        titles = self._library_titles()
         sung = set(self.recent("sing", days))
         banned = set(self.recent("sing_ban", 3650))
         fresh = [t for t in titles if t not in sung and t not in banned]
         return (fresh or [t for t in titles if t not in banned])[:limit]
+
+    def singable(self, limit: int = 20) -> List[str]:
+        """库里所有能唱的歌，不管最近唱没唱过。
+
+        专门给"嘴里提到歌名"这类判断用：只要库里有伴奏就算唱得出来。
+        最近唱过的那首仍然可以提「想唱」，只是别一天唱三遍——
+        那是反重复要管的事，不是"不许提"。
+        """
+        banned = set(self.recent("sing_ban", 3650))
+        return [t for t in self._library_titles() if t not in banned][:limit]
 
     def songs_block(self) -> str:
         cand = self.songs()

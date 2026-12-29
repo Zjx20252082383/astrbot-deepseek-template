@@ -1097,9 +1097,9 @@ class VoiceMixin(SuiteBase):
     注意：如果用户想听完整的、带伴奏的真实歌曲（哪怕是说"唱首XX"），不要用本工具，改用 cover_song_by_name。
 
     Args:
-    lyrics(string): 要唱的歌词或歌名，最多 200 字
+        lyrics(string): 要唱的歌词或歌名，最多 200 字
 
-'''
+    '''
         if not self._voice_cfg("sing_enabled", True):
             return '唱歌功能暂时关着，跟用户说一句"下次再唱"带过就行。'
         raw = (lyrics or "").strip()

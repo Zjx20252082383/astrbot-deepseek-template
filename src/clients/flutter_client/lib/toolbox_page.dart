@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'zhizhang/ui/plugin_stub.dart'
+    if (dart.library.io) 'zhizhang/ui/plugin.dart';
 
 import 'api.dart';
 import 'chess_page.dart';
@@ -313,6 +316,17 @@ class _ToolboxPageState extends State<ToolboxPage> {
             _douyinCard(),
             const SizedBox(height: 12),
             _promiseCard(),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              _card(
+                title: '知帐',
+                subtitle: '本地账单与省钱方案',
+                child: _entry(
+                  icon: Icons.account_balance_wallet_outlined,
+                  title: '打开知帐',
+                  hint: '分析消费，和小满聊聊怎么省钱',
+                  onTap: () => openZhizhang(context, widget.base),
+                ),
+              ),
             const SizedBox(height: 12),
             _expressCard(theme),
             const SizedBox(height: 12),
