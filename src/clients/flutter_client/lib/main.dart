@@ -238,6 +238,7 @@ class _ConsolePageState extends State<ConsolePage> {
   int _tab = 0;
   bool _floatingOn = false;
   bool _floatingBusy = false;
+  final ValueNotifier<int> _settingsRefresh = ValueNotifier<int>(0);
 
   /// 去掉地址尾部的 /chat、/nebula 之类，拿到纯净的服务根
   String get _base {
@@ -344,8 +345,10 @@ class _ConsolePageState extends State<ConsolePage> {
   void _switchTab(int index) {
     if (index == _tab) return;
     setState(() => _tab = index);
-    // 观测台那个设置页是原生的，进去顺手刷一次悬浮球状态
-    if (index == 2) _refreshFloating();
+    if (index == 2) {
+      _refreshFloating();
+      _settingsRefresh.value++;
+    }
   }
 
   Future<void> _prepare() async {
@@ -377,6 +380,10 @@ class _ConsolePageState extends State<ConsolePage> {
   }
 
   void _retry() {
+    if (_tab == 2) {
+      _settingsRefresh.value++;
+      return;
+    }
     _controller = null;
     setState(() {
       _error = null;
@@ -405,6 +412,7 @@ class _ConsolePageState extends State<ConsolePage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _settingsRefresh.dispose();
     super.dispose();
   }
 
@@ -645,6 +653,7 @@ class _ConsolePageState extends State<ConsolePage> {
               onToggleFloating: _toggleFloating,
               onChangeAddress: () => Navigator.of(context).pop(),
               onOpenChat: () => _switchTab(0),
+              refreshSignal: _settingsRefresh,
             ),
           ],
         ),

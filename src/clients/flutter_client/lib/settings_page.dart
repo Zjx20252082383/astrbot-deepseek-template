@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'api.dart';
@@ -29,6 +31,7 @@ class SettingsPage extends StatefulWidget {
     required this.onToggleFloating,
     required this.onChangeAddress,
     required this.onOpenChat,
+    this.refreshSignal,
   });
 
   final String base;
@@ -38,6 +41,7 @@ class SettingsPage extends StatefulWidget {
   final Future<void> Function() onToggleFloating;
   final VoidCallback onChangeAddress;
   final VoidCallback onOpenChat;
+  final Listenable? refreshSignal;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -51,15 +55,28 @@ class _SettingsPageState extends State<SettingsPage> {
 
   int _botTs = 0;
   int _meTs = 0;
+  Timer? _pingTimer;
 
   @override
   void initState() {
     super.initState();
     _ping();
+    _pingTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (!_pinging) _ping();
+    });
+    widget.refreshSignal?.addListener(_ping);
     _loadAvatars();
   }
 
+  @override
+  void dispose() {
+    widget.refreshSignal?.removeListener(_ping);
+    _pingTimer?.cancel();
+    super.dispose();
+  }
+
   Future<void> _ping() async {
+    if (_pinging) return;
     setState(() {
       _pinging = true;
       _pingMsg = null;
@@ -318,27 +335,42 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _heading() {
     final ok = _pingOk;
     final color = ok == null ? kDim : (ok ? kCyan : const Color(0xFFD95757));
+    final failed = ok == false && !_pinging && _pingMsg != null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(2, 4, 2, 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '观测台',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.0,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              const Text(
+                '观测台',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.0,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: badge(
+                  _pinging ? '连接中' : (ok == null ? '未测' : (ok ? '在线' : '离线')),
+                  color: color,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 3),
-            child: badge(
-              _pinging ? '连接中' : (ok == null ? '未测' : (ok ? '在线' : '离线')),
-              color: color,
+          if (failed) ...[
+            const SizedBox(height: 6),
+            Text(
+              _pingMsg!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Color(0xFFD95757)),
             ),
-          ),
+          ],
         ],
       ),
     );
