@@ -287,9 +287,23 @@ class _DouyinPageState extends State<DouyinPage> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: Image.network(
-                    '${widget.base}/douyin_shot/${Uri.encodeComponent(shot)}',
+                    '${widget.base}/douyin_shot/${Uri.encodeComponent(shot)}?w=720',
                     height: 150,
                     fit: BoxFit.cover,
+                    cacheWidth: 720,
+                    loadingBuilder: (context, child, progress) {
+                      if (progress == null) return child;
+                      return const SizedBox(
+                        height: 150,
+                        child: Center(
+                          child: SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      );
+                    },
                     errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                   ),
                 ),
@@ -413,9 +427,23 @@ class _DouyinPageState extends State<DouyinPage> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: Image.network(
-                    '${widget.base}/douyin_post/${Uri.encodeComponent(file)}',
+                    '${widget.base}/douyin_post/${Uri.encodeComponent(file)}?w=720',
                     height: 160,
                     fit: BoxFit.cover,
+                    cacheWidth: 720,
+                    loadingBuilder: (context, child, progress) {
+                      if (progress == null) return child;
+                      return const SizedBox(
+                        height: 160,
+                        child: Center(
+                          child: SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      );
+                    },
                     errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                   ),
                 ),

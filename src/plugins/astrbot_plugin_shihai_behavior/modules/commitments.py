@@ -684,9 +684,18 @@ class CommitmentLedger:
                 if not x.due_ts or 0 < (x.due_ts - now) <= BRIEF_WINDOW_SEC]
         if not rows:
             return ""
+        # 注入给模型的清单也要剥掉“我不催/提他一句”这类口述指令壳，
+        # 否则模型容易把记账时的元话语当成事项本身继续复述。原始账不改。
+        try:
+            from .agenda_check import display_text, strip_trailing_time_paren
+        except ImportError:  # 单文件脚本直接加载本模块时没有包上下文
+            from agenda_check import display_text, strip_trailing_time_paren
+
         lines = []
         for x in rows[: max(1, int(max_n))]:
+            text = display_text(x.text)
             if x.due_ts:
+                text = strip_trailing_time_paren(text)
                 left = x.due_ts - now
                 if left < 3600:
                     when = "还有 %d 分钟" % max(1, int(left // 60))
@@ -695,9 +704,9 @@ class CommitmentLedger:
                 else:
                     when = "还有 %d 天" % int(left // 86400)
                 spec = f"{x.due_text}，" if x.due_text else ""
-                lines.append(f"- {x.text}（{spec}{when}）")
+                lines.append(f"- {text}（{spec}{when}）")
             else:
-                lines.append(f"- {x.text}（没说时间）")
+                lines.append(f"- {text}（没说时间）")
         return "【你答应过还没做完的事】\n" + "\n".join(lines)
 
     # ---------- 工具入口（鑫鑫明确要求时记账，比自动抽取可控） ----------

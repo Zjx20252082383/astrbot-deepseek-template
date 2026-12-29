@@ -268,6 +268,27 @@ extension _Insights on _PageState {
               const Text(
                 '报告、问题与回复加密保存在本机。普通聊天和 QQ 无查账入口。关闭授权会停止后续发送，不能收回已送达的数据。',
               ),
+              if (widget.onConnectAi != null) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.cloud_sync_outlined),
+                  title: Text(_client == null
+                      ? '连接电脑 AI 解读（可选）'
+                      : '电脑 AI 已连接'),
+                  subtitle: Text(
+                    _client == null
+                        ? '不配对也能完整记账和看本地分析；需要小满深度解读时再连。'
+                        : dialog.consent.recipient,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    final connect = widget.onConnectAi!;
+                    Navigator.pop(context);
+                    connect();
+                  },
+                ),
+                const Divider(height: 24),
+              ],
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('AI 汇总分析'),
@@ -779,7 +800,7 @@ extension _Insights on _PageState {
                     ),
                   ],
                 ),
-                if (widget.analysisClient != null && !dialog.allowed)
+                if (_client != null && !dialog.allowed)
                   TextButton.icon(
                     onPressed: _preferences,
                     icon: const Icon(Icons.shield_outlined),

@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform, kIsWeb;
+    show defaultTargetPlatform, TargetPlatform, kIsWeb, ValueListenable;
 
 import '../analysis/engine.dart';
 import '../conversation/client.dart';
@@ -41,6 +41,8 @@ class ZhizhangPage extends StatefulWidget {
     this.open = openLocalBills,
     this.demo = false,
     this.analysisClient,
+    this.clientListenable,
+    this.onConnectAi,
     this.pick = selectBill,
   }) : sampleFiles = false;
 
@@ -49,6 +51,8 @@ class ZhizhangPage extends StatefulWidget {
     this.open = openSampleFiles,
     this.pick = selectBill,
     this.analysisClient,
+    this.clientListenable,
+    this.onConnectAi,
   }) : demo = true,
        sampleFiles = true;
 
@@ -56,7 +60,15 @@ class ZhizhangPage extends StatefulWidget {
   final Future<BillRepository> Function() open;
   final BillPicker pick;
   final bool demo;
+
+  /// 测试或独立入口直接给好的电脑端客户端。
   final AnalysisClient? analysisClient;
+
+  /// 正式入口在后台恢复配对时，客户端可能晚于账本打开到达，用它热更新对话。
+  final ValueListenable<AnalysisClient?>? clientListenable;
+
+  /// 「分析与隐私」里打开可选的电脑配对页；为空则不显示该入口（测试/离线包）。
+  final Future<void> Function()? onConnectAi;
   @override
   State<ZhizhangPage> createState() => _PageState();
 }
@@ -128,6 +140,7 @@ typedef _Filter = ({String title, bool Function(MonthReport, Entry) includes});
 class _PageState extends State<ZhizhangPage> {
   BillRepository? _book;
   BillRepository get book => _book!;
+  AnalysisClient? _client;
   late Map<String, SavedRow> rows;
   late Map<String, ImportBatch> batches;
   late List<DateTime> months;
@@ -166,7 +179,24 @@ class _PageState extends State<ZhizhangPage> {
   @override
   void initState() {
     super.initState();
+    _client = widget.analysisClient ?? widget.clientListenable?.value;
+    widget.clientListenable?.addListener(_onClientChanged);
     _open();
+  }
+
+  /// 后台配对/重连成功后换上新的对话客户端；账本不动，只重建会话与授权状态。
+  void _onClientChanged() {
+    final next = widget.clientListenable?.value;
+    if (!mounted || identical(next, _client)) return;
+    setState(() {
+      _client = next;
+      final opened = _book;
+      if (opened != null) {
+        dialog.invalidate();
+        snapshot = null;
+        dialog = Conversation(opened, _client, syntheticDemo: widget.demo);
+      }
+    });
   }
 
   Future<void> _open() async {
@@ -187,7 +217,7 @@ class _PageState extends State<ZhizhangPage> {
       _book = opened;
       dialog = Conversation(
         book,
-        widget.analysisClient,
+        _client,
         syntheticDemo: widget.demo,
       );
       if (widget.demo) {
@@ -230,6 +260,7 @@ class _PageState extends State<ZhizhangPage> {
 
   @override
   void dispose() {
+    widget.clientListenable?.removeListener(_onClientChanged);
     input.dispose();
     if (_book != null) dialog.invalidate();
     if (protected) unawaited(privacy.invokeMethod<void>('protect', false));
@@ -345,7 +376,7 @@ class _PageState extends State<ZhizhangPage> {
       if (title.startsWith('清空')) {
         dialog = Conversation(
           book,
-          widget.analysisClient,
+          _client,
           syntheticDemo: widget.demo,
         );
       }
@@ -472,7 +503,7 @@ class _PageState extends State<ZhizhangPage> {
                     const Text('示例账本 · 合成数据', style: TextStyle(color: _sea))
                   else if (widget.demo)
                     Text(
-                      widget.analysisClient == null
+                      _client == null
                           ? const bool.hasEnvironment('ZHIZHANG_CERT')
                                 ? '合成账本 · 当前离线'
                                 : '合成账本 · 离线演示'

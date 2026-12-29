@@ -32,11 +32,11 @@ class ProtectedClient implements StreamingAnalysisClient {
     required this.provider,
     required this.model,
     required this.retention,
-    required this._credential,
+    required Future<String> Function() credential,
     List<int>? trustedCertificate,
     this.phoneAddress,
     this.name = "小满",
-  }) {
+  }) : _credential = credential {
     if (phoneAddress != null &&
         (trustedCertificate == null || endpoint.host != '127.0.0.1')) {
       throw ArgumentError('手机连接需要本机服务证书');

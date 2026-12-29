@@ -3089,11 +3089,13 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
 
         items: list[str] = []
         for x in rows[:5]:
-            text = str(getattr(x, "text", "") or "").strip()
-            if not text:
+            raw_text = str(getattr(x, "text", "") or "").strip()
+            if not raw_text:
                 continue
+            text = agenda_mod.display_text(raw_text)
             due_ts = float(getattr(x, "due_ts", 0) or 0)
             if due_ts:
+                text = agenda_mod.strip_trailing_time_paren(text)
                 when = self._due_label(due_ts, str(getattr(x, "due_text", "") or ""),
                                        float(getattr(x, "end_ts", 0) or 0))
                 items.append(f"- {text}（{when}）")
@@ -3111,8 +3113,7 @@ class ShihaiBehaviorPlugin(CoverMixin, DafeiyuCoreMixin, DrawMixin, ToolboxSuite
         if sched_block:
             parts.append(sched_block)
         if items:
-            parts.append("你答应过、还没做完的：\n" + "\n".join(items)
-                         + "\n我不催，到点我自己记着说一声。")
+            parts.append("这几件快到时间了：\n" + "\n".join(items))
         msg = "\n".join(parts)
 
         if not send:

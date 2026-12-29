@@ -2946,6 +2946,41 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(404)
         self.end_headers()
 
+    def _serve_phone_image(self, f: Path):
+        """列表图按 ?w= 缩成 JPEG；原图仍可在详情页打开。
+
+        手机走 Tailscale 时，几张 1080p 长截图串行传原始 PNG 会明显发白屏。
+        文件名带时间戳，列表缩略图可以在手机和中间网络缓存一天。
+        """
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        try:
+            width = int((query.get("w") or ["0"])[0])
+        except ValueError:
+            width = 0
+        if width <= 0:
+            self._send(200, f.read_bytes(), "image/png",
+                       cache_control="private, max-age=86400")
+            return
+        width = max(160, min(width, 1440))
+        try:
+            import io
+            from PIL import Image
+
+            with Image.open(f) as im:
+                im = im.convert("RGB")
+                if im.width > width:
+                    height = max(1, round(im.height * width / im.width))
+                    im = im.resize((width, height), Image.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, format="JPEG", quality=84, optimize=True,
+                        progressive=True)
+            self._send(200, buf.getvalue(), "image/jpeg",
+                       cache_control="private, max-age=86400")
+        except Exception:
+            # 没装 Pillow 或图损坏时不要让列表整块空掉，退回原图。
+            self._send(200, f.read_bytes(), "image/png",
+                       cache_control="private, max-age=86400")
+
     def _serve_douyin_shot(self, name: str):
         """把小满刷抖音时的现场截图发给手机端。
 
@@ -2961,7 +2996,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"status": "error", "message": "截图已不在"})
             return
         try:
-            self._send(200, f.read_bytes(), "image/png")
+            self._serve_phone_image(f)
         except OSError as exc:
             self._send(500, {"status": "error", "message": f"读图失败：{exc}"})
 
@@ -2979,7 +3014,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"status": "error", "message": "图不在了"})
             return
         try:
-            self._send(200, f.read_bytes(), "image/png")
+            self._serve_phone_image(f)
         except OSError as exc:
             self._send(500, {"status": "error", "message": f"读图失败：{exc}"})
 
@@ -3050,13 +3085,14 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def _send(self, code: int, payload, ctype="application/json; charset=utf-8"):
+    def _send(self, code: int, payload, ctype="application/json; charset=utf-8",
+              cache_control: str = "no-store"):
         raw = payload if isinstance(payload, bytes) else json.dumps(
             payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         if ACCESS_TOKEN:
             self.send_header("Set-Cookie",
                              f"shihai_token={ACCESS_TOKEN}; Path=/; Max-Age=31536000")

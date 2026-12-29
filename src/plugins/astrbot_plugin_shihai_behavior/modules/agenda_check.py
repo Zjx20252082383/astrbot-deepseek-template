@@ -93,6 +93,55 @@ def item_keywords(text: str, max_n: int = 6) -> List[str]:
     return words[:max_n]
 
 
+# 鑫鑫口述时会把“怎么提醒”也一起说进来。这些是给系统的操作说明，不是事项本身；
+# 晨报再原样念一遍，就会像套模板。只剥明确的元话语，不做泛化改写。
+_META_CLAUSE_RES = (
+    re.compile(
+        r"[，,；;]?\s*我不催[，,；;]?\s*(?:到点|到时)?[^。！？\n]*"
+        r"(?:记着|说一声|提醒|叫你|自己)[^。！？\n]*[。！？]?"
+    ),
+    re.compile(
+        r"[，,；;]?\s*(?:到点|到时)[^。！？\n]*"
+        r"(?:我自己|不用你|记着|提醒你|叫你)[^。！？\n]*[。！？]?"
+    ),
+    re.compile(r"[，,；;]?\s*不用你再?(?:催|提醒|记着)[^。！？\n]*[。！？]?"),
+)
+_DISPLAY_SHELL_WORDS = (
+    "提他一句", "提她一句", "提我一句",
+    "跟我说一声", "提醒我一声", "提醒你一声",
+)
+_TRAILING_TIME_PAREN_RE = re.compile(
+    r"\s*[（(][^（）()]{0,40}"
+    r"(?:周[一二三四五六日]|\d{1,2}\s*[:：]\d{2}|\d{1,2}-\d{1,2})"
+    r"[^（）()]{0,40}[）)]\s*$"
+)
+
+
+def display_text(text: str) -> str:
+    """把承诺原文整理成晨报里能直接给人看的事项名，不改账本。"""
+    original = str(text or "").strip()
+    if not original:
+        return ""
+    body = original
+    for rx in _META_CLAUSE_RES:
+        body = rx.sub(" ", body)
+    for word in _DISPLAY_SHELL_WORDS:
+        body = body.replace(word, " ")
+    body = re.sub(r"\s+", " ", body)
+    body = re.sub(r"\s*([，,。；;：:])\s*", r"\1", body)
+    body = re.sub(r"\s+([）)])", r"\1", body)
+    body = re.sub(r"([（(])\s+", r"\1", body)
+    body = re.sub(r"\s+([（(])", r"\1", body)
+    body = re.sub(r"[，,；;：:]+(?=[。！？]|$)", "", body)
+    body = body.strip(" ，,。；;：:")
+    return body or original
+
+
+def strip_trailing_time_paren(text: str) -> str:
+    """外部已经算出时间标签时，去掉正文末尾重复的时间括号。"""
+    return _TRAILING_TIME_PAREN_RE.sub("", str(text or "")).strip()
+
+
 def _owner_rows(transcript: Any, t0: float, t1: float,
                 limit: int = 0) -> List[Dict[str, Any]]:
     """取 owner 说过的话（从这笔账被记下那一刻起）。
